@@ -133,8 +133,6 @@ export default function PosSellPage() {
   const [planStartDate, setPlanStartDate] = useState("2026-11-04");
   const [planCoachId, setPlanCoachId] = useState<string>("");
   const [planClassSlotId, setPlanClassSlotId] = useState<string>("");
-  const [planFreezeCount, setPlanFreezeCount] = useState<number>(0);
-  const [planFreezeDays, setPlanFreezeDays] = useState<number>(0);
 
   // Discounts
   const [promoCodeInput, setPromoCodeInput] = useState("");
@@ -539,8 +537,6 @@ export default function PosSellPage() {
       ? plan.classScheduleId
       : classSchedules[0]?.id || "";
     setPlanClassSlotId(defaultSlot);
-    setPlanFreezeCount(plan.freezeMaxCount);
-    setPlanFreezeDays(plan.freezeMaxTotalDays);
   };
 
   // Confirm plan addition to cart
@@ -570,8 +566,8 @@ export default function PosSellPage() {
         coachName: configuringPlan.kind === "PT" ? coach?.name : undefined,
         classSlotId: configuringPlan.kind === "CLASS" ? planClassSlotId : undefined,
         className: configuringPlan.kind === "CLASS" ? cls?.name : undefined,
-        freezeMaxCount: planFreezeCount,
-        freezeMaxTotalDays: planFreezeDays,
+        freezeMaxCount: configuringPlan.freezeMaxCount,
+        freezeMaxTotalDays: configuringPlan.freezeMaxTotalDays,
         durationDays: configuringPlan.durationDays,
         minUpfrontPercent: configuringPlan.minUpfrontPercent ?? 50,
       },
@@ -2199,32 +2195,6 @@ export default function PosSellPage() {
               </select>
             </div>
           )}
-
-          <div className="grid grid-cols-2 gap-3 pt-2 border-t border-[#E1E5DF]">
-            <div>
-              <label className="font-bold block mb-1 text-[12px] text-[#5B6470]">
-                مرات التجميد المسموحة:
-              </label>
-              <input
-                type="number"
-                value={planFreezeCount}
-                onChange={(e) => setPlanFreezeCount(parseInt(e.target.value) || 0)}
-                className="w-full px-2.5 py-1.5 bg-[#F2F4F1] border border-[#E1E5DF] rounded-xl font-bold"
-              />
-            </div>
-
-            <div>
-              <label className="font-bold block mb-1 text-[12px] text-[#5B6470]">
-                إجمالي أيام التجميد:
-              </label>
-              <input
-                type="number"
-                value={planFreezeDays}
-                onChange={(e) => setPlanFreezeDays(parseInt(e.target.value) || 0)}
-                className="w-full px-2.5 py-1.5 bg-[#F2F4F1] border border-[#E1E5DF] rounded-xl font-bold"
-              />
-            </div>
-          </div>
         </div>
       </Dialog>
 
