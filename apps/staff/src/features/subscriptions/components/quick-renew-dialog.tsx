@@ -17,10 +17,12 @@ import {
   Layers,
   Dumbbell,
   Users,
+  Split,
 } from "lucide-react";
 import { formatMoney } from "../../../lib/money";
 import { useShift } from "../../../lib/shift-context";
 import { subscriptionsApi, type SubscriptionItem } from "../api";
+import { sellApi } from "../../sell/api";
 import type { Staff } from "@gym/contracts";
 
 interface QuickRenewDialogProps {
@@ -40,9 +42,22 @@ export function QuickRenewDialog({
 
   const [plans, setPlans] = useState<any[]>([]);
   const [selectedPlanId, setSelectedPlanId] = useState<string>("");
+  const [filterByKind, setFilterByKind] = useState<boolean>(true);
+
+  // Single payment mode state
+  const [isSplitMode, setIsSplitMode] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<"CASH" | "CARD" | "INSTAPAY" | "WALLET">("CASH");
   const [amountEgp, setAmountEgp] = useState<string>("");
   const [reference, setReference] = useState("");
+
+  // Split payment mode state
+  const [cashSplitEgp, setCashSplitEgp] = useState<string>("");
+  const [instapaySplitEgp, setInstapaySplitEgp] = useState<string>("");
+  const [instapaySplitRef, setInstapaySplitRef] = useState<string>("");
+  const [cardSplitEgp, setCardSplitEgp] = useState<string>("");
+  const [walletSplitEgp, setWalletSplitEgp] = useState<string>("");
+  const [walletBalancePiasters, setWalletBalancePiasters] = useState<number>(0);
+
   const [notes, setNotes] = useState("");
   const [coaches, setCoaches] = useState<Staff[]>([]);
   const [selectedCoachId, setSelectedCoachId] = useState<string>("");
@@ -50,10 +65,23 @@ export function QuickRenewDialog({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Load available plans and coaches when modal opens
+  // Detect current subscription category (GYM, PT, CLASS)
+  const currentSubKind: "GYM" | "PT" | "CLASS" =
+    subscription?.plan?.kind || (subscription as any)?.kind || "GYM";
+
+  // Filter plans smartly based on current subscription category
+  const availablePlans = useMemo(() => {
+    if (!plans || plans.length === 0) return [];
+    if (!filterByKind) return plans;
+    const filtered = plans.filter((p) => p.kind === currentSubKind);
+    return filtered.length > 0 ? filtered : plans;
+  }, [plans, currentSubKind, filterByKind]);
+
+  // Load available plans, coaches, and member wallet when modal opens
   useEffect(() => {
     if (subscription && isOpen) {
-      setSelectedPlanId(subscription.planId || subscription.plan?.id || "");
+      setIsSplitMode(false);
+      setFilterByKind(true);
       setPaymentMethod("CASH");
       setReference("");
       setNotes("");
@@ -61,21 +89,37 @@ export function QuickRenewDialog({
       setSelectedCoachId(subscription.currentCoach?.id || subscription.activeCoach?.id || "");
 
       setIsLoadingPlans(true);
+      const memberId = subscription.memberId || subscription.member?.id;
+
       Promise.all([
         subscriptionsApi.listPlans().catch(() => []),
         subscriptionsApi.listCoaches().catch(() => []),
+        memberId ? sellApi.getMemberWallet(memberId).catch(() => null) : Promise.resolve(null),
       ])
-        .then(([plansList, coachesList]) => {
+        .then(([plansList, coachesList, walletData]) => {
           const activePlans = (plansList || []).filter((p: any) => p.isActive !== false);
           setPlans(activePlans);
           setCoaches(coachesList || []);
+          setWalletBalancePiasters(walletData?.balance || 0);
 
-          // Find current or target plan
-          const targetPlan = activePlans.find((p: any) => p.id === subscription.planId) || subscription.plan;
-          if (targetPlan?.price) {
-            setAmountEgp((targetPlan.price / 100).toString());
-          } else {
-            setAmountEgp((subscription.price / 100).toString());
+          const subKind = subscription.plan?.kind || "GYM";
+          const kindPlans = activePlans.filter((p: any) => p.kind === subKind);
+          const matchingList = kindPlans.length > 0 ? kindPlans : activePlans;
+
+          const targetPlan =
+            matchingList.find((p: any) => p.id === subscription.planId) ||
+            matchingList[0] ||
+            subscription.plan;
+
+          if (targetPlan) {
+            setSelectedPlanId(targetPlan.id);
+            const egp = ((targetPlan.price ?? subscription.price) / 100).toString();
+            setAmountEgp(egp);
+            setCashSplitEgp(egp);
+            setInstapaySplitEgp("");
+            setInstapaySplitRef("");
+            setCardSplitEgp("");
+            setWalletSplitEgp("");
           }
 
           if (!selectedCoachId && coachesList?.length > 0 && coachesList[0]) {
@@ -94,14 +138,37 @@ export function QuickRenewDialog({
     return plans.find((p) => p.id === selectedPlanId) || subscription.plan;
   }, [plans, selectedPlanId, subscription]);
 
+  // Price calculations in EGP
+  const planPricePiasters = currentPlan?.price || subscription?.price || 0;
+  const planPriceEgp = planPricePiasters / 100;
+
   // Handle plan change by user
   const handlePlanChange = (planId: string) => {
     setSelectedPlanId(planId);
     const chosen = plans.find((p) => p.id === planId);
     if (chosen?.price) {
-      setAmountEgp((chosen.price / 100).toString());
+      const egp = (chosen.price / 100).toString();
+      setAmountEgp(egp);
+      setCashSplitEgp(egp);
+      setInstapaySplitEgp("");
+      setCardSplitEgp("");
+      setWalletSplitEgp("");
     }
   };
+
+  // Split amounts calculations
+  const totalPaidEgp = useMemo(() => {
+    if (isSplitMode) {
+      const c = parseFloat(cashSplitEgp) || 0;
+      const i = parseFloat(instapaySplitEgp) || 0;
+      const k = parseFloat(cardSplitEgp) || 0;
+      const w = parseFloat(walletSplitEgp) || 0;
+      return c + i + k + w;
+    }
+    return parseFloat(amountEgp) || 0;
+  }, [isSplitMode, cashSplitEgp, instapaySplitEgp, cardSplitEgp, walletSplitEgp, amountEgp]);
+
+  const remainingDebtEgp = Math.max(0, planPriceEgp - totalPaidEgp);
 
   // Chaining dates calculation
   const { isFutureChain, chainStartDate, chainStartDateStr, projectedEndDateStr } = useMemo(() => {
@@ -147,13 +214,62 @@ export function QuickRenewDialog({
       return;
     }
 
-    const val = parseFloat(amountEgp || "0");
-    if (isNaN(val) || val <= 0) {
-      setError("المبلغ المدفوع غير صالح");
-      return;
-    }
+    const payments: Array<{
+      method: "CASH" | "CARD" | "INSTAPAY" | "WALLET";
+      amount: number;
+      reference?: string | null;
+    }> = [];
 
-    const piasters = Math.round(val * 100);
+    if (isSplitMode) {
+      const c = parseFloat(cashSplitEgp) || 0;
+      const i = parseFloat(instapaySplitEgp) || 0;
+      const k = parseFloat(cardSplitEgp) || 0;
+      const w = parseFloat(walletSplitEgp) || 0;
+
+      const totalSplitEgp = c + i + k + w;
+      if (totalSplitEgp <= 0) {
+        setError("يرجى إدخال مبلغ مدفوع في إحدى طرق الدفع على الأقل");
+        return;
+      }
+
+      if (totalSplitEgp > planPriceEgp + 0.01) {
+        setError(`إجمالي المبالغ المدخلة بالتقسيم (${formatMoney(Math.round(totalSplitEgp * 100))}) يتجاوز سعر الباقة (${formatMoney(planPricePiasters)})`);
+        return;
+      }
+
+      if (w > 0 && Math.round(w * 100) > walletBalancePiasters) {
+        setError(`المبلغ المطلوب سحبه من المحفظة (${formatMoney(Math.round(w * 100))}) يتجاوز الرصيد المتاح (${formatMoney(walletBalancePiasters)})`);
+        return;
+      }
+
+      if (c > 0) payments.push({ method: "CASH", amount: Math.round(c * 100) });
+      if (i > 0) payments.push({ method: "INSTAPAY", amount: Math.round(i * 100), reference: instapaySplitRef.trim() || null });
+      if (k > 0) payments.push({ method: "CARD", amount: Math.round(k * 100) });
+      if (w > 0) payments.push({ method: "WALLET", amount: Math.round(w * 100) });
+    } else {
+      const val = parseFloat(amountEgp || "0");
+      if (isNaN(val) || val <= 0) {
+        setError("المبلغ المدفوع غير صالح");
+        return;
+      }
+
+      if (val > planPriceEgp + 0.01) {
+        setError(`المبلغ المدفوع (${formatMoney(Math.round(val * 100))}) يتجاوز سعر الباقة (${formatMoney(planPricePiasters)})`);
+        return;
+      }
+
+      const piasters = Math.round(val * 100);
+      if (paymentMethod === "WALLET" && piasters > walletBalancePiasters) {
+        setError(`المبلغ المطلوب سحبه من المحفظة يتجاوز الرصيد المتاح (${formatMoney(walletBalancePiasters)})`);
+        return;
+      }
+
+      payments.push({
+        method: paymentMethod,
+        amount: piasters,
+        reference: reference.trim() || null,
+      });
+    }
 
     setIsSubmitting(true);
     setError(null);
@@ -162,13 +278,7 @@ export function QuickRenewDialog({
       await subscriptionsApi.renewSubscription(subscription.id, {
         planId: selectedPlanId || undefined,
         coachId: currentPlan?.kind === "PT" ? selectedCoachId || undefined : undefined,
-        payments: [
-          {
-            method: paymentMethod,
-            amount: piasters,
-            reference: reference.trim() || null,
-          },
-        ],
+        payments,
         notes: notes.trim() || undefined,
       });
 
@@ -180,6 +290,13 @@ export function QuickRenewDialog({
       setIsSubmitting(false);
     }
   };
+
+  const kindLabel =
+    currentSubKind === "GYM"
+      ? "الجيم"
+      : currentSubKind === "PT"
+      ? "التدريب الخاص (البرايفت PT)"
+      : "الحصص الجماعية";
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm overflow-y-auto animate-in fade-in duration-150">
@@ -204,7 +321,7 @@ export function QuickRenewDialog({
           </div>
           <button
             onClick={onClose}
-            className="text-gray-400 hover:text-gray-700 text-lg font-bold p-1 rounded-lg transition-colors"
+            className="text-gray-400 hover:text-gray-700 text-lg font-bold p-1 rounded-lg transition-colors cursor-pointer"
           >
             ✕
           </button>
@@ -248,14 +365,14 @@ export function QuickRenewDialog({
                 <span>
                   {isFutureChain
                     ? "تسلسل التجديد المبكر الذكي (يبدأ فور انتهاء الحالي)"
-                    : "تجديد فوري (يبدأ من اليوم)"}
+                    : "تجديد فوري للاشتراك يبدأ من اليوم"}
                 </span>
               </div>
 
-              <div className="grid grid-cols-2 gap-2 pt-1 text-[11px] bg-white/70 p-2.5 rounded-xl border border-emerald-200/60">
+              <div className="grid grid-cols-2 gap-2 pt-1 border-t border-emerald-200/60 text-[11px]">
                 <div>
                   <span className="text-[#5B6470] block">تاريخ بدء الاشتراك الجديد:</span>
-                  <span className="font-bold text-emerald-800 block mt-0.5">
+                  <span className="font-bold text-[#14181F] block mt-0.5">
                     {chainStartDateStr}
                   </span>
                 </div>
@@ -269,20 +386,24 @@ export function QuickRenewDialog({
 
               <p className="text-[11px] text-emerald-800 leading-relaxed">
                 {isFutureChain
-                  ? "سيبدأ هذا الاشتراك الجديد تلقائياً في لحظة انتهاء الاشتراك الحالي، مما يحافظ على أيام العضو المتبقية كاملة دون أي تداخل أو إهدار."
+                  ? "سيبدأ هذا الاشتراك الجديد تلقائياً في لحظة انتهاء الاشتراك الحالي، مما يحافظ على أيام وجلسات العضو المتبقية كاملة دون أي تداخل أو إهدار."
                   : "سيبدأ الاشتراك الجديد فوراً اليوم ويتم تفعيل صلاحية الدخول."}
               </p>
             </div>
 
-            {/* Plan Selector: Choose from available gym plans */}
+            {/* Smart Plan Selector: Filtered by subscription category */}
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <label className="block text-xs font-bold text-[#14181F]">
-                  اختر باقة التجديد (الاشتراكات المتاحة بالنادي): <span className="text-red-500">*</span>
+                  اختر باقة التجديد ({filterByKind ? `باقات ${kindLabel} المتاحة` : "جميع باقات النادي"}): <span className="text-red-500">*</span>
                 </label>
-                {isLoadingPlans && (
-                  <span className="text-[10px] text-gray-400 animate-pulse">جاري تحميل الباقات...</span>
-                )}
+                <button
+                  type="button"
+                  onClick={() => setFilterByKind(!filterByKind)}
+                  className="text-[11px] text-emerald-800 hover:text-emerald-950 font-bold underline cursor-pointer"
+                >
+                  {filterByKind ? "عرض كل الباقات الأخرى" : `حصر باقات ${kindLabel} فقط`}
+                </button>
               </div>
 
               <select
@@ -291,18 +412,18 @@ export function QuickRenewDialog({
                 className="w-full text-xs font-bold p-3 border border-[#14181F] rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-[#C6F24E] shadow-xs cursor-pointer"
                 required
               >
-                {plans.length > 0 ? (
-                  plans.map((p) => {
+                {availablePlans.length > 0 ? (
+                  availablePlans.map((p) => {
                     const isSamePlan = p.id === (subscription.planId || subscription.plan?.id);
-                    const kindLabel =
+                    const kindBadge =
                       p.kind === "PT"
-                        ? "تدريب خاص (PT)"
+                        ? "تدريب خاص"
                         : p.kind === "CLASS"
-                        ? "حصص جماعية (CLASS)"
-                        : "جيم عام (GYM)";
+                        ? "حصة"
+                        : "جيم";
                     return (
                       <option key={p.id} value={p.id}>
-                        {p.name} [{kindLabel}] - {formatMoney(p.price)} ({p.durationDays || 30} يوم)
+                        {p.name} [{kindBadge}] - {formatMoney(p.price)} ({p.durationDays || 30} يوم)
                         {isSamePlan ? " ★ (نفس الباقة الحالية)" : ""}
                       </option>
                     );
@@ -336,78 +457,299 @@ export function QuickRenewDialog({
               </div>
             )}
 
-            {/* Payment Method Selector */}
-            <div>
-              <label className="block text-xs font-bold text-[#14181F] mb-1.5">طريقة الدفع:</label>
-              <div className="grid grid-cols-4 gap-2">
-                {[
-                  { id: "CASH", label: "نقداً", icon: Banknote },
-                  { id: "CARD", label: "فيزا/كارت", icon: CreditCard },
-                  { id: "INSTAPAY", label: "إنستاباي", icon: Smartphone },
-                  { id: "WALLET", label: "محفظة", icon: Wallet },
-                ].map((item) => {
-                  const Icon = item.icon;
-                  const isSelected = paymentMethod === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => setPaymentMethod(item.id as any)}
-                      className={`py-2 px-2 rounded-xl border text-xs font-bold transition-all flex flex-col items-center gap-1 cursor-pointer ${
-                        isSelected
-                          ? "border-[#14181F] bg-[#14181F] text-[#C6F24E] shadow-sm"
-                          : "border-[#E1E5DF] text-[#5B6470] bg-white hover:bg-gray-50"
-                      }`}
-                    >
-                      <Icon className="h-4 w-4" />
-                      <span className="text-[11px]">{item.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Paid Amount */}
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="block text-xs font-bold text-[#14181F]">
-                  المبلغ المحصل الآن (ج.م) <span className="text-red-500">*</span>
+            {/* Payment Section: Single Payment vs Payment Split */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between pb-1 border-b border-[#E1E5DF]">
+                <label className="text-xs font-bold text-[#14181F]">
+                  طريقة السداد والتحصيل:
                 </label>
-                {currentPlan?.price && (
-                  <span className="text-[11px] text-[#5B6470]">
-                    سعر الباقة الإجمالي: <b>{formatMoney(currentPlan.price)}</b>
-                  </span>
-                )}
+                <div className="flex items-center p-0.5 bg-[#F2F4F1] border border-[#E1E5DF] rounded-xl text-xs font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setIsSplitMode(false)}
+                    className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
+                      !isSplitMode
+                        ? "bg-white text-[#14181F] shadow-xs"
+                        : "text-[#5B6470] hover:text-[#14181F]"
+                    }`}
+                  >
+                    دفع بطريقة واحدة
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsSplitMode(true);
+                      if (!cashSplitEgp && !instapaySplitEgp && !cardSplitEgp && !walletSplitEgp) {
+                        setCashSplitEgp(amountEgp || planPriceEgp.toString());
+                      }
+                    }}
+                    className={`px-3 py-1 rounded-lg transition-all flex items-center gap-1 cursor-pointer ${
+                      isSplitMode
+                        ? "bg-[#14181F] text-[#C6F24E] shadow-xs"
+                        : "text-[#5B6470] hover:text-[#14181F]"
+                    }`}
+                  >
+                    <Split className="h-3 w-3" />
+                    <span>تقسيم الدفع (Split)</span>
+                  </button>
+                </div>
               </div>
-              <input
-                type="number"
-                step="0.5"
-                min="1"
-                value={amountEgp}
-                onChange={(e) => setAmountEgp(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#14181F] text-sm font-black focus:outline-none focus:ring-2 focus:ring-[#C6F24E] bg-white font-mono"
-                required
-              />
-              <p className="text-[11px] text-[#5B6470] mt-1">
-                يمكن تحصيل المبلغ بالكامل أو تسجيل دفعة جزئية (وترحيل المتبقي كمديونية تلقائية على الفاتورة).
-              </p>
-            </div>
 
-            {/* Reference if non-cash */}
-            {paymentMethod !== "CASH" && (
-              <div>
-                <label className="block text-xs font-bold text-[#14181F] mb-1">
-                  رقم المرجع / العملية (اختياري)
-                </label>
-                <input
-                  type="text"
-                  value={reference}
-                  onChange={(e) => setReference(e.target.value)}
-                  placeholder="رقم مرجع التحويل أو إيصال الفيزا..."
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#E1E5DF] text-xs focus:outline-none focus:ring-2 focus:ring-[#C6F24E] bg-white"
-                />
-              </div>
-            )}
+              {!isSplitMode ? (
+                /* SINGLE PAYMENT METHOD */
+                <div className="space-y-3 pt-1 animate-in fade-in">
+                  <div className="grid grid-cols-4 gap-2">
+                    {[
+                      { id: "CASH", label: "نقداً", icon: Banknote },
+                      { id: "CARD", label: "فيزا/كارت", icon: CreditCard },
+                      { id: "INSTAPAY", label: "إنستاباي", icon: Smartphone },
+                      { id: "WALLET", label: "محفظة", icon: Wallet },
+                    ].map((item) => {
+                      const Icon = item.icon;
+                      const isSelected = paymentMethod === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => setPaymentMethod(item.id as any)}
+                          className={`py-2 px-2 rounded-xl border text-xs font-bold transition-all flex flex-col items-center gap-1 cursor-pointer ${
+                            isSelected
+                              ? "border-[#14181F] bg-[#14181F] text-[#C6F24E] shadow-sm"
+                              : "border-[#E1E5DF] text-[#5B6470] bg-white hover:bg-gray-50"
+                          }`}
+                        >
+                          <Icon className="h-4 w-4" />
+                          <span className="text-[11px]">{item.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {paymentMethod === "WALLET" && (
+                    <div className="p-2.5 bg-blue-50 border border-blue-200 rounded-xl text-blue-900 text-xs flex items-center justify-between">
+                      <span>رصيد محفظة العضو المتاح حالياً:</span>
+                      <b className="font-mono text-sm">{formatMoney(walletBalancePiasters)}</b>
+                    </div>
+                  )}
+
+                  {/* Paid Amount */}
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-xs font-bold text-[#14181F]">
+                        المبلغ المحصل الآن (ج.م) <span className="text-red-500">*</span>
+                      </label>
+                      {currentPlan?.price && (
+                        <span className="text-[11px] text-[#5B6470]">
+                          سعر الباقة الإجمالي: <b>{formatMoney(currentPlan.price)}</b>
+                        </span>
+                      )}
+                    </div>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="1"
+                      value={amountEgp}
+                      onChange={(e) => setAmountEgp(e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#14181F] text-sm font-black focus:outline-none focus:ring-2 focus:ring-[#C6F24E] bg-white font-mono"
+                      required
+                    />
+                    <p className="text-[11px] text-[#5B6470] mt-1">
+                      يمكن تحصيل المبلغ بالكامل أو تسجيل دفعة جزئية (وترحيل المتبقي كمديونية تلقائية على الفاتورة).
+                    </p>
+                  </div>
+
+                  {/* Reference if non-cash */}
+                  {paymentMethod === "INSTAPAY" && (
+                    <div>
+                      <label className="block text-xs font-bold text-[#14181F] mb-1">
+                        رقم مرجع تحويل إنستاباي (اختياري)
+                      </label>
+                      <input
+                        type="text"
+                        value={reference}
+                        onChange={(e) => setReference(e.target.value)}
+                        placeholder="مثال: رقم العملية أو اسم صاحب الحساب المحول منه..."
+                        className="w-full px-3.5 py-2 rounded-xl border border-[#E1E5DF] text-xs focus:outline-none focus:ring-2 focus:ring-[#C6F24E] bg-white"
+                      />
+                    </div>
+                  )}
+                  {paymentMethod === "CARD" && (
+                    <div>
+                      <label className="block text-xs font-bold text-[#14181F] mb-1">
+                        رقم إيصال الفيزا / POS (اختياري)
+                      </label>
+                      <input
+                        type="text"
+                        value={reference}
+                        onChange={(e) => setReference(e.target.value)}
+                        placeholder="رقم الإيصال أو مرجع جهاز الدفع..."
+                        className="w-full px-3.5 py-2 rounded-xl border border-[#E1E5DF] text-xs focus:outline-none focus:ring-2 focus:ring-[#C6F24E] bg-white"
+                      />
+                    </div>
+                  )}
+                </div>
+              ) : (
+                /* SPLIT PAYMENT MODE */
+                <div className="space-y-3 pt-1 animate-in fade-in bg-[#F8FAF6] p-3.5 rounded-2xl border border-[#E1E5DF]">
+                  {/* Quick Presets */}
+                  <div className="flex items-center justify-between pb-2 border-b border-[#E1E5DF] flex-wrap gap-2">
+                    <span className="text-[11px] font-bold text-[#5B6470]">توزيع سريع:</span>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const half = (planPriceEgp / 2).toString();
+                          setCashSplitEgp(half);
+                          setInstapaySplitEgp(half);
+                          setCardSplitEgp("");
+                          setWalletSplitEgp("");
+                        }}
+                        className="px-2 py-1 bg-white border border-[#E1E5DF] hover:border-black rounded-lg text-[10px] font-bold text-[#14181F] transition-all cursor-pointer"
+                      >
+                        نصف كاش + نصف إنستا
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCashSplitEgp(planPriceEgp.toString());
+                          setInstapaySplitEgp("");
+                          setCardSplitEgp("");
+                          setWalletSplitEgp("");
+                        }}
+                        className="px-2 py-1 bg-white border border-[#E1E5DF] hover:border-black rounded-lg text-[10px] font-bold text-[#14181F] transition-all cursor-pointer"
+                      >
+                        كل المبلغ كاش
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setInstapaySplitEgp(planPriceEgp.toString());
+                          setCashSplitEgp("");
+                          setCardSplitEgp("");
+                          setWalletSplitEgp("");
+                        }}
+                        className="px-2 py-1 bg-white border border-[#E1E5DF] hover:border-black rounded-lg text-[10px] font-bold text-[#14181F] transition-all cursor-pointer"
+                      >
+                        كل المبلغ إنستا
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Split Inputs Grid */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                    {/* Cash Input */}
+                    <div>
+                      <label className="text-xs font-bold text-[#14181F] block mb-1 flex items-center gap-1.5">
+                        <Banknote className="h-4 w-4 text-emerald-600" />
+                        <span>نقدًا (كاش الدرج)</span>
+                      </label>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min="0"
+                        value={cashSplitEgp}
+                        onChange={(e) => setCashSplitEgp(e.target.value)}
+                        placeholder="0"
+                        className="w-full px-3 py-2 bg-white border border-[#14181F] rounded-xl text-sm font-black font-mono focus:outline-none focus:ring-2 focus:ring-[#C6F24E]"
+                      />
+                    </div>
+
+                    {/* InstaPay Input */}
+                    <div>
+                      <label className="text-xs font-bold text-[#14181F] block mb-1 flex items-center gap-1.5">
+                        <Smartphone className="h-4 w-4 text-purple-600" />
+                        <span>إنستاباي (InstaPay)</span>
+                      </label>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min="0"
+                        value={instapaySplitEgp}
+                        onChange={(e) => setInstapaySplitEgp(e.target.value)}
+                        placeholder="0"
+                        className="w-full px-3 py-2 bg-white border border-[#14181F] rounded-xl text-sm font-black font-mono focus:outline-none focus:ring-2 focus:ring-[#C6F24E]"
+                      />
+                      {(parseFloat(instapaySplitEgp) || 0) > 0 && (
+                        <input
+                          type="text"
+                          value={instapaySplitRef}
+                          onChange={(e) => setInstapaySplitRef(e.target.value)}
+                          placeholder="مرجع / رقم عملية إنستاباي..."
+                          className="w-full px-2.5 py-1.5 mt-1.5 bg-white border border-[#E1E5DF] rounded-lg text-[11px] focus:outline-none focus:ring-1 focus:ring-[#C6F24E]"
+                        />
+                      )}
+                    </div>
+
+                    {/* Card Input */}
+                    <div>
+                      <label className="text-xs font-bold text-[#14181F] block mb-1 flex items-center gap-1.5">
+                        <CreditCard className="h-4 w-4 text-blue-600" />
+                        <span>فيزا / كارت (POS)</span>
+                      </label>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min="0"
+                        value={cardSplitEgp}
+                        onChange={(e) => setCardSplitEgp(e.target.value)}
+                        placeholder="0"
+                        className="w-full px-3 py-2 bg-white border border-[#14181F] rounded-xl text-sm font-black font-mono focus:outline-none focus:ring-2 focus:ring-[#C6F24E]"
+                      />
+                    </div>
+
+                    {/* Member Wallet Input */}
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-xs font-bold text-[#14181F] flex items-center gap-1.5">
+                          <Wallet className="h-4 w-4 text-amber-600" />
+                          <span>محفظة العضو</span>
+                        </label>
+                        <span className="text-[10px] text-[#5B6470] font-mono">
+                          متاح: {formatMoney(walletBalancePiasters)}
+                        </span>
+                      </div>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min="0"
+                        max={walletBalancePiasters / 100}
+                        value={walletSplitEgp}
+                        onChange={(e) => setWalletSplitEgp(e.target.value)}
+                        placeholder="0"
+                        className="w-full px-3 py-2 bg-white border border-[#14181F] rounded-xl text-sm font-black font-mono focus:outline-none focus:ring-2 focus:ring-[#C6F24E]"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Split Summary Box */}
+                  <div className="mt-3 p-3 bg-white rounded-xl border border-[#E1E5DF] text-xs space-y-1.5">
+                    <div className="flex items-center justify-between text-[#5B6470]">
+                      <span>سعر الباقة الإجمالي:</span>
+                      <b className="font-mono text-[#14181F]">{formatMoney(planPricePiasters)}</b>
+                    </div>
+                    <div className="flex items-center justify-between font-bold text-[#14181F]">
+                      <span>إجمالي المبلغ المحصل بالتقسيم:</span>
+                      <b className="font-mono text-emerald-700 text-sm">
+                        {formatMoney(Math.round(totalPaidEgp * 100))}
+                      </b>
+                    </div>
+
+                    {remainingDebtEgp > 0 && (
+                      <div className="flex items-center justify-between text-amber-900 bg-amber-50 px-2.5 py-1.5 rounded-lg border border-amber-200 mt-1">
+                        <span>المتبقي (مديونية مرحلة على الفاتورة):</span>
+                        <b className="font-mono text-red-600 font-bold">{formatMoney(Math.round(remainingDebtEgp * 100))}</b>
+                      </div>
+                    )}
+
+                    {totalPaidEgp > planPriceEgp + 0.01 && (
+                      <div className="text-red-600 text-[11px] font-bold pt-1">
+                        ⚠️ تنبيه: إجمالي المبالغ المدخلة يتجاوز سعر الباقة بمقدار {formatMoney(Math.round((totalPaidEgp - planPriceEgp) * 100))}.
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
 
             {/* Notes */}
             <div>
@@ -418,7 +760,7 @@ export function QuickRenewDialog({
                 type="text"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="أي ملاحظات خاصة بالتجديد المبكر أو العرض..."
+                placeholder="أي ملاحظات خاصة بالتجديد المبكر أو تفاصيل الدفع..."
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[#E1E5DF] text-xs focus:outline-none focus:ring-2 focus:ring-[#C6F24E] bg-white"
               />
             </div>
@@ -430,7 +772,7 @@ export function QuickRenewDialog({
               type="button"
               onClick={onClose}
               disabled={isSubmitting}
-              className="px-4 py-2.5 rounded-xl border border-[#E1E5DF] text-xs font-bold text-[#5B6470] hover:bg-gray-50 transition-colors"
+              className="px-4 py-2.5 rounded-xl border border-[#E1E5DF] text-xs font-bold text-[#5B6470] hover:bg-gray-50 transition-colors cursor-pointer"
             >
               إلغاء
             </button>
