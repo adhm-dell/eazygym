@@ -220,10 +220,13 @@ export default function ReceptionScanPage() {
     [],
   );
   const [isLoadingClasses, setIsLoadingClasses] = useState(true);
+  const [collectTriggeredFromDeniedScan, setCollectTriggeredFromDeniedScan] =
+    useState(false);
 
   const handleCollectForMemberId = async (
     memberId: string,
     memberName?: string,
+    shouldRescanOnSuccess = false,
   ) => {
     try {
       const member = await membersApi.getMemberById(memberId);
@@ -240,6 +243,7 @@ export default function ReceptionScanPage() {
           remainingAmount: remainingVal,
           collectedAmount: unpaid.collectedAmount ?? unpaid.collected ?? 0,
         };
+        setCollectTriggeredFromDeniedScan(shouldRescanOnSuccess);
         setCollectInvoice(invForDialog);
         setCollectMember(member);
         setIsCollectBalanceOpen(true);
@@ -491,7 +495,11 @@ export default function ReceptionScanPage() {
       case "collectBalance":
       case "collectPayment":
         if (member?.id) {
-          await handleCollectForMemberId(member.id, member.name);
+          await handleCollectForMemberId(
+            member.id,
+            member.name,
+            !activeResult.allowed,
+          );
         }
         break;
 
@@ -789,6 +797,7 @@ export default function ReceptionScanPage() {
                         handleCollectForMemberId(
                           activeResult.member.id,
                           activeResult.member.name,
+                          !activeResult.allowed,
                         );
                       }
                     }}
@@ -1321,15 +1330,49 @@ export default function ReceptionScanPage() {
           member={collectMember}
           onSuccess={async () => {
             setIsCollectBalanceOpen(false);
+            const savedMemberCode = collectMember?.code;
+            const savedMemberId = collectMember?.id;
+            const shouldRescan = collectTriggeredFromDeniedScan;
+
             setCollectInvoice(null);
             setCollectMember(null);
+            setCollectTriggeredFromDeniedScan(false);
+
             toast({
               title: "تم تحصيل المبلغ بنجاح",
-              description: "تم تحديث حالة اشتراك العضو وتفعيل الدخول",
+              description: "تم سداد المستحقات وتحديث حالة العضو بنجاح",
               variant: "success",
             });
-            if (collectMember.code) {
-              await handleScanSubmit(collectMember.code);
+
+            // 1. Immediately reload access logs so debt badge & collect button disappear on the spot without refresh
+            try {
+              const updatedLogs = await scanApi.listAccessLogs({
+                date: selectedDate,
+              });
+              setAccessLogs(updatedLogs);
+            } catch {
+              // fallback
+            }
+
+            // 2. Clear debt indicator on activeResult if activeResult is showing this member
+            if (activeResult && activeResult.member?.id === savedMemberId) {
+              setActiveResult((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      member: prev.member
+                        ? { ...prev.member, remainingDebt: 0 }
+                        : prev.member,
+                    }
+                  : null,
+              );
+            }
+
+            // 3. ONLY re-scan if collection was initiated from a denied scan banner!
+            if (shouldRescan && savedMemberCode) {
+              await handleScanSubmit(savedMemberCode);
+            } else {
+              focusInput();
             }
           }}
         />
