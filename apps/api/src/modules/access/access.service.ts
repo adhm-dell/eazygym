@@ -72,13 +72,41 @@ export class AccessService {
       });
     }
 
-    // 2. Debounce check (bypassed if explicit subscriptionId selected)
+    // 2. Debounce check & check previous scans today for this member
+    const startOfDay = new Date(now);
+    startOfDay.setHours(0, 0, 0, 0);
+    const endOfDay = new Date(now);
+    endOfDay.setHours(23, 59, 59, 999);
+
+    const todayPreviousLogs = await this.prisma.accessLog.findMany({
+      where: {
+        gymId,
+        memberId: member.id,
+        scannedAt: {
+          gte: startOfDay,
+          lte: endOfDay,
+        },
+      },
+      orderBy: { scannedAt: "desc" },
+    });
+
+    const previousScansTodayCount = todayPreviousLogs.length;
+    const hasPreviousScanToday = previousScansTodayCount > 0;
+    const lastScanTimeToday = todayPreviousLogs[0]?.scannedAt
+      ? todayPreviousLogs[0].scannedAt.toISOString()
+      : null;
+    const lastScanAllowedToday = todayPreviousLogs[0]?.allowed ?? null;
+
     const debounceKey = `${gymId}_${member.id}`;
     const cached = this.debounceMap.get(debounceKey);
     if (!selectedSubscriptionId && cached && now.getTime() - cached.timestamp < 10000) {
       return {
         ...cached.response,
         duplicate: true,
+        hasPreviousScanToday,
+        scansCountToday: previousScansTodayCount,
+        lastScanTimeToday,
+        lastScanAllowedToday,
       };
     }
 
@@ -306,6 +334,10 @@ export class AccessService {
       nextAction,
       hasMultipleSubscriptions: activeSubsSummary.length > 1,
       activeSubscriptions: activeSubsSummary,
+      hasPreviousScanToday,
+      scansCountToday: previousScansTodayCount,
+      lastScanTimeToday,
+      lastScanAllowedToday,
     };
 
     this.debounceMap.set(debounceKey, {
@@ -351,8 +383,45 @@ export class AccessService {
 
     const subMap = new Map(subs.map((s) => [s.id, s]));
 
+    // Cache scan counts per (memberId, day) to detect duplicate check-ins on the same day
+    const dayCounts = new Map<string, number>();
+    for (const log of logs) {
+      if (log.memberId) {
+        const scanDate = new Date(log.scannedAt);
+        const dayKey = `${log.memberId}_${scanDate.getFullYear()}-${scanDate.getMonth()}-${scanDate.getDate()}`;
+        if (!dayCounts.has(dayKey)) {
+          const startOfDay = new Date(scanDate);
+          startOfDay.setHours(0, 0, 0, 0);
+          const endOfDay = new Date(scanDate);
+          endOfDay.setHours(23, 59, 59, 999);
+
+          const count = await this.prisma.accessLog.count({
+            where: {
+              gymId,
+              memberId: log.memberId,
+              scannedAt: {
+                gte: startOfDay,
+                lte: endOfDay,
+              },
+            },
+          });
+          dayCounts.set(dayKey, count);
+        }
+      }
+    }
+
     return logs.map((log) => {
       const sub = log.subscriptionId ? subMap.get(log.subscriptionId) : null;
+      let scansCountToday = 1;
+      let isDuplicateToday = false;
+
+      if (log.memberId) {
+        const scanDate = new Date(log.scannedAt);
+        const dayKey = `${log.memberId}_${scanDate.getFullYear()}-${scanDate.getMonth()}-${scanDate.getDate()}`;
+        scansCountToday = dayCounts.get(dayKey) ?? 1;
+        isDuplicateToday = scansCountToday > 1;
+      }
+
       return {
         ...log,
         memberName: log.member?.name || (log as any).memberName || null,
@@ -360,7 +429,46 @@ export class AccessService {
         memberPhone: log.member?.phone || null,
         planName: sub?.plan?.name || (log as any).planName || null,
         planKind: sub?.kind || null,
+        isDuplicateToday,
+        scansCountToday,
       };
     });
+  }
+
+  async deleteLog(gymId: string, logId: string) {
+    const log = await this.prisma.accessLog.findFirst({
+      where: { id: logId, gymId },
+    });
+
+    if (!log) {
+      throw new NotFoundException({
+        statusCode: 404,
+        code: "LOG_NOT_FOUND",
+        message: "سجل الدخول غير موجود",
+      });
+    }
+
+    if (log.memberId) {
+      this.debounceMap.delete(`${gymId}_${log.memberId}`);
+    }
+
+    // If this log was allowed and decremented a session on a subscription with limited sessions, restore it
+    if (log.allowed && log.subscriptionId) {
+      const sub = await this.prisma.subscription.findUnique({
+        where: { id: log.subscriptionId },
+      });
+      if (sub && sub.totalSessions !== null && sub.usedSessions > 0) {
+        await this.prisma.subscription.update({
+          where: { id: sub.id },
+          data: { usedSessions: sub.usedSessions - 1 },
+        });
+      }
+    }
+
+    await this.prisma.accessLog.delete({
+      where: { id: logId },
+    });
+
+    return { success: true, message: "تم حذف سجل الدخول بنجاح" };
   }
 }

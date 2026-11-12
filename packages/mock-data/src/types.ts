@@ -423,7 +423,12 @@ export interface AccessLog {
   scannedAt: string;
   scannedById: string | null;
   memberName?: string;
+  memberCode?: string | null;
+  memberPhone?: string | null;
   planName?: string;
+  planKind?: string | null;
+  isDuplicateToday?: boolean;
+  scansCountToday?: number;
 }
 
 export interface ClassSchedule {

@@ -2,19 +2,14 @@
 
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
-import {
-  useToast,
-  Button,
-  Chip,
-  Badge,
-  Dialog,
-} from "@gym/ui";
+import { useToast, Button, Chip, Badge, Dialog } from "@gym/ui";
 import {
   type AccessLog,
   type ClassScheduleWithDetails,
   type ScanResult,
 } from "@gym/contracts";
 import { scanApi } from "../../features/scan/api";
+import { membersApi } from "../../features/members/api";
 import { useShift } from "../../lib/shift-context";
 import { http } from "../../lib/api";
 import { QuickSubscribeDialog } from "../../features/scan/components/quick-subscribe-dialog";
@@ -36,6 +31,7 @@ import {
   Clock,
   ArrowRight,
   Sparkles,
+  Trash2,
 } from "lucide-react";
 
 // Table of exact Arabic messages & next action mappings per Phase 2 specification
@@ -61,29 +57,103 @@ const REASON_CONFIG: Record<
   }
 > = {
   ACTIVE: { message: "تفضل بالدخول", actionLabel: null, actionType: "none" },
-  MEMBER_NOT_FOUND: { message: "العضو غير مسجل في النظام", actionLabel: "تسجيل عضو جديد", actionType: "sellSubscription" },
-  BLOCKED: { message: "العضو محظور", actionLabel: "عرض سبب الحظر", actionType: "viewReason" },
-  NO_SUBSCRIPTION: { message: "لا يوجد اشتراك", actionLabel: "بيع اشتراك جديد", actionType: "sellSubscription" },
-  PENDING_PAYMENT: { message: "لم يتم دفع الحد الأدنى", actionLabel: "تحصيل الدفعة المقدمة", actionType: "collectPayment" },
-  PAYMENT_OVERDUE: { message: "الاشتراك متوقف لوجود متبقي مستحق", actionLabel: "تحصيل المتبقي", actionType: "collectBalance" },
-  FROZEN: { message: "الاشتراك مجمّد", actionLabel: "إلغاء التجميد", actionType: "unfreeze" },
-  EXPIRED: { message: "الاشتراك منتهي", actionLabel: "تجديد الاشتراك", actionType: "renew" },
-  PT_EXPIRED: { message: "اشتراك البرايفت منتهي", actionLabel: "تجديد البرايفت", actionType: "renewPt" },
-  NOT_STARTED: { message: "الاشتراك لم يبدأ بعد", actionLabel: "عرض موعد البدء", actionType: "showStartDate" },
-  CANCELLED: { message: "الاشتراك ملغي", actionLabel: "بيع اشتراك جديد", actionType: "sellSubscription" },
-  NO_SESSIONS_LEFT: { message: "انتهت الجلسات", actionLabel: "تجديد الجلسات", actionType: "renew" },
-  NO_FLOOR_ACCESS: { message: "هذا الاشتراك لا يتيح دخول الجيم", actionLabel: "ترقية لاشتراك جيم", actionType: "sellGymSubscription" },
-  CLASS_NOT_TODAY: { message: "ليس يوم الحصة", actionLabel: "عرض مواعيد الحصة", actionType: "showClassDays" },
-  CLASS_NOT_STARTED: { message: "الحصة لم تبدأ بعد", actionLabel: "بدء الحصة الآن", actionType: "startClass" },
-  CLASS_ENDED: { message: "انتهت الحصة", actionLabel: "إغلاق", actionType: "none" },
-  CLASS_CANCELLED: { message: "الحصة ملغية اليوم", actionLabel: "إغلاق", actionType: "none" },
-  CLASS_OUT_OF_TIME: { message: "خارج وقت الحصة", actionLabel: "عرض المواعيد", actionType: "showTimes" },
+  MEMBER_NOT_FOUND: {
+    message: "العضو غير مسجل في النظام",
+    actionLabel: "تسجيل عضو جديد",
+    actionType: "sellSubscription",
+  },
+  BLOCKED: {
+    message: "العضو محظور",
+    actionLabel: "عرض سبب الحظر",
+    actionType: "viewReason",
+  },
+  NO_SUBSCRIPTION: {
+    message: "لا يوجد اشتراك",
+    actionLabel: "بيع اشتراك جديد",
+    actionType: "sellSubscription",
+  },
+  PENDING_PAYMENT: {
+    message: "لم يتم دفع الحد الأدنى",
+    actionLabel: "تحصيل الدفعة المقدمة",
+    actionType: "collectPayment",
+  },
+  PAYMENT_OVERDUE: {
+    message: "الاشتراك متوقف لوجود متبقي مستحق",
+    actionLabel: "تحصيل المتبقي",
+    actionType: "collectBalance",
+  },
+  FROZEN: {
+    message: "الاشتراك مجمّد",
+    actionLabel: "إلغاء التجميد",
+    actionType: "unfreeze",
+  },
+  EXPIRED: {
+    message: "الاشتراك منتهي",
+    actionLabel: "تجديد الاشتراك",
+    actionType: "renew",
+  },
+  PT_EXPIRED: {
+    message: "اشتراك البرايفت منتهي",
+    actionLabel: "تجديد البرايفت",
+    actionType: "renewPt",
+  },
+  NOT_STARTED: {
+    message: "الاشتراك لم يبدأ بعد",
+    actionLabel: "عرض موعد البدء",
+    actionType: "showStartDate",
+  },
+  CANCELLED: {
+    message: "الاشتراك ملغي",
+    actionLabel: "بيع اشتراك جديد",
+    actionType: "sellSubscription",
+  },
+  NO_SESSIONS_LEFT: {
+    message: "انتهت الجلسات",
+    actionLabel: "تجديد الجلسات",
+    actionType: "renew",
+  },
+  NO_FLOOR_ACCESS: {
+    message: "هذا الاشتراك لا يتيح دخول الجيم",
+    actionLabel: "ترقية لاشتراك جيم",
+    actionType: "sellGymSubscription",
+  },
+  CLASS_NOT_TODAY: {
+    message: "ليس يوم الحصة",
+    actionLabel: "عرض مواعيد الحصة",
+    actionType: "showClassDays",
+  },
+  CLASS_NOT_STARTED: {
+    message: "الحصة لم تبدأ بعد",
+    actionLabel: "بدء الحصة الآن",
+    actionType: "startClass",
+  },
+  CLASS_ENDED: {
+    message: "انتهت الحصة",
+    actionLabel: "إغلاق",
+    actionType: "none",
+  },
+  CLASS_CANCELLED: {
+    message: "الحصة ملغية اليوم",
+    actionLabel: "إغلاق",
+    actionType: "none",
+  },
+  CLASS_OUT_OF_TIME: {
+    message: "خارج وقت الحصة",
+    actionLabel: "عرض المواعيد",
+    actionType: "showTimes",
+  },
 };
 
 export default function ReceptionScanPage() {
   const router = useRouter();
   const { toast } = useToast();
-  const { shift, isOpen: isShiftOpen, openShiftModal, currentUser, isLoading: isShiftLoading } = useShift();
+  const {
+    shift,
+    isOpen: isShiftOpen,
+    openShiftModal,
+    currentUser,
+    isLoading: isShiftLoading,
+  } = useShift();
 
   useEffect(() => {
     if (!isShiftLoading && currentUser?.role === "SUPER_ADMIN") {
@@ -101,14 +171,21 @@ export default function ReceptionScanPage() {
   const autoDismissTimerRef = useRef<NodeJS.Timeout | null>(null);
 
   // Multi-subscription disambiguation modal
-  const [disambiguationData, setDisambiguationData] = useState<{ query: string; result: ScanResult } | null>(null);
+  const [disambiguationData, setDisambiguationData] = useState<{
+    query: string;
+    result: ScanResult;
+  } | null>(null);
 
   // Reason modal dialog for BLOCKED member
-  const [blockedReasonDialog, setBlockedReasonDialog] = useState<string | null>(null);
+  const [blockedReasonDialog, setBlockedReasonDialog] = useState<string | null>(
+    null,
+  );
 
   // Quick Subscribe Dialog state
   const [isSubscribeDialogOpen, setIsSubscribeDialogOpen] = useState(false);
-  const [selectedMemberForSubscribe, setSelectedMemberForSubscribe] = useState<any | null>(null);
+  const [selectedMemberForSubscribe, setSelectedMemberForSubscribe] = useState<
+    any | null
+  >(null);
 
   // Collect Balance Dialog state
   const [isCollectBalanceOpen, setIsCollectBalanceOpen] = useState(false);
@@ -119,12 +196,81 @@ export default function ReceptionScanPage() {
   const [isCreateMemberOpen, setIsCreateMemberOpen] = useState(false);
 
   // Info Details Dialog state
-  const [infoDialog, setInfoDialog] = useState<{ title: string; message: string } | null>(null);
+  const [infoDialog, setInfoDialog] = useState<{
+    title: string;
+    message: string;
+  } | null>(null);
 
   // Data lists
   const [accessLogs, setAccessLogs] = useState<AccessLog[]>([]);
-  const [todayClasses, setTodayClasses] = useState<ClassScheduleWithDetails[]>([]);
+  const [logToDelete, setLogToDelete] = useState<AccessLog | null>(null);
+  const [isDeletingLog, setIsDeletingLog] = useState(false);
+  const [todayClasses, setTodayClasses] = useState<ClassScheduleWithDetails[]>(
+    [],
+  );
   const [isLoadingClasses, setIsLoadingClasses] = useState(true);
+
+  const handleCollectForMemberId = async (
+    memberId: string,
+    memberName?: string,
+  ) => {
+    try {
+      const member = await membersApi.getMemberById(memberId);
+      const invoices = await http.get<any[]>(`/invoices?memberId=${memberId}`);
+      const unpaid = invoices.find(
+        (inv) =>
+          (inv.remainingAmount > 0 || inv.status === "PENDING_PAYMENT") &&
+          inv.status !== "VOID",
+      );
+      if (unpaid && member) {
+        setCollectInvoice(unpaid);
+        setCollectMember(member);
+        setIsCollectBalanceOpen(true);
+      } else {
+        router.push(`/pos?memberId=${memberId}`);
+      }
+    } catch {
+      router.push(`/pos?memberId=${memberId}`);
+    }
+  };
+
+  const handleRenewForMemberId = async (memberId: string) => {
+    try {
+      const member = await membersApi.getMemberById(memberId);
+      if (member) {
+        setSelectedMemberForSubscribe(member);
+        setIsSubscribeDialogOpen(true);
+      } else {
+        router.push(`/pos?memberId=${memberId}`);
+      }
+    } catch {
+      router.push("/subscriptions");
+    }
+  };
+
+  const handleConfirmDeleteLog = async () => {
+    if (!logToDelete) return;
+    setIsDeletingLog(true);
+    try {
+      await scanApi.deleteLog(logToDelete.id);
+      toast({
+        title: "تم حذف سجل الدخول",
+        description: "تم حذف العملية بنجاح وتحديث السجلات",
+        variant: "success",
+      });
+      setLogToDelete(null);
+      const updatedLogs = await scanApi.listAccessLogs();
+      setAccessLogs(updatedLogs);
+    } catch (err: any) {
+      toast({
+        title: "تعذر حذف سجل الدخول",
+        description: err.message || "حدث خطأ أثناء محاولة حذف السجل",
+        variant: "error",
+      });
+    } finally {
+      setIsDeletingLog(false);
+    }
+  };
 
   // Keep focus on input
   const focusInput = useCallback(() => {
@@ -158,7 +304,10 @@ export default function ReceptionScanPage() {
   }, [loadData]);
 
   // Handle Door Scan
-  const handleScanSubmit = async (queryToScan?: string, specificSubId?: string) => {
+  const handleScanSubmit = async (
+    queryToScan?: string,
+    specificSubId?: string,
+  ) => {
     const raw = queryToScan || scanQuery;
     const query = raw.trim();
     if (!query) return;
@@ -180,7 +329,9 @@ export default function ReceptionScanPage() {
     }
 
     try {
-      const result = await scanApi.evaluateDoorScan(query, { subscriptionId: specificSubId });
+      const result = await scanApi.evaluateDoorScan(query, {
+        subscriptionId: specificSubId,
+      });
 
       // If member has multiple active subscriptions and none chosen yet: prompt receptionist!
       if (
@@ -204,7 +355,7 @@ export default function ReceptionScanPage() {
 
       // Auto-dismiss on allowed
       if (result.allowed) {
-        const dismissDelay = result.expiringSoon ? 4000 : 3000;
+        const dismissDelay = 10000;
         autoDismissTimerRef.current = setTimeout(() => {
           setActiveResult(null);
           focusInput();
@@ -221,7 +372,10 @@ export default function ReceptionScanPage() {
     }
   };
 
-  const handleSelectSubscription = async (query: string, subscriptionId: string) => {
+  const handleSelectSubscription = async (
+    query: string,
+    subscriptionId: string,
+  ) => {
     setDisambiguationData(null);
     await handleScanSubmit(query, subscriptionId);
   };
@@ -256,7 +410,9 @@ export default function ReceptionScanPage() {
 
     switch (actionType) {
       case "viewReason":
-        setBlockedReasonDialog(member?.blockedReason || "مخالفة اللائحة العامة للجيم");
+        setBlockedReasonDialog(
+          member?.blockedReason || "مخالفة اللائحة العامة للجيم",
+        );
         break;
 
       case "unfreeze":
@@ -299,21 +455,7 @@ export default function ReceptionScanPage() {
       case "collectBalance":
       case "collectPayment":
         if (member?.id) {
-          try {
-            const invoices = await http.get<any[]>(`/invoices?memberId=${member.id}`);
-            const unpaid = invoices.find(
-              (inv) => (inv.remainingAmount > 0 || inv.status === "PENDING_PAYMENT") && inv.status !== "VOID"
-            );
-            if (unpaid) {
-              setCollectInvoice(unpaid);
-              setCollectMember(member);
-              setIsCollectBalanceOpen(true);
-            } else {
-              router.push(`/pos?memberId=${member.id}`);
-            }
-          } catch {
-            router.push(`/pos?memberId=${member.id}`);
-          }
+          await handleCollectForMemberId(member.id, member.name);
         }
         break;
 
@@ -360,9 +502,17 @@ export default function ReceptionScanPage() {
       setTodayClasses((prev) =>
         prev.map((c) =>
           c.id === classScheduleId
-            ? { ...c, status: "IN_PROGRESS", todaySession: { id: "active", startedAt: new Date().toISOString(), endedAt: null } as any }
-            : c
-        )
+            ? {
+                ...c,
+                status: "IN_PROGRESS",
+                todaySession: {
+                  id: "active",
+                  startedAt: new Date().toISOString(),
+                  endedAt: null,
+                } as any,
+              }
+            : c,
+        ),
       );
       toast({
         title: "تم بدء الحصة بنجاح",
@@ -386,10 +536,18 @@ export default function ReceptionScanPage() {
       // Immediately update local state so badge switches to "منتهية" and button hides
       setTodayClasses((prev) =>
         prev.map((c) =>
-          c.id === scheduleOrSessionId || c.todaySession?.id === scheduleOrSessionId || (c as any).session?.id === scheduleOrSessionId
-            ? { ...c, status: "ENDED", todaySession: c.todaySession ? { ...c.todaySession, endedAt: new Date().toISOString() } : null }
-            : c
-        )
+          c.id === scheduleOrSessionId ||
+          c.todaySession?.id === scheduleOrSessionId ||
+          (c as any).session?.id === scheduleOrSessionId
+            ? {
+                ...c,
+                status: "ENDED",
+                todaySession: c.todaySession
+                  ? { ...c.todaySession, endedAt: new Date().toISOString() }
+                  : null,
+              }
+            : c,
+        ),
       );
       toast({
         title: "تم إنهاء الحصة بنجاح",
@@ -425,9 +583,15 @@ export default function ReceptionScanPage() {
           {isShiftOpen && shift ? (
             <Chip>
               <span className="tabular-nums">
-                وردية {shift.staffId === "staff_reception" ? "سارة" : "الموظف"} مفتوحة منذ{" "}
-                {new Date(shift.openedAt).toLocaleTimeString("ar-EG", { hour: "2-digit", minute: "2-digit" })} ·
-                الكاش المتوقع {((shift.expectedCash ?? shift.openingCash) / 100).toFixed(2)} ج.م
+                وردية {shift.staffId === "staff_reception" ? "سارة" : "الموظف"}{" "}
+                مفتوحة منذ{" "}
+                {new Date(shift.openedAt).toLocaleTimeString("ar-EG", {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}{" "}
+                · الكاش المتوقع{" "}
+                {((shift.expectedCash ?? shift.openingCash) / 100).toFixed(2)}{" "}
+                ج.م
               </span>
             </Chip>
           ) : (
@@ -451,7 +615,10 @@ export default function ReceptionScanPage() {
           className="flex flex-col gap-1.5"
         >
           <div className="flex items-center justify-between">
-            <label htmlFor="scan-input" className="text-[13px] text-[#5B6470] font-medium">
+            <label
+              htmlFor="scan-input"
+              className="text-[13px] text-[#5B6470] font-medium"
+            >
               امسح الباركود أو اكتب كود العضو أو رقم الهاتف (جاهز للمسح دائماً)
             </label>
           </div>
@@ -507,7 +674,11 @@ export default function ReceptionScanPage() {
                   {activeResult.allowed ? (
                     <>
                       <CheckCircle2 className="h-5 w-5 text-[#C6F24E]" />
-                      <span>{activeResult.expiringSoon ? "ACTIVE · EXPIRING SOON" : "ACTIVE"}</span>
+                      <span>
+                        {activeResult.expiringSoon
+                          ? "ACTIVE · EXPIRING SOON"
+                          : "ACTIVE"}
+                      </span>
                     </>
                   ) : (
                     <>
@@ -517,12 +688,15 @@ export default function ReceptionScanPage() {
                   )}
                 </p>
                 <h2 className="text-[40px] md:text-[46px] font-black leading-[1.1] mt-1">
-                  {REASON_CONFIG[activeResult.reason]?.message || (activeResult.allowed ? "تفضل بالدخول" : "ممنوع الدخول")}
+                  {REASON_CONFIG[activeResult.reason]?.message ||
+                    (activeResult.allowed ? "تفضل بالدخول" : "ممنوع الدخول")}
                 </h2>
               </div>
 
               <div className="sm:text-end">
-                <p className="text-[26px] font-bold">{activeResult.member?.name || "عضو غير مسجل"}</p>
+                <p className="text-[26px] font-bold">
+                  {activeResult.member?.name || "عضو غير مسجل"}
+                </p>
                 <p className="text-sm opacity-90 font-mono">
                   كود {activeResult.member?.code || "---"}
                 </p>
@@ -533,18 +707,55 @@ export default function ReceptionScanPage() {
                 )}
               </div>
 
+              {/* Same-Day Duplicate Scan Warning Alert */}
+              {activeResult.hasPreviousScanToday && (
+                <div className="col-span-full bg-black/40 border-2 border-amber-400 rounded-xl p-3 flex flex-col sm:flex-row items-center justify-between gap-2.5 text-xs font-bold text-white shadow-md animate-in slide-in-from-top-1">
+                  <div className="flex items-center gap-2.5">
+                    <div className="h-8 w-8 rounded-lg bg-amber-400 text-amber-950 flex items-center justify-center shrink-0 font-bold">
+                      <AlertTriangle className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <div className="text-amber-300 font-extrabold text-sm flex items-center gap-2">
+                        <span>⚠️ تنبيه: مسح دخول مكرر اليوم</span>
+                        <span className="bg-amber-400 text-amber-950 px-2 py-0.5 rounded-full text-[11px] font-black">
+                          المرة {(activeResult.scansCountToday || 0) + 1} اليوم
+                        </span>
+                      </div>
+                      <p className="text-white/90 text-xs mt-0.5 font-normal">
+                        تم تسجيل مسح دخول هذا العضو مسبقاً اليوم
+                        {activeResult.lastScanTimeToday
+                          ? ` (آخر دخول في تمام الساعة ${new Date(activeResult.lastScanTimeToday).toLocaleTimeString("ar-EG", { hour: "2-digit", minute: "2-digit" })})`
+                          : ""}
+                        . يرجى التأكد من هوية العضو وسبب تكرار الدخول.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* Debt Alert on Banner if member owes debt */}
               {(activeResult.member?.remainingDebt ?? 0) > 0 && (
                 <div className="col-span-full bg-black/35 border border-white/20 rounded-xl p-3 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs font-bold text-white shadow-sm">
                   <div className="flex items-center gap-2">
                     <AlertTriangle className="h-4 w-4 text-amber-300 shrink-0" />
                     <span>
-                      تنبيه: مديونية مستحقة على العضو قدرها {((activeResult.member?.remainingDebt || 0) / 100).toFixed(2)} ج.م
+                      تنبيه: مديونية مستحقة على العضو قدرها{" "}
+                      {(
+                        (activeResult.member?.remainingDebt || 0) / 100
+                      ).toFixed(2)}{" "}
+                      ج.م
                     </span>
                   </div>
                   <button
                     type="button"
-                    onClick={() => router.push(`/pos?memberId=${activeResult.member?.id}`)}
+                    onClick={() => {
+                      if (activeResult.member?.id) {
+                        handleCollectForMemberId(
+                          activeResult.member.id,
+                          activeResult.member.name,
+                        );
+                      }
+                    }}
                     className="px-3 py-1.5 bg-white text-[#B3261E] hover:bg-white/90 rounded-lg text-xs font-bold transition-all shadow-sm cursor-pointer"
                   >
                     تحصيل المتبقي الآن
@@ -556,37 +767,60 @@ export default function ReceptionScanPage() {
               <div className="mt-1 space-y-1">
                 <div className="flex items-center gap-2">
                   <span className="text-xs px-2.5 py-0.5 rounded-full font-bold bg-white/20 text-white">
-                    {activeResult.planKind === "CLASS" || activeResult.subscription?.kind === "CLASS"
+                    {activeResult.planKind === "CLASS" ||
+                    activeResult.subscription?.kind === "CLASS"
                       ? "حصة كلاس جماعي"
-                      : activeResult.planKind === "PT" || activeResult.subscription?.kind === "PT"
-                      ? "تدريب خاص PT"
-                      : "اشتراك جيم عام"}
+                      : activeResult.planKind === "PT" ||
+                          activeResult.subscription?.kind === "PT"
+                        ? "تدريب خاص PT"
+                        : "اشتراك جيم عام"}
                   </span>
                   <span className="text-base font-bold text-white">
-                    {activeResult.planName || activeResult.subscription?.planName || "بدون باقة نشطة"}
+                    {activeResult.planName ||
+                      activeResult.subscription?.planName ||
+                      "بدون باقة نشطة"}
                   </span>
                 </div>
 
                 <div className="text-xs text-white/90 font-medium space-y-0.5">
-                  {(activeResult.className || activeResult.subscription?.className) && (
+                  {(activeResult.className ||
+                    activeResult.subscription?.className) && (
                     <p className="font-bold text-[#C6F24E]">
-                      الحصة: {activeResult.className || activeResult.subscription?.className} ({activeResult.classTime || activeResult.subscription?.classTime})
+                      الحصة:{" "}
+                      {activeResult.className ||
+                        activeResult.subscription?.className}{" "}
+                      (
+                      {activeResult.classTime ||
+                        activeResult.subscription?.classTime}
+                      )
                     </p>
                   )}
-                  {(activeResult.coachName || activeResult.subscription?.coachName) && (
-                    <p>الكابتن: {activeResult.coachName || activeResult.subscription?.coachName}</p>
+                  {(activeResult.coachName ||
+                    activeResult.subscription?.coachName) && (
+                    <p>
+                      الكابتن:{" "}
+                      {activeResult.coachName ||
+                        activeResult.subscription?.coachName}
+                    </p>
                   )}
                   <p>
-                    {activeResult.daysLeft !== undefined || activeResult.subscription?.daysLeft !== undefined
+                    {activeResult.daysLeft !== undefined ||
+                    activeResult.subscription?.daysLeft !== undefined
                       ? `متبقي ${activeResult.daysLeft ?? activeResult.subscription?.daysLeft} يوم`
                       : ""}
-                    {(activeResult.sessionsLeft !== undefined && activeResult.sessionsLeft !== null) ||
-                    (activeResult.subscription?.sessionsLeft !== undefined && activeResult.subscription?.sessionsLeft !== null)
+                    {(activeResult.sessionsLeft !== undefined &&
+                      activeResult.sessionsLeft !== null) ||
+                    (activeResult.subscription?.sessionsLeft !== undefined &&
+                      activeResult.subscription?.sessionsLeft !== null)
                       ? ` · متبقي ${activeResult.sessionsLeft ?? activeResult.subscription?.sessionsLeft} جلسة`
                       : ""}
                     {activeResult.subscription?.endDate && (
                       <span className="opacity-75 ps-2">
-                        (ينتهي: {new Date(activeResult.subscription.endDate).toLocaleDateString("ar-EG")})
+                        (ينتهي:{" "}
+                        {new Date(
+                          activeResult.subscription.endDate,
+                        ).toLocaleDateString("ar-EG")}
+                        )
                       </span>
                     )}
                   </p>
@@ -599,7 +833,12 @@ export default function ReceptionScanPage() {
                       style={{
                         width: `${Math.min(
                           100,
-                          Math.max(15, (activeResult.daysLeft ?? activeResult.subscription?.daysLeft ?? 1) * 3)
+                          Math.max(
+                            15,
+                            (activeResult.daysLeft ??
+                              activeResult.subscription?.daysLeft ??
+                              1) * 3,
+                          ),
                         )}%`,
                       }}
                     />
@@ -621,29 +860,45 @@ export default function ReceptionScanPage() {
               </div>
 
               {/* Other Active Subscriptions Chips */}
-              {activeResult.activeSubscriptions && activeResult.activeSubscriptions.length > 1 && (
-                <div className="col-span-full pt-2.5 border-t border-white/20 flex flex-wrap items-center gap-1.5 text-xs">
-                  <span className="text-[11px] opacity-80">عضويات أخرى نشطة للعضو:</span>
-                  {activeResult.activeSubscriptions
-                    .filter((s) => s.id !== (activeResult.subscriptionId || activeResult.subscription?.id))
-                    .map((s) => (
-                      <span
-                        key={s.id}
-                        className="px-2.5 py-1 rounded-full bg-white/15 border border-white/25 text-[11px] font-bold flex items-center gap-1"
-                      >
-                        <span>{s.kind === "CLASS" ? "🥊 كلاس:" : s.kind === "PT" ? "🎯 برايفت:" : "🏋️‍♂️ جيم:"}</span>
-                        <span>{s.className || s.planName}</span>
-                      </span>
-                    ))}
-                </div>
-              )}
+              {activeResult.activeSubscriptions &&
+                activeResult.activeSubscriptions.length > 1 && (
+                  <div className="col-span-full pt-2.5 border-t border-white/20 flex flex-wrap items-center gap-1.5 text-xs">
+                    <span className="text-[11px] opacity-80">
+                      عضويات أخرى نشطة للعضو:
+                    </span>
+                    {activeResult.activeSubscriptions
+                      .filter(
+                        (s) =>
+                          s.id !==
+                          (activeResult.subscriptionId ||
+                            activeResult.subscription?.id),
+                      )
+                      .map((s) => (
+                        <span
+                          key={s.id}
+                          className="px-2.5 py-1 rounded-full bg-white/15 border border-white/25 text-[11px] font-bold flex items-center gap-1"
+                        >
+                          <span>
+                            {s.kind === "CLASS"
+                              ? "🥊 كلاس:"
+                              : s.kind === "PT"
+                                ? "🎯 برايفت:"
+                                : "🏋️‍♂️ جيم:"}
+                          </span>
+                          <span>{s.className || s.planName}</span>
+                        </span>
+                      ))}
+                  </div>
+                )}
 
               {/* Expiring Soon Banner */}
               {activeResult.expiringSoon && (
                 <div className="col-span-full mt-1 bg-[#FFF1D6] text-[#6B4400] rounded-[10px] p-[10px_14px] font-bold text-sm flex items-center justify-between gap-2 shadow-sm">
                   <div className="flex items-center gap-2">
                     <AlertTriangle className="h-4 w-4 shrink-0 text-[#8A5A00]" />
-                    <span>الاشتراك ينتهي خلال 3 أيام. اعرض التجديد على العضو الآن.</span>
+                    <span>
+                      الاشتراك ينتهي خلال 3 أيام. اعرض التجديد على العضو الآن.
+                    </span>
                   </div>
                   <Button
                     size="sm"
@@ -656,63 +911,82 @@ export default function ReceptionScanPage() {
               )}
 
               {/* Next Action Button (for Denied Scans) */}
-              {!activeResult.allowed && REASON_CONFIG[activeResult.reason]?.actionLabel && (
-                <div className="col-span-full mt-2 pt-3 border-t border-white/20 flex flex-col sm:flex-row items-center justify-between gap-3">
-                  <span className="text-sm text-white/90">
-                    السبب: {REASON_CONFIG[activeResult.reason]?.message}
-                  </span>
-                  <div className="flex items-center gap-2 w-full sm:w-auto">
-                    <Button
-                      variant="lime"
-                      className="w-full sm:w-auto font-bold px-6 shadow-md"
-                      onClick={() => handleNextAction(REASON_CONFIG[activeResult.reason]!.actionType)}
-                    >
-                      {REASON_CONFIG[activeResult.reason]!.actionLabel}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      className="bg-transparent text-white border-white/40 hover:bg-white/10"
-                      onClick={dismissResult}
-                    >
-                      إغلاق (Esc)
-                    </Button>
+              {!activeResult.allowed &&
+                REASON_CONFIG[activeResult.reason]?.actionLabel && (
+                  <div className="col-span-full mt-2 pt-3 border-t border-white/20 flex flex-col sm:flex-row items-center justify-between gap-3">
+                    <span className="text-sm text-white/90">
+                      السبب: {REASON_CONFIG[activeResult.reason]?.message}
+                    </span>
+                    <div className="flex items-center gap-2 w-full sm:w-auto">
+                      <Button
+                        variant="lime"
+                        className="w-full sm:w-auto font-bold px-6 shadow-md"
+                        onClick={() =>
+                          handleNextAction(
+                            REASON_CONFIG[activeResult.reason]!.actionType,
+                          )
+                        }
+                      >
+                        {REASON_CONFIG[activeResult.reason]!.actionLabel}
+                      </Button>
+                      <Button
+                        variant="outline"
+                        className="bg-transparent text-white border-white/40 hover:bg-white/10"
+                        onClick={dismissResult}
+                      >
+                        إغلاق (Esc)
+                      </Button>
+                    </div>
                   </div>
-                </div>
-              )}
+                )}
             </div>
           </div>
         ) : (
           <section className="bg-white border-2 border-dashed border-[#E1E5DF] rounded-[18px] p-8 text-center flex flex-col items-center justify-center gap-2 text-[#5B6470] shadow-sm min-h-[160px]">
             <QrCode className="h-10 w-10 text-[#5B6470]/50" />
-            <p className="text-base font-bold text-[#14181F]">جاهز لمسح الباركود</p>
-            <p className="text-xs">امسح باركود العضو بجهاز المسح أو أدخل الكود في حقل البحث أعلاه</p>
+            <p className="text-base font-bold text-[#14181F]">
+              جاهز لمسح الباركود
+            </p>
+            <p className="text-xs">
+              امسح باركود العضو بجهاز المسح أو أدخل الكود في حقل البحث أعلاه
+            </p>
           </section>
         )}
 
         {/* Recent Check-ins Card (Dynamic from Mock Data AccessLog) */}
         <section className="bg-white border border-[#E1E5DF] rounded-[14px] p-[18px]">
           <div className="flex items-center justify-between mb-1.5">
-            <h3 className="text-base font-bold text-[#14181F]">آخر عمليات الدخول</h3>
-            <span className="text-xs text-[#5B6470] font-medium">سجل اليوم المباشر</span>
+            <h3 className="text-base font-bold text-[#14181F]">
+              آخر عمليات الدخول
+            </h3>
+            <span className="text-xs text-[#5B6470] font-medium">
+              سجل اليوم المباشر
+            </span>
           </div>
 
           <div className="flex flex-col">
             {accessLogs.slice(0, 7).map((log) => {
-              const timeStr = new Date(log.scannedAt).toLocaleTimeString("ar-EG", {
-                hour: "2-digit",
-                minute: "2-digit",
-              });
+              const timeStr = new Date(log.scannedAt).toLocaleTimeString(
+                "ar-EG",
+                {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                },
+              );
 
-              const memberName = log.memberName || (log as any).member?.name || "عضو غير مسجل";
-              const memberCode = (log as any).memberCode || (log as any).member?.code;
-              const planName = log.planName || (log as any).subscription?.plan?.name;
+              const memberName =
+                log.memberName || (log as any).member?.name || "عضو غير مسجل";
+              const memberCode =
+                (log as any).memberCode || (log as any).member?.code;
+              const planName =
+                log.planName || (log as any).subscription?.plan?.name;
 
               return (
                 <div
                   key={log.id}
                   className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 py-3 border-t border-[#E1E5DF]"
                 >
-                  <div className="flex items-center gap-2 flex-1">
+                  <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
                     <span className="font-bold text-[#14181F] text-sm">
                       {memberName}
                     </span>
@@ -726,6 +1000,15 @@ export default function ReceptionScanPage() {
                         · {planName}
                       </span>
                     )}
+                    {(log as any).isDuplicateToday && (
+                      <span
+                        className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-300 px-2 py-0.5 rounded-full shrink-0"
+                        title={`العضو لديه ${(log as any).scansCountToday || 2} عمليات دخول مسجلة اليوم`}
+                      >
+                        <AlertTriangle className="h-3 w-3 text-amber-600 shrink-0" />
+                        <span>دخول مكرر اليوم</span>
+                      </span>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
@@ -734,48 +1017,49 @@ export default function ReceptionScanPage() {
                         log.allowed
                           ? "g"
                           : log.reason === "CLASS_NOT_STARTED"
-                          ? "w"
-                          : "r"
+                            ? "w"
+                            : "r"
                       }
                     >
                       {REASON_CONFIG[log.reason]?.message || log.reason}
                     </Badge>
 
                     {/* Action button if actionable denial */}
-                    {!log.allowed && log.reason === "PAYMENT_OVERDUE" && (
+                    {!log.allowed && log.reason === "PAYMENT_OVERDUE" && log.memberId && (
                       <Button
                         variant="lime"
                         size="sm"
                         onClick={() =>
-                          toast({
-                            title: "تحصيل المتبقي",
-                            description: `فتح نافذة تحصيل المتبقي للعضو: ${log.memberName}`,
-                            variant: "warning",
-                          })
+                          handleCollectForMemberId(log.memberId!, memberName)
                         }
                       >
                         تحصيل المتبقي
                       </Button>
                     )}
 
-                    {!log.allowed && log.reason === "EXPIRED" && (
+                    {!log.allowed && log.reason === "EXPIRED" && log.memberId && (
                       <Button
                         variant="default"
                         size="sm"
-                        onClick={() =>
-                          toast({
-                            title: "تجديد اشتراك",
-                            description: `فتح نموذج تجديد الاشتراك للعضو: ${log.memberName}`,
-                          })
-                        }
+                        onClick={() => handleRenewForMemberId(log.memberId!)}
                       >
                         تجديد
                       </Button>
                     )}
 
-                    <span className="text-[13px] text-[#5B6470] tabular-nums ps-2">
+                    <span className="text-[13px] text-[#5B6470] tabular-nums ps-1">
                       {timeStr}
                     </span>
+
+                    {/* Delete scan record / session recorder */}
+                    <button
+                      type="button"
+                      onClick={() => setLogToDelete(log)}
+                      className="text-gray-400 hover:text-red-600 p-1.5 rounded-lg hover:bg-red-50 transition-colors shrink-0 cursor-pointer"
+                      title="حذف عملية الدخول"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
                   </div>
                 </div>
               );
@@ -788,20 +1072,30 @@ export default function ReceptionScanPage() {
       <aside className="p-6 md:p-[26px_22px] flex flex-col gap-[14px] border-inline-start border-[#E1E5DF] bg-white lg:h-full lg:overflow-y-auto min-h-0 shrink-0">
         <div className="flex items-center justify-between pb-2 border-b border-[#E1E5DF]">
           <h3 className="text-base font-bold text-[#14181F]">حصص اليوم</h3>
-          <span className="text-xs text-[#5B6470] font-medium">{todayFormatted}</span>
+          <span className="text-xs text-[#5B6470] font-medium">
+            {todayFormatted}
+          </span>
         </div>
 
         {isLoadingClasses ? (
-          <div className="p-6 text-center text-sm text-[#5B6470]">جاري تحميل الحصص...</div>
+          <div className="p-6 text-center text-sm text-[#5B6470]">
+            جاري تحميل الحصص...
+          </div>
         ) : todayClasses.length === 0 ? (
-          <div className="p-6 text-center text-sm text-[#5B6470]">لا توجد حصص مجدولة اليوم</div>
+          <div className="p-6 text-center text-sm text-[#5B6470]">
+            لا توجد حصص مجدولة اليوم
+          </div>
         ) : (
           todayClasses.map((cls) => {
-            const isStarted = cls.status === "IN_PROGRESS" || (cls.status as string) === "RUNNING";
+            const isStarted =
+              cls.status === "IN_PROGRESS" ||
+              (cls.status as string) === "RUNNING";
             const isEnded = cls.status === "ENDED";
             const isCancelled = cls.status === "CANCELLED";
-            const coachDisplayName = cls.coachName || (cls as any).coach?.name || "بدون مدرب";
-            const enrolledCount = cls.enrolledMembersCount ?? (cls as any).registeredCount ?? 0;
+            const coachDisplayName =
+              cls.coachName || (cls as any).coach?.name || "بدون مدرب";
+            const enrolledCount =
+              cls.enrolledMembersCount ?? (cls as any).registeredCount ?? 0;
             const startTimeStr = cls.effectiveStartTime || cls.startTime || "";
 
             return (
@@ -810,38 +1104,38 @@ export default function ReceptionScanPage() {
                 className="bg-white border border-[#E1E5DF] rounded-[14px] p-[18px] flex flex-col gap-1 transition-shadow hover:shadow-subtle"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <b className="text-[15px] font-bold text-[#14181F]">{cls.name}</b>
+                  <b className="text-[15px] font-bold text-[#14181F]">
+                    {cls.name}
+                  </b>
                   <Badge
                     variant={
                       isCancelled
                         ? "r"
                         : isStarted
-                        ? "g"
-                        : isEnded
-                        ? "default"
-                        : "w"
+                          ? "g"
+                          : isEnded
+                            ? "default"
+                            : "w"
                     }
                   >
                     {isCancelled
                       ? "ملغاة"
                       : isStarted
-                      ? "جارية"
-                      : isEnded
-                      ? "منتهية"
-                      : "لم تبدأ"}
+                        ? "جارية"
+                        : isEnded
+                          ? "منتهية"
+                          : "لم تبدأ"}
                   </Badge>
                 </div>
 
                 <p className="text-[13px] text-[#5B6470] my-1.5">
-                  {isCancelled ? (
-                    "تم إلغاء الحصة اليوم"
-                  ) : isStarted ? (
-                    `بدأت ${startTimeStr} · مسجل ${enrolledCount}`
-                  ) : isEnded ? (
-                    "انتهت الحصة وأُغلق الحضور"
-                  ) : (
-                    `المدرب: ${coachDisplayName} · ${enrolledCount} مسجل`
-                  )}
+                  {isCancelled
+                    ? "تم إلغاء الحصة اليوم"
+                    : isStarted
+                      ? `بدأت ${startTimeStr} · مسجل ${enrolledCount}`
+                      : isEnded
+                        ? "انتهت الحصة وأُغلق الحضور"
+                        : `المدرب: ${coachDisplayName} · ${enrolledCount} مسجل`}
                 </p>
 
                 {/* Class Control Buttons */}
@@ -1015,7 +1309,8 @@ export default function ReceptionScanPage() {
             <div className="p-3 bg-amber-50 border border-amber-200 rounded-2xl flex items-center gap-2.5 text-xs text-amber-900 font-medium">
               <Sparkles className="h-5 w-5 text-amber-600 shrink-0" />
               <span>
-                يمتلك العضو عضويات متعددة نشطة في نفس الوقت (مثل الجيم والكلاس). يرجى الضغط على النشاط المطلوب لتسجيل الحضور به:
+                يمتلك العضو عضويات متعددة نشطة في نفس الوقت (مثل الجيم والكلاس).
+                يرجى الضغط على النشاط المطلوب لتسجيل الحضور به:
               </span>
             </div>
 
@@ -1028,13 +1323,15 @@ export default function ReceptionScanPage() {
                   <button
                     key={sub.id}
                     type="button"
-                    onClick={() => handleSelectSubscription(disambiguationData.query, sub.id)}
+                    onClick={() =>
+                      handleSelectSubscription(disambiguationData.query, sub.id)
+                    }
                     className={`w-full text-right p-4 rounded-2xl border-2 transition-all flex items-center justify-between group cursor-pointer ${
                       isClass
                         ? "border-emerald-200 bg-emerald-50/30 hover:border-emerald-500 hover:bg-emerald-50"
                         : isPt
-                        ? "border-blue-200 bg-blue-50/30 hover:border-blue-500 hover:bg-blue-50"
-                        : "border-[#E1E5DF] bg-white hover:border-[#14181F] hover:bg-[#F2F4F1]"
+                          ? "border-blue-200 bg-blue-50/30 hover:border-blue-500 hover:bg-blue-50"
+                          : "border-[#E1E5DF] bg-white hover:border-[#14181F] hover:bg-[#F2F4F1]"
                     }`}
                   >
                     <div className="flex items-center gap-3">
@@ -1043,8 +1340,8 @@ export default function ReceptionScanPage() {
                           isClass
                             ? "bg-emerald-600 text-white"
                             : isPt
-                            ? "bg-blue-600 text-white"
-                            : "bg-[#14181F] text-[#C6F24E]"
+                              ? "bg-blue-600 text-white"
+                              : "bg-[#14181F] text-[#C6F24E]"
                         }`}
                       >
                         {isClass ? (
@@ -1061,16 +1358,16 @@ export default function ReceptionScanPage() {
                             {isClass
                               ? `حضور كلاس: ${sub.className || sub.planName}`
                               : isPt
-                              ? `جلسة تدريب خاص (PT)`
-                              : `دخول صالة الجيم (عام)`}
+                                ? `جلسة تدريب خاص (PT)`
+                                : `دخول صالة الجيم (عام)`}
                           </span>
                           <span
                             className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
                               isClass
                                 ? "bg-emerald-100 text-emerald-800"
                                 : isPt
-                                ? "bg-blue-100 text-blue-800"
-                                : "bg-gray-100 text-gray-800"
+                                  ? "bg-blue-100 text-blue-800"
+                                  : "bg-gray-100 text-gray-800"
                             }`}
                           >
                             {sub.planName}
@@ -1084,10 +1381,13 @@ export default function ReceptionScanPage() {
                               <span>الموعد: {sub.classTime}</span>
                             </span>
                           )}
-                          {sub.coachName && <span>الكابتن: {sub.coachName}</span>}
-                          {sub.sessionsLeft !== undefined && sub.sessionsLeft !== null && (
-                            <span>متبقي {sub.sessionsLeft} جلسة</span>
+                          {sub.coachName && (
+                            <span>الكابتن: {sub.coachName}</span>
                           )}
+                          {sub.sessionsLeft !== undefined &&
+                            sub.sessionsLeft !== null && (
+                              <span>متبقي {sub.sessionsLeft} جلسة</span>
+                            )}
                           {sub.daysLeft !== undefined && (
                             <span>متبقي {sub.daysLeft} يوم</span>
                           )}
@@ -1119,6 +1419,66 @@ export default function ReceptionScanPage() {
                 }}
               >
                 الدخول التلقائي
+              </Button>
+            </div>
+          </div>
+        </Dialog>
+      )}
+
+      {/* Delete Access Log Confirmation Dialog */}
+      {logToDelete && (
+        <Dialog
+          isOpen={Boolean(logToDelete)}
+          onClose={() => setLogToDelete(null)}
+          title="حذف سجل الدخول"
+          description="تأكيد حذف عملية الدخول للعضو واستعادة الحصة إن وُجدت"
+        >
+          <div className="space-y-4 pt-2" dir="rtl">
+            <div className="p-3.5 bg-red-50 border border-red-200 rounded-2xl flex items-center gap-3 text-red-900 text-xs font-medium">
+              <AlertTriangle className="h-5 w-5 text-red-600 shrink-0" />
+              <div>
+                <p className="font-bold text-red-950 text-sm">
+                  هل أنت متأكد من حذف هذا السجل؟
+                </p>
+                <p className="text-red-800/90 mt-0.5">
+                  العضو:{" "}
+                  <span className="font-bold text-red-950">
+                    {logToDelete.memberName || "عضو غير مسجل"}
+                  </span>{" "}
+                  · الوقت:{" "}
+                  <span className="font-mono">
+                    {new Date(logToDelete.scannedAt).toLocaleTimeString(
+                      "ar-EG",
+                      { hour: "2-digit", minute: "2-digit" },
+                    )}
+                  </span>
+                </p>
+              </div>
+            </div>
+
+            <p className="text-xs text-[#5B6470] leading-relaxed">
+              سيتم إزالة هذا السجل نهائياً من سجلات الحضور. إذا كانت هذه العملية
+              قد خصمت حصة من اشتراك العضو، فسيتم استعادة الحصة تلقائياً إلى
+              رصيده.
+            </p>
+
+            <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#E1E5DF]">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setLogToDelete(null)}
+                disabled={isDeletingLog}
+              >
+                إلغاء
+              </Button>
+              <Button
+                variant="destructive"
+                size="sm"
+                onClick={handleConfirmDeleteLog}
+                disabled={isDeletingLog}
+                className="bg-[#B3261E] hover:bg-[#971f18] text-white font-bold"
+              >
+                {isDeletingLog ? "جاري الحذف..." : "تأكيد الحذف"}
               </Button>
             </div>
           </div>

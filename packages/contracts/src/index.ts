@@ -1061,7 +1061,12 @@ export interface AccessLog {
   scannedAt: string;
   scannedById: string | null;
   memberName?: string;
+  memberCode?: string | null;
+  memberPhone?: string | null;
   planName?: string;
+  planKind?: string | null;
+  isDuplicateToday?: boolean;
+  scansCountToday?: number;
 }
 
 export interface ClassSession {
@@ -1152,6 +1157,10 @@ export interface ScanResult {
   expiringSoon?: boolean;
   nextAction?: string | null;
   duplicate?: boolean;
+  hasPreviousScanToday?: boolean;
+  scansCountToday?: number;
+  lastScanTimeToday?: string | null;
+  lastScanAllowedToday?: boolean | null;
   hasMultipleSubscriptions?: boolean;
   activeSubscriptions?: Array<{
     id: string;

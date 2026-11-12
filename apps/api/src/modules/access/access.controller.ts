@@ -2,6 +2,8 @@ import {
   Controller,
   Post,
   Get,
+  Delete,
+  Param,
   Body,
   Query,
   UseGuards,
@@ -38,5 +40,14 @@ export class AccessController {
   ) {
     const lim = limit ? parseInt(limit, 10) : 20;
     return this.accessService.getRecentLogs(user.gymId, lim);
+  }
+
+  @Delete("logs/:id")
+  @Roles("SUPER_ADMIN", "GYM_ADMIN", "RECEPTION")
+  async deleteLog(
+    @CurrentUser() user: any,
+    @Param("id") id: string
+  ) {
+    return this.accessService.deleteLog(user.gymId, id);
   }
 }

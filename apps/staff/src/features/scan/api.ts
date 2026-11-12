@@ -30,6 +30,9 @@ export const scanApi = {
   listAccessLogs: async (limit: number = 20) => {
     return http.get<any[]>(`/access/logs?limit=${limit}`);
   },
+  deleteLog: async (logId: string) => {
+    return http.delete<any>(`/access/logs/${logId}`);
+  },
   unfreezeSubscription: async (subscriptionId: string) => {
     return http.post<any>(`/subscriptions/${subscriptionId}/unfreeze`);
   },
