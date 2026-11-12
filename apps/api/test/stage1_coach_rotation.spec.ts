@@ -473,7 +473,13 @@ describe("Stage 1: Coach Rotation & First Subscription Flow Acceptance Tests", (
       .send({ coachId: coachBId });
 
     expect(manualRes.status).toBe(201);
-    expect(manualRes.body.status).toBe("ACCEPTED");
+    expect(manualRes.body.status).toBe("PENDING");
+
+    // Coach B accepts the manual assignment request
+    await request(server)
+      .post(`/api/v1/fitness-assignments/${manualRes.body.id}/accept`)
+      .set("Authorization", `Bearer ${coachBToken}`)
+      .expect(201);
 
     // Original pending assignment for A is superseded
     const oldAss = await prisma.fitnessProfileAssignment.findUnique({
@@ -488,10 +494,18 @@ describe("Stage 1: Coach Rotation & First Subscription Flow Acceptance Tests", (
     expect(traineeB!.freeSessionsGranted).toBe(1);
 
     // Call manual assign a second time (e.g. switch to Coach C)
-    await request(server)
+    const manualCRes = await request(server)
       .post(`/api/v1/fitness-profiles/${profileId}/assign`)
       .set("Authorization", `Bearer ${receptionToken}`)
       .send({ coachId: coachCId })
+      .expect(201);
+
+    expect(manualCRes.body.status).toBe("PENDING");
+
+    // Coach C accepts
+    await request(server)
+      .post(`/api/v1/fitness-assignments/${manualCRes.body.id}/accept`)
+      .set("Authorization", `Bearer ${coachCToken}`)
       .expect(201);
 
     // Coach C trainee created, but freeSessionsGranted should be 0 (only granted once per profile)

@@ -323,6 +323,17 @@ export class FitnessProfilesService {
     const settings = await this.getGymSettings(gymId);
 
     return this.prisma.$transaction(async (tx) => {
+      // Check if free sessions were already granted for this profile
+      const previousAccepted = await tx.fitnessProfileAssignment.findFirst({
+        where: {
+          profileId: assignment.profileId,
+          status: "ACCEPTED",
+          id: { not: assignmentId },
+        },
+      });
+      const shouldGrant = !previousAccepted;
+      const freeSessionsToGrant = shouldGrant ? settings.freeSessions : 0;
+
       const updated = await tx.fitnessProfileAssignment.update({
         where: { id: assignmentId },
         data: {
@@ -331,7 +342,7 @@ export class FitnessProfilesService {
         },
       });
 
-      // Upsert CoachTrainee & grant free sessions
+      // Upsert CoachTrainee & grant free sessions (only once per profile)
       const existingTrainee = await tx.coachTrainee.findFirst({
         where: {
           gymId,
@@ -345,7 +356,9 @@ export class FitnessProfilesService {
           where: { id: existingTrainee.id },
           data: {
             isActive: true,
-            freeSessionsGranted: { increment: settings.freeSessions },
+            ...(freeSessionsToGrant > 0
+              ? { freeSessionsGranted: { increment: freeSessionsToGrant } }
+              : {}),
           },
         });
       } else {
@@ -355,7 +368,7 @@ export class FitnessProfilesService {
             coachId,
             memberId: assignment.profile.memberId,
             isActive: true,
-            freeSessionsGranted: settings.freeSessions,
+            freeSessionsGranted: freeSessionsToGrant,
             freeSessionsUsed: 0,
           },
         });
@@ -430,68 +443,44 @@ export class FitnessProfilesService {
   ) {
     const profile = await this.prisma.fitnessProfile.findFirst({
       where: { id: profileId, gymId },
+      include: {
+        member: true,
+      },
     });
     if (!profile) throw new NotFoundException("Profile not found");
 
-    const settings = await this.getGymSettings(gymId);
-
     return this.prisma.$transaction(async (tx) => {
-      // Check if free sessions were already granted for this profile
-      const previousAccepted = await tx.fitnessProfileAssignment.findFirst({
-        where: { profileId, status: "ACCEPTED" },
-      });
-
-      const shouldGrant = !previousAccepted;
-      const freeSessionsToGrant = shouldGrant ? settings.freeSessions : 0;
-
       // Mark all pending assignments as SUPERSEDED
       await tx.fitnessProfileAssignment.updateMany({
         where: { profileId, status: "PENDING" },
         data: { status: "SUPERSEDED" },
       });
 
-      // Create MANUAL accepted assignment
+      // Create MANUAL PENDING assignment so coach receives a request to accept/reject
       const assignment = await tx.fitnessProfileAssignment.create({
         data: {
           gymId,
           profileId,
           coachId: dto.coachId,
           source: "MANUAL",
-          status: "ACCEPTED",
-          respondedAt: new Date(),
+          status: "PENDING",
           createdById: actorId,
         },
       });
 
-      // Upsert CoachTrainee
-      const existingTrainee = await tx.coachTrainee.findFirst({
-        where: {
+      // Send notification to the assigned coach
+      const memberName = profile.member?.name || "عضو جديد";
+      await tx.notification.create({
+        data: {
           gymId,
-          coachId: dto.coachId,
-          memberId: profile.memberId,
+          recipientType: "STAFF",
+          recipientId: dto.coachId,
+          type: "NEW_MEMBER_ASSIGNMENT",
+          title: "ترشيح عضو جديد (يدوي)",
+          body: `تم تكليف العضو الجديد ${memberName} إليك يدوياً بواسطة الاستقبال. يرجى مراجعة الطلب وقبوله.`,
+          dedupeKey: `fit-manual-assign:${assignment.id}`,
         },
       });
-
-      if (existingTrainee) {
-        await tx.coachTrainee.update({
-          where: { id: existingTrainee.id },
-          data: {
-            isActive: true,
-            ...(freeSessionsToGrant > 0 ? { freeSessionsGranted: { increment: freeSessionsToGrant } } : {}),
-          },
-        });
-      } else {
-        await tx.coachTrainee.create({
-          data: {
-            gymId,
-            coachId: dto.coachId,
-            memberId: profile.memberId,
-            isActive: true,
-            freeSessionsGranted: freeSessionsToGrant,
-            freeSessionsUsed: 0,
-          },
-        });
-      }
 
       // Move coach to back of queue
       const queueEntries = await tx.coachRotationQueue.findMany({

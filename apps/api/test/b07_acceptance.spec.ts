@@ -340,14 +340,20 @@ describe("B07 Coach Operations Acceptance Tests", () => {
       expect(nextAssignment).toBeDefined();
       expect(nextAssignment.coachId).toBe(coach3Id);
 
-      // Reception assigns Coach 1 manually -> supersedes pending assignment and creates CoachTrainee
+      // Reception assigns Coach 1 manually -> supersedes pending assignment and creates request
       const manualRes = await request(server)
         .post(`/api/v1/fitness-profiles/${profile.id}/assign`)
         .set("Authorization", `Bearer ${receptionToken}`)
         .send({ coachId });
       expect(manualRes.status).toBe(201);
       expect(manualRes.body.source).toBe("MANUAL");
-      expect(manualRes.body.status).toBe("ACCEPTED");
+      expect(manualRes.body.status).toBe("PENDING");
+
+      // Coach 1 accepts the manual assignment request
+      await request(server)
+        .post(`/api/v1/fitness-assignments/${manualRes.body.id}/accept`)
+        .set("Authorization", `Bearer ${coachToken}`)
+        .expect(201);
 
       // Verify CoachTrainee created with 1 free session
       const trainee = await prisma.coachTrainee.findFirst({
