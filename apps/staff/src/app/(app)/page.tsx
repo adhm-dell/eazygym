@@ -1087,6 +1087,14 @@ export default function ReceptionScanPage() {
                           <span>دخول مكرر اليوم</span>
                         </span>
                       )}
+                      {hasDebt && (
+                        <span
+                          className="inline-flex items-center gap-1 text-[11px] font-bold text-red-700 bg-red-50 border border-red-200 px-2 py-0.5 rounded-full shrink-0"
+                          title={`مديونية مستحقة على العضو: ${(((log as any).memberRemainingDebt || 0) / 100).toFixed(2)} ج.م`}
+                        >
+                          <span>متبقي: {(((log as any).memberRemainingDebt || 0) / 100).toFixed(2)} ج.م</span>
+                        </span>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
@@ -1102,21 +1110,19 @@ export default function ReceptionScanPage() {
                         {REASON_CONFIG[log.reason]?.message || log.reason}
                       </Badge>
 
-                      {/* Action button if actionable denial: only show collect if member currently owes debt */}
-                      {!log.allowed &&
-                        log.reason === "PAYMENT_OVERDUE" &&
-                        log.memberId &&
-                        hasDebt && (
-                          <Button
-                            variant="lime"
-                            size="sm"
-                            onClick={() =>
-                              handleCollectForMemberId(log.memberId!, memberName)
-                            }
-                          >
-                            تحصيل المتبقي
-                          </Button>
-                        )}
+                      {/* Action button: Show collect if member currently owes debt */}
+                      {log.memberId && hasDebt && (
+                        <Button
+                          variant="lime"
+                          size="sm"
+                          onClick={() =>
+                            handleCollectForMemberId(log.memberId!, memberName)
+                          }
+                          title={`تحصيل المبلغ المتبقي (${(((log as any).memberRemainingDebt || 0) / 100).toFixed(2)} ج.م)`}
+                        >
+                          تحصيل المتبقي
+                        </Button>
+                      )}
 
                       {!log.allowed &&
                         log.reason === "EXPIRED" &&
