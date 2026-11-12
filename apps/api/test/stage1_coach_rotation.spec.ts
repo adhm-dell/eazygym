@@ -559,4 +559,98 @@ describe("Stage 1: Coach Rotation & First Subscription Flow Acceptance Tests", (
     expect(coachIds).toContain(coachAId);
     expect(coachIds).toContain(coachBId);
   });
+
+  it("Test 7: Rejection counts as a received distribution so coach cannot avoid fairness penalty", async () => {
+    await setCoachShift(coachAId, true);
+    await setCoachShift(coachBId, true);
+
+    // Initial queue: A (1), B (2)
+    await prisma.coachRotationQueue.createMany({
+      data: [
+        { gymId, coachId: coachAId, position: 1 },
+        { gymId, coachId: coachBId, position: 2 },
+      ],
+    });
+
+    // Create 3 dummy assignments for Coach A, and 4 dummy assignments for Coach B
+    for (let i = 0; i < 3; i++) {
+      const dummyMember = await createTestMember(`dummyA-${i}`);
+      const prof = await prisma.fitnessProfile.create({
+        data: { gymId, memberId: dummyMember.id },
+      });
+      await prisma.fitnessProfileAssignment.create({
+        data: {
+          gymId,
+          profileId: prof.id,
+          coachId: coachAId,
+          source: "ROTATION",
+          status: "ACCEPTED",
+        },
+      });
+    }
+
+    for (let i = 0; i < 4; i++) {
+      const dummyMember = await createTestMember(`dummyB-${i}`);
+      const prof = await prisma.fitnessProfile.create({
+        data: { gymId, memberId: dummyMember.id },
+      });
+      await prisma.fitnessProfileAssignment.create({
+        data: {
+          gymId,
+          profileId: prof.id,
+          coachId: coachBId,
+          source: "ROTATION",
+          status: "ACCEPTED",
+        },
+      });
+    }
+
+    // Now Coach A has 3, Coach B has 4
+    // New member 1 arrives -> should go to Coach A (3 < 4)
+    const member1 = await createTestMember("fair1");
+    const sale1 = await request(server)
+      .post("/api/v1/invoices")
+      .set("Authorization", `Bearer ${receptionToken}`)
+      .send({
+        memberId: member1.id,
+        items: [{ kind: "SUBSCRIPTION", planId: "plan_gym_1m", quantity: 1 }],
+        payments: [{ method: "CASH", amount: 150000 }],
+      });
+
+    expect(sale1.status).toBe(201);
+    expect(sale1.body.rotation.coachId).toBe(coachAId);
+
+    // Coach A REJECTS Member 1
+    const rejectRes = await request(server)
+      .post(`/api/v1/fitness-assignments/${sale1.body.rotation.assignmentId}/reject`)
+      .set("Authorization", `Bearer ${coachAToken}`)
+      .send({ reason: "جدولي ممتلئ" });
+
+    expect(rejectRes.status).toBe(201);
+    expect(rejectRes.body.status).toBe("REJECTED");
+
+    // Member 1 was auto re-routed to Coach B (who now has 4 + 1 = 5)
+    // Coach A's rejection is COUNTED, so Coach A now has 3 + 1 = 4!
+    const assignmentCountsA = await prisma.fitnessProfileAssignment.count({
+      where: { gymId, coachId: coachAId, status: { in: ["PENDING", "ACCEPTED", "REJECTED"] } },
+    });
+    expect(assignmentCountsA).toBe(4);
+
+    // New Member 2 arrives:
+    // Coach A has 4 distributions (3 accepted + 1 rejected)
+    // Coach B has 5 distributions (4 accepted + 1 re-routed member 1)
+    // Since 4 < 5, Member 2 MUST go to Coach A!
+    const member2 = await createTestMember("fair2");
+    const sale2 = await request(server)
+      .post("/api/v1/invoices")
+      .set("Authorization", `Bearer ${receptionToken}`)
+      .send({
+        memberId: member2.id,
+        items: [{ kind: "SUBSCRIPTION", planId: "plan_gym_1m", quantity: 1 }],
+        payments: [{ method: "CASH", amount: 150000 }],
+      });
+
+    expect(sale2.status).toBe(201);
+    expect(sale2.body.rotation.coachId).toBe(coachAId);
+  });
 });

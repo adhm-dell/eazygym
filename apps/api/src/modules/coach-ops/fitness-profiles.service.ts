@@ -117,12 +117,13 @@ export class FitnessProfilesService {
 
     const activeBreakCoachIds = new Set(activeBreaks.map((b: any) => b.coachId));
 
-    // 2b. Active assignment counts per coach (PENDING or ACCEPTED) for fair least-loaded distribution
+    // 2b. Assignment counts per coach (PENDING, ACCEPTED, or REJECTED) for fair least-loaded distribution
+    // NOTE: REJECTED assignments count as a received distribution so rejecting consumes the coach's turn
     const assignmentCounts = await client.fitnessProfileAssignment.groupBy({
       by: ["coachId"],
       where: {
         gymId,
-        status: { in: ["PENDING", "ACCEPTED"] },
+        status: { in: ["PENDING", "ACCEPTED", "REJECTED"] },
       },
       _count: { id: true },
     });
