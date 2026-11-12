@@ -409,9 +409,28 @@ export class AccessService {
     return response;
   }
 
-  async getRecentLogs(gymId: string, limit = 20) {
+  async getRecentLogs(gymId: string, limit = 50, dateStr?: string) {
+    let dateFilter: any = undefined;
+    if (dateStr && dateStr !== "all") {
+      const parts = dateStr.split("-").map(Number);
+      if (parts.length === 3 && parts[0] && parts[1] && parts[2]) {
+        const start = new Date(parts[0], parts[1] - 1, parts[2], 0, 0, 0, 0);
+        const end = new Date(parts[0], parts[1] - 1, parts[2], 23, 59, 59, 999);
+        dateFilter = { gte: start, lte: end };
+      }
+    } else if (!dateStr) {
+      // Default to TODAY only!
+      const now = new Date();
+      const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+      const end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+      dateFilter = { gte: start, lte: end };
+    }
+
     const logs = await this.prisma.accessLog.findMany({
-      where: { gymId },
+      where: {
+        gymId,
+        ...(dateFilter ? { scannedAt: dateFilter } : {}),
+      },
       include: {
         member: {
           select: {
@@ -471,6 +490,36 @@ export class AccessService {
       }
     }
 
+    // Query active unpaid debt for all members in logs to know if debt still exists
+    const memberIds = Array.from(
+      new Set(logs.map((l) => l.memberId).filter(Boolean) as string[])
+    );
+    const memberDebts = new Map<string, number>();
+    if (memberIds.length > 0) {
+      const openInvoices = await this.prisma.invoice.findMany({
+        where: {
+          gymId,
+          memberId: { in: memberIds },
+          status: "OPEN",
+        },
+        include: { payments: true },
+      });
+
+      for (const inv of openInvoices) {
+        if (!inv.memberId) continue;
+        const totalPiasters = Math.round(Number(inv.total) * 100);
+        const paidPiasters = inv.payments.reduce(
+          (sum, p) => sum + Math.round(Number(p.amount) * 100),
+          0
+        );
+        const debt = Math.max(0, totalPiasters - paidPiasters);
+        memberDebts.set(
+          inv.memberId,
+          (memberDebts.get(inv.memberId) ?? 0) + debt
+        );
+      }
+    }
+
     return logs.map((log) => {
       const sub = log.subscriptionId ? subMap.get(log.subscriptionId) : null;
       let scansCountToday = 1;
@@ -483,6 +532,10 @@ export class AccessService {
         isDuplicateToday = scansCountToday > 1;
       }
 
+      const memberRemainingDebt = log.memberId
+        ? (memberDebts.get(log.memberId) ?? 0)
+        : 0;
+
       return {
         ...log,
         memberName: log.member?.name || (log as any).memberName || null,
@@ -492,6 +545,7 @@ export class AccessService {
         planKind: sub?.kind || null,
         isDuplicateToday,
         scansCountToday,
+        memberRemainingDebt,
       };
     });
   }

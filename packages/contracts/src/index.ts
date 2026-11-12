@@ -1068,6 +1068,7 @@ export interface AccessLog {
   planKind?: string | null;
   isDuplicateToday?: boolean;
   scansCountToday?: number;
+  memberRemainingDebt?: number;
 }
 
 export interface ClassSession {

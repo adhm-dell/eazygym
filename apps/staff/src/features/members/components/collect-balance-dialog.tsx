@@ -24,7 +24,11 @@ export function CollectBalanceDialog({
 }: CollectBalanceDialogProps) {
   const { shift: currentShift, openShiftModal } = useShift();
   const [method, setMethod] = useState<"CASH" | "INSTAPAY" | "CARD">("CASH");
-  const [amountEgp, setAmountEgp] = useState<string>((invoice.remainingAmount / 100).toString());
+  const actualRemaining =
+    invoice.remainingAmount ?? (invoice as any).remaining ?? 0;
+  const [amountEgp, setAmountEgp] = useState<string>(
+    (actualRemaining / 100).toString()
+  );
   const [reference, setReference] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -34,7 +38,9 @@ export function CollectBalanceDialog({
   const handleCollect = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentShift || currentShift.status !== "OPEN") {
-      setError("لا يمكن التحصيل: لا توجد وردية مفتوحة حالياً للكاشير. يجب فتح وردية أولاً لتسجيل أي متحصلات نقدية وربطها بالمستلم والوردية.");
+      setError(
+        "لا يمكن التحصيل: لا توجد وردية مفتوحة حالياً للكاشير. يجب فتح وردية أولاً لتسجيل أي متحصلات نقدية وربطها بالمستلم والوردية."
+      );
       return;
     }
 
@@ -43,8 +49,10 @@ export function CollectBalanceDialog({
       setError("المبلغ غير صالح");
       return;
     }
-    if (piasters > invoice.remainingAmount) {
-      setError(`المبلغ يتجاوز المتبقي المستحق (${formatMoney(invoice.remainingAmount)})`);
+    if (piasters > actualRemaining) {
+      setError(
+        `المبلغ يتجاوز المتبقي المستحق (${formatMoney(actualRemaining)})`
+      );
       return;
     }
 
@@ -127,7 +135,7 @@ export function CollectBalanceDialog({
 
             <div className="p-3.5 bg-gray-50 rounded-xl border border-gray-200 flex items-center justify-between">
               <span className="text-xs text-gray-600">المتبقي الإجمالي على الفاتورة:</span>
-              <span className="text-lg font-black text-red-600">{formatMoney(invoice.remainingAmount)}</span>
+              <span className="text-lg font-black text-red-600">{formatMoney(actualRemaining)}</span>
             </div>
 
             <div>

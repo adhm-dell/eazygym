@@ -431,10 +431,23 @@ export class SubscriptionsService {
     const now = new Date();
     const mapped = items.map((s) => {
       const totalAmount = decimalToPiasters(s.price);
-      const collected = (s.invoiceItem?.allocations || []).reduce(
+      let collected = (s.invoiceItem?.allocations || []).reduce(
         (sum, a) => sum + decimalToPiasters(a.amount),
         0
       );
+      if (collected === 0 && s.invoiceItem?.invoice?.payments?.length) {
+        const invPayments = s.invoiceItem.invoice.payments.reduce(
+          (sum, p) => sum + decimalToPiasters(p.amount),
+          0
+        );
+        const invItems = s.invoiceItem.invoice.items || [];
+        if (invItems.length <= 1) {
+          collected = Math.min(totalAmount, invPayments);
+        } else {
+          const invTotal = s.invoiceItem.invoice.total ? decimalToPiasters(s.invoiceItem.invoice.total) : 1;
+          collected = Math.min(totalAmount, Math.round((totalAmount / invTotal) * invPayments));
+        }
+      }
       const remaining = Math.max(0, totalAmount - collected);
       const daysLeft = Math.max(0, Math.ceil((s.endDate.getTime() - now.getTime()) / 86400000));
 

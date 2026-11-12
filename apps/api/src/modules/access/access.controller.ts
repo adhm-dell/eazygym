@@ -43,10 +43,11 @@ export class AccessController {
   @Roles("SUPER_ADMIN", "GYM_ADMIN", "RECEPTION")
   async getLogs(
     @CurrentUser() user: any,
-    @Query("limit") limit?: string
+    @Query("limit") limit?: string,
+    @Query("date") date?: string
   ) {
-    const lim = limit ? parseInt(limit, 10) : 20;
-    return this.accessService.getRecentLogs(user.gymId, lim);
+    const lim = limit ? parseInt(limit, 10) : 50;
+    return this.accessService.getRecentLogs(user.gymId, lim, date);
   }
 
   @Delete("logs/:id")

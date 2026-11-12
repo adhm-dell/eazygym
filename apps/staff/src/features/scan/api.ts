@@ -31,8 +31,20 @@ export const scanApi = {
         throw err;
       });
   },
-  listAccessLogs: async (limit: number = 20) => {
-    return http.get<any[]>(`/access/logs?limit=${limit}`);
+  listAccessLogs: async (opts?: { date?: string; limit?: number } | number) => {
+    let date: string | undefined;
+    let limit: number = 50;
+    if (typeof opts === "number") {
+      limit = opts;
+    } else if (opts) {
+      date = opts.date;
+      limit = opts.limit ?? 50;
+    }
+    const params = new URLSearchParams();
+    if (date) params.set("date", date);
+    if (limit) params.set("limit", String(limit));
+    const query = params.toString();
+    return http.get<any[]>(`/access/logs${query ? `?${query}` : ""}`);
   },
   deleteLog: async (logId: string) => {
     return http.delete<any>(`/access/logs/${logId}`);

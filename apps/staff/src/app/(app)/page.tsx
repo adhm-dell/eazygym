@@ -32,6 +32,7 @@ import {
   ArrowRight,
   Sparkles,
   Trash2,
+  Calendar,
 } from "lucide-react";
 
 // Table of exact Arabic messages & next action mappings per Phase 2 specification
@@ -209,7 +210,9 @@ export default function ReceptionScanPage() {
     message: string;
   } | null>(null);
 
-  // Data lists
+  // Data lists & Date filter
+  const todayDateStr = new Date().toISOString().slice(0, 10);
+  const [selectedDate, setSelectedDate] = useState<string>(todayDateStr);
   const [accessLogs, setAccessLogs] = useState<AccessLog[]>([]);
   const [logToDelete, setLogToDelete] = useState<AccessLog | null>(null);
   const [isDeletingLog, setIsDeletingLog] = useState(false);
@@ -227,18 +230,32 @@ export default function ReceptionScanPage() {
       const invoices = await http.get<any[]>(`/invoices?memberId=${memberId}`);
       const unpaid = invoices.find(
         (inv) =>
-          (inv.remainingAmount > 0 || inv.status === "PENDING_PAYMENT") &&
-          inv.status !== "VOID",
+          inv.status === "OPEN" &&
+          ((inv.remainingAmount ?? inv.remaining ?? 0) > 0),
       );
       if (unpaid && member) {
-        setCollectInvoice(unpaid);
+        const remainingVal = unpaid.remainingAmount ?? unpaid.remaining ?? 0;
+        const invForDialog = {
+          ...unpaid,
+          remainingAmount: remainingVal,
+          collectedAmount: unpaid.collectedAmount ?? unpaid.collected ?? 0,
+        };
+        setCollectInvoice(invForDialog);
         setCollectMember(member);
         setIsCollectBalanceOpen(true);
       } else {
-        router.push(`/pos?memberId=${memberId}`);
+        toast({
+          title: "لا توجد مستحقات معلقة",
+          description: `العضو (${memberName || member?.name || "المحدد"}) لا توجد عليه أي فواتير معلقة حالياً، الحساب خالص بالكامل.`,
+          variant: "info",
+        });
       }
-    } catch {
-      router.push(`/pos?memberId=${memberId}`);
+    } catch (err: any) {
+      toast({
+        title: "تعذر فتح نافذة التحصيل",
+        description: err?.message || "حدث خطأ أثناء فحص فواتير العضو",
+        variant: "error",
+      });
     }
   };
 
@@ -267,7 +284,7 @@ export default function ReceptionScanPage() {
         variant: "success",
       });
       setLogToDelete(null);
-      const updatedLogs = await scanApi.listAccessLogs();
+      const updatedLogs = await scanApi.listAccessLogs({ date: selectedDate });
       setAccessLogs(updatedLogs);
     } catch (err: any) {
       toast({
@@ -291,11 +308,12 @@ export default function ReceptionScanPage() {
     focusInput();
   }, [focusInput, activeResult]);
 
-  // Load data on mount
-  const loadData = useCallback(async () => {
+  // Load data on mount & when date filter changes
+  const loadData = useCallback(async (dateFilter?: string) => {
     try {
+      const targetDate = dateFilter || selectedDate;
       const [logs, classes] = await Promise.all([
-        scanApi.listAccessLogs(),
+        scanApi.listAccessLogs({ date: targetDate }),
         scanApi.listTodayClassSchedules(),
       ]);
       setAccessLogs(logs);
@@ -305,11 +323,11 @@ export default function ReceptionScanPage() {
     } finally {
       setIsLoadingClasses(false);
     }
-  }, []);
+  }, [selectedDate]);
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    loadData(selectedDate);
+  }, [selectedDate, loadData]);
 
   // Handle Door Scan
   const handleScanSubmit = async (
@@ -367,7 +385,7 @@ export default function ReceptionScanPage() {
       setScanQuery("");
 
       // Refresh logs
-      const updatedLogs = await scanApi.listAccessLogs();
+      const updatedLogs = await scanApi.listAccessLogs({ date: selectedDate });
       setAccessLogs(updatedLogs);
 
       // Auto-dismiss on allowed
@@ -973,116 +991,164 @@ export default function ReceptionScanPage() {
 
         {/* Recent Check-ins Card (Dynamic from Mock Data AccessLog) */}
         <section className="bg-white border border-[#E1E5DF] rounded-[14px] p-[18px]">
-          <div className="flex items-center justify-between mb-1.5">
-            <h3 className="text-base font-bold text-[#14181F]">
-              آخر عمليات الدخول
-            </h3>
-            <span className="text-xs text-[#5B6470] font-medium">
-              سجل اليوم المباشر
-            </span>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
+            <div>
+              <div className="flex items-center gap-2">
+                <h3 className="text-base font-bold text-[#14181F]">
+                  سجل الحضور
+                </h3>
+                <span className="text-xs bg-gray-100 text-gray-700 font-bold px-2 py-0.5 rounded-full">
+                  {accessLogs.length} سجل
+                </span>
+              </div>
+              <span className="text-xs text-[#5B6470] font-medium">
+                {selectedDate === todayDateStr
+                  ? "سجل اليوم المباشر"
+                  : `سجل حضور يوم (${selectedDate})`}
+              </span>
+            </div>
+
+            {/* Date filter & Today quick button */}
+            <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 bg-gray-50 border border-gray-200 rounded-lg px-2.5 py-1 text-xs">
+                <Calendar className="h-3.5 w-3.5 text-gray-500 shrink-0" />
+                <span className="text-gray-500 font-medium">التاريخ:</span>
+                <input
+                  type="date"
+                  value={selectedDate}
+                  onChange={(e) => {
+                    const newDate = e.target.value;
+                    setSelectedDate(newDate);
+                  }}
+                  className="bg-transparent border-0 text-xs font-semibold text-gray-800 focus:outline-none cursor-pointer"
+                />
+              </div>
+              {selectedDate !== todayDateStr && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setSelectedDate(todayDateStr)}
+                  className="text-xs h-7 px-2.5 font-bold"
+                >
+                  اليوم
+                </Button>
+              )}
+            </div>
           </div>
 
-          <div className="flex flex-col">
-            {accessLogs.slice(0, 7).map((log) => {
-              const timeStr = new Date(log.scannedAt).toLocaleTimeString(
-                "ar-EG",
-                {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                },
-              );
+          {accessLogs.length === 0 ? (
+            <div className="py-8 text-center text-sm text-[#5B6470] border-t border-[#E1E5DF]">
+              لا توجد عمليات حضور مسجلة في هذا التاريخ ({selectedDate})
+            </div>
+          ) : (
+            <div className="flex flex-col">
+              {accessLogs.map((log) => {
+                const timeStr = new Date(log.scannedAt).toLocaleTimeString(
+                  "ar-EG",
+                  {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  },
+                );
 
-              const memberName =
-                log.memberName || (log as any).member?.name || "عضو غير مسجل";
-              const memberCode =
-                (log as any).memberCode || (log as any).member?.code;
-              const planName =
-                log.planName || (log as any).subscription?.plan?.name;
+                const memberName =
+                  log.memberName || (log as any).member?.name || "عضو غير مسجل";
+                const memberCode =
+                  (log as any).memberCode || (log as any).member?.code;
+                const planName =
+                  log.planName || (log as any).subscription?.plan?.name;
+                const hasDebt = ((log as any).memberRemainingDebt ?? 0) > 0;
 
-              return (
-                <div
-                  key={log.id}
-                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 py-3 border-t border-[#E1E5DF]"
-                >
-                  <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
-                    <span className="font-bold text-[#14181F] text-sm">
-                      {memberName}
-                    </span>
-                    {memberCode && (
-                      <span className="text-[11px] text-[#5B6470] font-mono">
-                        (كود: {memberCode})
+                return (
+                  <div
+                    key={log.id}
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 py-3 border-t border-[#E1E5DF]"
+                  >
+                    <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+                      <span className="font-bold text-[#14181F] text-sm">
+                        {memberName}
                       </span>
-                    )}
-                    {planName && (
-                      <span className="text-xs text-[#5B6470] hidden sm:inline">
-                        · {planName}
-                      </span>
-                    )}
-                    {(log as any).isDuplicateToday && (
-                      <span
-                        className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-300 px-2 py-0.5 rounded-full shrink-0"
-                        title={`العضو لديه ${(log as any).scansCountToday || 2} عمليات دخول مسجلة اليوم`}
-                      >
-                        <AlertTriangle className="h-3 w-3 text-amber-600 shrink-0" />
-                        <span>دخول مكرر اليوم</span>
-                      </span>
-                    )}
-                  </div>
+                      {memberCode && (
+                        <span className="text-[11px] text-[#5B6470] font-mono">
+                          (كود: {memberCode})
+                        </span>
+                      )}
+                      {planName && (
+                        <span className="text-xs text-[#5B6470] hidden sm:inline">
+                          · {planName}
+                        </span>
+                      )}
+                      {(log as any).isDuplicateToday && (
+                        <span
+                          className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-300 px-2 py-0.5 rounded-full shrink-0"
+                          title={`العضو لديه ${(log as any).scansCountToday || 2} عمليات دخول مسجلة اليوم`}
+                        >
+                          <AlertTriangle className="h-3 w-3 text-amber-600 shrink-0" />
+                          <span>دخول مكرر اليوم</span>
+                        </span>
+                      )}
+                    </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
-                    <Badge
-                      variant={
-                        log.allowed
-                          ? "g"
-                          : log.reason === "CLASS_NOT_STARTED"
-                            ? "w"
-                            : "r"
-                      }
-                    >
-                      {REASON_CONFIG[log.reason]?.message || log.reason}
-                    </Badge>
-
-                    {/* Action button if actionable denial */}
-                    {!log.allowed && log.reason === "PAYMENT_OVERDUE" && log.memberId && (
-                      <Button
-                        variant="lime"
-                        size="sm"
-                        onClick={() =>
-                          handleCollectForMemberId(log.memberId!, memberName)
+                    <div className="flex items-center gap-2 shrink-0">
+                      <Badge
+                        variant={
+                          log.allowed
+                            ? "g"
+                            : log.reason === "CLASS_NOT_STARTED"
+                              ? "w"
+                              : "r"
                         }
                       >
-                        تحصيل المتبقي
-                      </Button>
-                    )}
+                        {REASON_CONFIG[log.reason]?.message || log.reason}
+                      </Badge>
 
-                    {!log.allowed && log.reason === "EXPIRED" && log.memberId && (
-                      <Button
-                        variant="default"
-                        size="sm"
-                        onClick={() => handleRenewForMemberId(log.memberId!)}
+                      {/* Action button if actionable denial: only show collect if member currently owes debt */}
+                      {!log.allowed &&
+                        log.reason === "PAYMENT_OVERDUE" &&
+                        log.memberId &&
+                        hasDebt && (
+                          <Button
+                            variant="lime"
+                            size="sm"
+                            onClick={() =>
+                              handleCollectForMemberId(log.memberId!, memberName)
+                            }
+                          >
+                            تحصيل المتبقي
+                          </Button>
+                        )}
+
+                      {!log.allowed &&
+                        log.reason === "EXPIRED" &&
+                        log.memberId && (
+                          <Button
+                            variant="default"
+                            size="sm"
+                            onClick={() => handleRenewForMemberId(log.memberId!)}
+                          >
+                            تجديد
+                          </Button>
+                        )}
+
+                      <span className="text-[13px] text-[#5B6470] tabular-nums ps-1">
+                        {timeStr}
+                      </span>
+
+                      {/* Delete scan record / session recorder */}
+                      <button
+                        type="button"
+                        onClick={() => setLogToDelete(log)}
+                        className="text-gray-400 hover:text-red-600 p-1.5 rounded-lg hover:bg-red-50 transition-colors shrink-0 cursor-pointer"
+                        title="حذف عملية الدخول"
                       >
-                        تجديد
-                      </Button>
-                    )}
-
-                    <span className="text-[13px] text-[#5B6470] tabular-nums ps-1">
-                      {timeStr}
-                    </span>
-
-                    {/* Delete scan record / session recorder */}
-                    <button
-                      type="button"
-                      onClick={() => setLogToDelete(log)}
-                      className="text-gray-400 hover:text-red-600 p-1.5 rounded-lg hover:bg-red-50 transition-colors shrink-0 cursor-pointer"
-                      title="حذف عملية الدخول"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          )}
         </section>
       </main>
 
