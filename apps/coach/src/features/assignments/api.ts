@@ -14,6 +14,7 @@ export interface FitnessAssignment {
   goals?: string | null;
   medicalConditions?: string | null;
   injuries?: string | null;
+  previousGymExperience?: string | null;
   notes?: string | null;
   freeSessionsCount?: number;
   profile?: {
@@ -22,6 +23,7 @@ export interface FitnessAssignment {
     goals?: string | null;
     medicalConditions?: string | null;
     injuries?: string | null;
+    previousGymExperience?: string | null;
     notes?: string | null;
     member?: {
       id: string;
@@ -56,6 +58,7 @@ function mapAssignmentItem(item: any): FitnessAssignment {
     goals: item.profile?.goals || null,
     medicalConditions: item.profile?.medicalConditions || null,
     injuries: item.profile?.injuries || null,
+    previousGymExperience: item.profile?.previousGymExperience || null,
     notes: item.profile?.notes || null,
     freeSessionsCount: item.freeSessionsCount ?? 1,
     member: {

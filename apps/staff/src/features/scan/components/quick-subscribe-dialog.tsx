@@ -21,6 +21,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { sellApi } from "../../sell/api";
+import { membersApi } from "../../members/api";
 import { coachOpsApi } from "../../coach-ops/api";
 import {
   FitnessProfileIntakeDialog,
@@ -189,17 +190,32 @@ export function QuickSubscribeDialog({
       return;
     }
 
-    // Check if this is member's first subscription ever (ONLY for non-CLASS plans!)
-    // Group classes are taught by a dedicated coach, so no 1-on-1 fitness profile needed.
-    if (selectedPlan.kind !== "CLASS") {
+    // Check if this is member's first subscription ever (ONLY for GYM plans!)
+    // Rotation & intake dialog apply strictly to GYM plans.
+    // Also skip if member already has subscriptions or an existing fitness profile.
+    if (selectedPlan.kind === "GYM") {
       setIsSubmitting(true);
       setError(null);
       try {
-        const existingProfile = await coachOpsApi.getFitnessProfile(member.id);
-        if (!existingProfile || !existingProfile.id) {
-          setIsIntakeModalOpen(true);
-          setIsSubmitting(false);
-          return;
+        let hasPriorSubs = ((member as any).subscriptions?.length ?? 0) > 0;
+        if (!hasPriorSubs && (member as any).subscriptions === undefined) {
+          try {
+            const mData = await membersApi.getMemberById(member.id);
+            if ((mData?.subscriptions?.length ?? 0) > 0) {
+              hasPriorSubs = true;
+            }
+          } catch {
+            // ignore
+          }
+        }
+
+        if (!hasPriorSubs) {
+          const existingProfile = await coachOpsApi.getFitnessProfile(member.id);
+          if (!existingProfile || !existingProfile.id) {
+            setIsIntakeModalOpen(true);
+            setIsSubmitting(false);
+            return;
+          }
         }
       } catch {
         setIsIntakeModalOpen(true);

@@ -992,26 +992,38 @@ export default function PosSellPage() {
     }
 
     // Intercept: If buying a subscription for the first time, open Fitness Profile Intake Dialog
-    // SKIP IF IT IS A CLASS PLAN! Classes are group sessions with a dedicated coach.
+    // ONLY for GYM plans! (Rotation & fitness intake apply strictly to GYM plans, not PT or CLASS)
+    // And ONLY if the member is new (no prior subscriptions and no existing fitness profile).
     const subItem = cart.find((i) => i.kind === "SUBSCRIPTION");
-    const isClassPlan = subItem && (
-      Boolean(subItem.className) ||
-      Boolean(subItem.classSlotId) ||
-      plans.find((p) => p.id === subItem.planId)?.kind === "CLASS"
-    );
+    const plan = subItem ? plans.find((p) => p.id === subItem.planId) : null;
+    const isGymPlan = plan?.kind === "GYM";
 
-    if (hasSub && selectedMember && !isClassPlan) {
-      try {
-        const profile = await coachOpsApi.getFitnessProfile(selectedMember.id);
-        if (!profile || !profile.id) {
+    if (hasSub && selectedMember && isGymPlan) {
+      let hasPriorSubs = ((selectedMember as any).subscriptions?.length ?? 0) > 0;
+      if (!hasPriorSubs && (selectedMember as any).subscriptions === undefined) {
+        try {
+          const mData = await membersApi.getMemberById(selectedMember.id);
+          if ((mData?.subscriptions?.length ?? 0) > 0) {
+            hasPriorSubs = true;
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      if (!hasPriorSubs) {
+        try {
+          const profile = await coachOpsApi.getFitnessProfile(selectedMember.id);
+          if (!profile || !profile.id) {
+            setIntakePlanName(subItem?.title || "اشتراك جديد");
+            setIsIntakeModalOpen(true);
+            return;
+          }
+        } catch {
           setIntakePlanName(subItem?.title || "اشتراك جديد");
           setIsIntakeModalOpen(true);
           return;
         }
-      } catch {
-        setIntakePlanName(subItem?.title || "اشتراك جديد");
-        setIsIntakeModalOpen(true);
-        return;
       }
     }
 

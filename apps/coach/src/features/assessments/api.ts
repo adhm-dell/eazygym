@@ -23,6 +23,9 @@ export const assessmentsApi = {
   getAssessments: (memberId: string) =>
     http.get<FitnessAssessment[]>(`/members/${memberId}/assessments`),
 
+  getFitnessProfile: (memberId: string) =>
+    http.get<any>(`/members/${memberId}/fitness-profile`),
+
   createAssessment: (
     memberId: string,
     dto: {

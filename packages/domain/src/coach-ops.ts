@@ -93,6 +93,7 @@ export interface RotationCoach {
   isActive: boolean;
   onShift: boolean;
   onBreak: boolean;
+  assignmentsCount?: number;
 }
 export interface QueueEntry {
   coachId: string;
@@ -111,9 +112,19 @@ export function recommendCoach(input: {
   const eligible = onShift.filter((c) => !c.onBreak && !input.rejectedCoachIds.includes(c.id));
   if (eligible.length === 0) return { coachId: null, reason: "NO_ELIGIBLE_COACH" };
   const pos = new Map(input.queue.map((q) => [q.coachId, q.position]));
-  const missing = eligible.find((c) => !pos.has(c.id));
-  if (missing) return { coachId: missing.id, reason: "OK" };
-  const next = [...eligible].sort((a, b) => (pos.get(a.id) ?? 0) - (pos.get(b.id) ?? 0))[0]!;
+
+  const next = [...eligible].sort((a, b) => {
+    // 1. Fair distribution: lowest active assignments count comes first
+    const countA = a.assignmentsCount ?? 0;
+    const countB = b.assignmentsCount ?? 0;
+    if (countA !== countB) return countA - countB;
+
+    // 2. Tie-breaker: round-robin queue turn (missing from queue gets priority -1)
+    const posA = pos.has(a.id) ? (pos.get(a.id) ?? 0) : -1;
+    const posB = pos.has(b.id) ? (pos.get(b.id) ?? 0) : -1;
+    return posA - posB;
+  })[0]!;
+
   return { coachId: next.id, reason: "OK" };
 }
 

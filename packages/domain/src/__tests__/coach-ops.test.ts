@@ -69,10 +69,19 @@ describe("coach breaks", () => {
 });
 
 describe("rotation queue", () => {
-  const c = (id: string, p: Partial<{ isActive: boolean; onShift: boolean; onBreak: boolean }> = {}) => ({ id, isActive: true, onShift: true, onBreak: false, ...p });
+  const c = (id: string, p: Partial<{ isActive: boolean; onShift: boolean; onBreak: boolean; assignmentsCount: number }> = {}) => ({ id, isActive: true, onShift: true, onBreak: false, ...p });
   const q = (...ids: string[]) => ids.map((coachId, i) => ({ coachId, position: i + 1 }));
-  it("lowest queue position among coaches on shift", () => {
+  it("lowest queue position among coaches on shift when counts are equal", () => {
     expect(recommendCoach({ coaches: [c("a"), c("b"), c("c")], queue: q("b", "a", "c"), rejectedCoachIds: [] })).toEqual({ coachId: "b", reason: "OK" });
+  });
+  it("prioritizes coach with lowest assignments count over queue position", () => {
+    // Coach A has 4 assignments (#1 in queue), Coach B has 2 assignments (#2 in queue)
+    const r = recommendCoach({
+      coaches: [c("a", { assignmentsCount: 4 }), c("b", { assignmentsCount: 2 })],
+      queue: q("a", "b"),
+      rejectedCoachIds: [],
+    });
+    expect(r).toEqual({ coachId: "b", reason: "OK" });
   });
   it("skips coaches on break, off shift, inactive and ones who rejected this profile", () => {
     const r = recommendCoach({

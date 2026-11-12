@@ -117,6 +117,19 @@ export class FitnessProfilesService {
 
     const activeBreakCoachIds = new Set(activeBreaks.map((b: any) => b.coachId));
 
+    // 2b. Active assignment counts per coach (PENDING or ACCEPTED) for fair least-loaded distribution
+    const assignmentCounts = await client.fitnessProfileAssignment.groupBy({
+      by: ["coachId"],
+      where: {
+        gymId,
+        status: { in: ["PENDING", "ACCEPTED"] },
+      },
+      _count: { id: true },
+    });
+    const countMap = new Map<string, number>(
+      assignmentCounts.map((a: any) => [a.coachId, a._count.id])
+    );
+
     const rotationCoaches: RotationCoach[] = coaches.map((c: any) => {
       const coachShifts: CoachShiftRow[] = allShifts
         .filter((s: any) => s.coachId === c.id)
@@ -136,6 +149,7 @@ export class FitnessProfilesService {
         isActive: c.isActive,
         onShift,
         onBreak,
+        assignmentsCount: countMap.get(c.id) ?? 0,
       };
     });
 
@@ -285,6 +299,7 @@ export class FitnessProfilesService {
             goals: true,
             medicalConditions: true,
             injuries: true,
+            previousGymExperience: true,
             notes: true,
             createdAt: true,
             member: {

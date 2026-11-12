@@ -50,6 +50,7 @@ export default function CoachHomePage() {
   // Live Trainees
   const [trainees, setTrainees] = useState<Trainee[]>([]);
   const [selectedTrainee, setSelectedTrainee] = useState<Trainee | null>(null);
+  const [traineeProfile, setTraineeProfile] = useState<any>(null);
 
   // Trainee InBody Assessments
   const [traineeAssessments, setTraineeAssessments] = useState<FitnessAssessment[]>([]);
@@ -133,19 +134,25 @@ export default function CoachHomePage() {
     return () => clearInterval(interval);
   }, [commYear, commMonth]);
 
-  // Load trainee assessments when selecting trainee
+  // Load trainee assessments and fitness profile when selecting trainee
   const handleSelectTrainee = async (t: Trainee) => {
     if (selectedTrainee?.id === t.id) {
       setSelectedTrainee(null);
       setTraineeAssessments([]);
+      setTraineeProfile(null);
       return;
     }
     setSelectedTrainee(t);
     try {
-      const items = await assessmentsApi.getAssessments(t.memberId);
+      const [items, prof] = await Promise.all([
+        assessmentsApi.getAssessments(t.memberId).catch(() => []),
+        assessmentsApi.getFitnessProfile(t.memberId).catch(() => null),
+      ]);
       setTraineeAssessments(items || []);
+      setTraineeProfile(prof);
     } catch {
       setTraineeAssessments([]);
+      setTraineeProfile(null);
     }
   };
 
@@ -398,22 +405,27 @@ export default function CoachHomePage() {
                           </span>
                         </div>
 
-                        {/* Goals / Injuries / Medical notes if present */}
-                        {(ass.goals || ass.medicalConditions || ass.injuries || ass.notes) && (
-                          <div className="p-2 bg-white rounded-lg border border-[#E1E5DF] text-[11px] space-y-1">
+                        {/* Goals / Experience / Injuries / Medical notes if present */}
+                        {(ass.goals || ass.previousGymExperience || ass.medicalConditions || ass.injuries || ass.notes) && (
+                          <div className="p-2.5 bg-white rounded-lg border border-[#E1E5DF] text-[11px] space-y-1.5">
                             {ass.goals && (
                               <p className="text-[#14181F]">
                                 <strong className="text-[#5B6470]">الهدف:</strong> {ass.goals}
                               </p>
                             )}
+                            {ass.previousGymExperience && (
+                              <p className="text-[#14181F]">
+                                <strong className="text-[#5B6470]">الخبرة السابقة:</strong> {ass.previousGymExperience}
+                              </p>
+                            )}
                             {ass.medicalConditions && (
-                              <p className="text-amber-800">
+                              <p className="text-amber-800 bg-amber-50 p-1.5 rounded border border-amber-200">
                                 <strong>حالة صحية:</strong> {ass.medicalConditions}
                               </p>
                             )}
                             {ass.injuries && (
-                              <p className="text-red-700">
-                                <strong>إصابات:</strong> {ass.injuries}
+                              <p className="text-red-700 bg-red-50 p-1.5 rounded border border-red-200">
+                                <strong>إصابات وآلام:</strong> {ass.injuries}
                               </p>
                             )}
                             {ass.notes && (
@@ -638,6 +650,59 @@ export default function CoachHomePage() {
                                   <span className="text-[#5B6470] block">الأيام المتبقية:</span>
                                   <span className="font-bold">{t.subscription?.daysRemaining ?? 21} يوم</span>
                                 </div>
+                              </div>
+
+                              {/* Fitness & Health Profile Card */}
+                              <div className="bg-[#F8FAF6] border border-[#E1E5DF] rounded-xl p-3 text-xs space-y-2 text-start">
+                                <div className="flex items-center justify-between pb-1.5 border-b border-[#E1E5DF]">
+                                  <span className="font-bold text-[#14181F] flex items-center gap-1.5">
+                                    <span>الملف البدني والصحي للمتدرب</span>
+                                  </span>
+                                  {traineeProfile?.createdAt && (
+                                    <span className="text-[10px] text-[#5B6470]">
+                                      مسجل منذ: {new Date(traineeProfile.createdAt).toLocaleDateString("ar-EG")}
+                                    </span>
+                                  )}
+                                </div>
+
+                                {traineeProfile && (traineeProfile.goals || traineeProfile.previousGymExperience || traineeProfile.medicalConditions || traineeProfile.injuries || traineeProfile.notes) ? (
+                                  <div className="space-y-1.5 text-[11px]">
+                                    {traineeProfile.goals && (
+                                      <p className="text-[#14181F]">
+                                        <strong className="text-[#5B6470]">الهدف الرئيسي: </strong>
+                                        {traineeProfile.goals}
+                                      </p>
+                                    )}
+                                    {traineeProfile.previousGymExperience && (
+                                      <p className="text-[#14181F]">
+                                        <strong className="text-[#5B6470]">الخبرة السابقة: </strong>
+                                        {traineeProfile.previousGymExperience}
+                                      </p>
+                                    )}
+                                    {traineeProfile.medicalConditions && (
+                                      <p className="text-amber-800 bg-amber-50 p-1.5 rounded-lg border border-amber-200">
+                                        <strong>حالة صحية / موانع: </strong>
+                                        {traineeProfile.medicalConditions}
+                                      </p>
+                                    )}
+                                    {traineeProfile.injuries && (
+                                      <p className="text-red-800 bg-red-50 p-1.5 rounded-lg border border-red-200">
+                                        <strong>إصابات وآلام سابقة: </strong>
+                                        {traineeProfile.injuries}
+                                      </p>
+                                    )}
+                                    {traineeProfile.notes && (
+                                      <p className="text-[#5B6470]">
+                                        <strong>توجيهات وملاحظات: </strong>
+                                        {traineeProfile.notes}
+                                      </p>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <p className="text-[11px] text-[#5B6470] py-1 text-center">
+                                    لم يتم تسجيل تفاصيل إضافية في الملف البدني للعضو بعد
+                                  </p>
+                                )}
                               </div>
 
                               {/* InBody Trend & Metrics */}

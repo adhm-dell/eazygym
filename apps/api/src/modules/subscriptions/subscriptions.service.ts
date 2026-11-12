@@ -228,17 +228,22 @@ export class SubscriptionsService {
       }
     }
 
-    // First-time subscription: trigger fitness profile & coach rotation (ONLY for non-CLASS plans!)
-    // Class members are part of group sessions taught by a dedicated class coach, so no 1-on-1 intake or rotation needed.
+    // First-time subscription: trigger fitness profile & coach rotation (ONLY for GYM plans!)
+    // Rotation applies strictly to GYM plans. PT has its own assigned coach, and CLASS has dedicated schedule instructors.
+    // Also, if the member already had subscriptions before this one, do not re-create profile or re-trigger rotation.
     let existingProfile: any = null;
     let rotationResult: any = null;
 
-    if (params.plan.kind !== "CLASS") {
+    if (params.plan.kind === "GYM") {
+      const priorSubsCount = await tx.subscription.count({
+        where: { memberId: params.memberId, id: { not: sub.id } },
+      });
+
       existingProfile = await tx.fitnessProfile.findUnique({
         where: { memberId: params.memberId },
       });
 
-      if (!existingProfile) {
+      if (!existingProfile && priorSubsCount === 0) {
         const member = await tx.member.findUnique({
           where: { id: params.memberId },
           select: { name: true },
@@ -255,8 +260,8 @@ export class SubscriptionsService {
           params.now
         );
         rotationResult = fitRes.rotation;
-      } else {
-        // Profile exists (e.g. created during intake before invoice)
+      } else if (existingProfile) {
+        // Profile exists (e.g. created during intake dialog right before invoice checkout)
         if (!existingProfile.createdBySubscriptionId) {
           existingProfile = await tx.fitnessProfile.update({
             where: { id: existingProfile.id },
@@ -266,7 +271,7 @@ export class SubscriptionsService {
         const existingAssignment = await tx.fitnessProfileAssignment.findFirst({
           where: { profileId: existingProfile.id },
         });
-        if (!existingAssignment) {
+        if (!existingAssignment && priorSubsCount === 0) {
           const member = await tx.member.findUnique({
             where: { id: params.memberId },
             select: { name: true },
