@@ -174,6 +174,14 @@ export default function ReceptionScanPage() {
   const [disambiguationData, setDisambiguationData] = useState<{
     query: string;
     result: ScanResult;
+    confirmDuplicate?: boolean;
+  } | null>(null);
+
+  // Same-Day duplicate entry confirmation modal
+  const [duplicateConfirmData, setDuplicateConfirmData] = useState<{
+    query: string;
+    specificSubId?: string;
+    result: ScanResult;
   } | null>(null);
 
   // Reason modal dialog for BLOCKED member
@@ -307,6 +315,7 @@ export default function ReceptionScanPage() {
   const handleScanSubmit = async (
     queryToScan?: string,
     specificSubId?: string,
+    confirmDuplicate?: boolean,
   ) => {
     const raw = queryToScan || scanQuery;
     const query = raw.trim();
@@ -331,9 +340,17 @@ export default function ReceptionScanPage() {
     try {
       const result = await scanApi.evaluateDoorScan(query, {
         subscriptionId: specificSubId,
+        confirmDuplicate,
       });
 
-      // If member has multiple active subscriptions and none chosen yet: prompt receptionist!
+      // 1. If member already entered today and receptionist hasn't confirmed yet: show duplicate confirmation dialog!
+      if (result.requiresDuplicateConfirmation) {
+        setDuplicateConfirmData({ query, specificSubId, result });
+        setIsEvaluating(false);
+        return;
+      }
+
+      // 2. If member has multiple active subscriptions and none chosen yet: prompt receptionist!
       if (
         !specificSubId &&
         result.allowed &&
@@ -341,7 +358,7 @@ export default function ReceptionScanPage() {
         result.activeSubscriptions &&
         result.activeSubscriptions.length > 1
       ) {
-        setDisambiguationData({ query, result });
+        setDisambiguationData({ query, result, confirmDuplicate });
         setIsEvaluating(false);
         return;
       }
@@ -375,9 +392,10 @@ export default function ReceptionScanPage() {
   const handleSelectSubscription = async (
     query: string,
     subscriptionId: string,
+    confirmDuplicate?: boolean,
   ) => {
     setDisambiguationData(null);
-    await handleScanSubmit(query, subscriptionId);
+    await handleScanSubmit(query, subscriptionId, confirmDuplicate);
   };
 
   const dismissResult = () => {
@@ -1324,7 +1342,11 @@ export default function ReceptionScanPage() {
                     key={sub.id}
                     type="button"
                     onClick={() =>
-                      handleSelectSubscription(disambiguationData.query, sub.id)
+                      handleSelectSubscription(
+                        disambiguationData.query,
+                        sub.id,
+                        disambiguationData.confirmDuplicate,
+                      )
                     }
                     className={`w-full text-right p-4 rounded-2xl border-2 transition-all flex items-center justify-between group cursor-pointer ${
                       isClass
@@ -1419,6 +1441,106 @@ export default function ReceptionScanPage() {
                 }}
               >
                 الدخول التلقائي
+              </Button>
+            </div>
+          </div>
+        </Dialog>
+      )}
+
+      {/* Same-Day Duplicate Entry Confirmation Dialog */}
+      {duplicateConfirmData && (
+        <Dialog
+          isOpen={Boolean(duplicateConfirmData)}
+          onClose={() => {
+            setDuplicateConfirmData(null);
+            setScanQuery("");
+            focusInput();
+          }}
+          title="تأكيد تسجيل دخول مكرر اليوم"
+          description="تنبيه تكرار الدخول لنفس العضو في نفس اليوم"
+        >
+          <div className="space-y-4 pt-2" dir="rtl">
+            <div className="p-4 bg-amber-50 border-2 border-amber-300 rounded-2xl flex items-start gap-3.5 text-amber-950">
+              <div className="h-10 w-10 rounded-xl bg-amber-400 text-amber-950 flex items-center justify-center shrink-0 font-bold mt-0.5 shadow-sm">
+                <AlertTriangle className="h-6 w-6" />
+              </div>
+              <div className="flex-1 space-y-1.5">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h4 className="font-extrabold text-base text-amber-950">
+                    العضو قام بالدخول مسبقاً اليوم!
+                  </h4>
+                  <span className="bg-amber-400 text-amber-950 text-xs font-black px-2.5 py-0.5 rounded-full">
+                    دخل {duplicateConfirmData.result.scansCountToday || 1} مرات اليوم
+                  </span>
+                </div>
+                <p className="text-xs text-amber-900/90 leading-relaxed">
+                  العضو:{" "}
+                  <span className="font-bold text-amber-950">
+                    {duplicateConfirmData.result.member?.name}
+                  </span>{" "}
+                  (كود:{" "}
+                  <span className="font-mono font-bold">
+                    {duplicateConfirmData.result.member?.code}
+                  </span>
+                  )
+                </p>
+                {duplicateConfirmData.result.lastScanTimeToday && (
+                  <p className="text-xs text-amber-900/80 font-medium">
+                    آخر تسجيل دخول له كان في تمام الساعة:{" "}
+                    <span className="font-bold text-amber-950 font-mono">
+                      {new Date(
+                        duplicateConfirmData.result.lastScanTimeToday,
+                      ).toLocaleTimeString("ar-EG", {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </span>
+                  </p>
+                )}
+                {duplicateConfirmData.result.planName && (
+                  <p className="text-xs text-amber-900/80">
+                    نوع الاشتراك:{" "}
+                    <span className="font-bold text-amber-950">
+                      {duplicateConfirmData.result.planName}
+                    </span>
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="p-3 bg-gray-50 border border-gray-200 rounded-xl text-xs text-gray-600 leading-relaxed">
+              💡 <b>ملاحظة:</b> لم يتم تسجيل حركة الحضور حتى الآن ولم يتم خصم أي جلسات من اشتراك العضو. يمكنك تأكيد تسجيل حركة دخول إضافية، أو إلغاء العملية لمنع تكرار الدخول.
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-[#E1E5DF]">
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setDuplicateConfirmData(null);
+                  setScanQuery("");
+                  focusInput();
+                  toast({
+                    title: "تم إلغاء عملية الدخول",
+                    description: "لم يتم تسجيل أي حركة حضور أو خصم أي حصة",
+                    variant: "info",
+                  });
+                }}
+                className="font-medium"
+              >
+                إلغاء / عدم التسجيل
+              </Button>
+
+              <Button
+                variant="lime"
+                onClick={async () => {
+                  const data = duplicateConfirmData;
+                  setDuplicateConfirmData(null);
+                  await handleScanSubmit(data.query, data.specificSubId, true);
+                }}
+                className="font-bold flex items-center gap-1.5 shadow-sm"
+              >
+                <CheckCircle2 className="h-4 w-4" />
+                <span>تسجيل الدخول على أي حال</span>
               </Button>
             </div>
           </div>

@@ -29,7 +29,14 @@ export class AccessController {
     @Body(new ZodValidationPipe(ScanRequestSchema)) body: ScanRequest
   ) {
     const customNow = body.timestamp ? new Date(body.timestamp) : undefined;
-    return this.accessService.scan(user.gymId, user.sub, body.code, customNow, body.subscriptionId);
+    return this.accessService.scan(
+      user.gymId,
+      user.sub,
+      body.code,
+      customNow,
+      body.subscriptionId,
+      body.confirmDuplicate
+    );
   }
 
   @Get("logs")

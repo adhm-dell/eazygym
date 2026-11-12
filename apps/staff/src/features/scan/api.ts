@@ -1,12 +1,16 @@
 import { http } from "../../lib/api";
 
 export const scanApi = {
-  evaluateDoorScan: async (code: string, opts?: { now?: Date; subscriptionId?: string }) => {
+  evaluateDoorScan: async (
+    code: string,
+    opts?: { now?: Date; subscriptionId?: string; confirmDuplicate?: boolean },
+  ) => {
     return http
       .post<any>("/access/scan", {
         code,
         timestamp: opts?.now ? opts.now.toISOString() : undefined,
         subscriptionId: opts?.subscriptionId,
+        confirmDuplicate: opts?.confirmDuplicate,
       })
       .catch((err) => {
         if (

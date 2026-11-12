@@ -25,7 +25,8 @@ export class AccessService {
     actorId: string,
     query: string,
     customNow?: Date,
-    selectedSubscriptionId?: string
+    selectedSubscriptionId?: string,
+    confirmDuplicate?: boolean
   ) {
     const now = customNow || new Date();
 
@@ -90,16 +91,17 @@ export class AccessService {
       orderBy: { scannedAt: "desc" },
     });
 
+    const todayAllowedLogs = todayPreviousLogs.filter((l) => l.allowed);
+    const hasPreviousEntryToday = todayAllowedLogs.length > 0;
     const previousScansTodayCount = todayPreviousLogs.length;
     const hasPreviousScanToday = previousScansTodayCount > 0;
-    const lastScanTimeToday = todayPreviousLogs[0]?.scannedAt
-      ? todayPreviousLogs[0].scannedAt.toISOString()
-      : null;
+    const latestLog = todayAllowedLogs[0] || todayPreviousLogs[0];
+    const lastScanTimeToday = latestLog ? latestLog.scannedAt.toISOString() : null;
     const lastScanAllowedToday = todayPreviousLogs[0]?.allowed ?? null;
 
     const debounceKey = `${gymId}_${member.id}`;
     const cached = this.debounceMap.get(debounceKey);
-    if (!selectedSubscriptionId && cached && now.getTime() - cached.timestamp < 10000) {
+    if (!selectedSubscriptionId && !confirmDuplicate && cached && now.getTime() - cached.timestamp < 10000) {
       return {
         ...cached.response,
         duplicate: true,
@@ -231,6 +233,65 @@ export class AccessService {
           },
         },
       });
+    }
+
+    // 4b. If member has already entered today and receptionist hasn't confirmed yet:
+    // Do NOT write to AccessLog and do NOT decrement sessions. Return duplicate confirmation request!
+    if (decision.allowed && hasPreviousEntryToday && !confirmDuplicate) {
+      const chosenClassSlot = activeSubRow?.classSlots[0]?.classSchedule;
+      const chosenCoach = activeSubRow?.assignments[0]?.coach || chosenClassSlot?.coach;
+      const sessionsLeft =
+        activeSubRow?.totalSessions !== null && activeSubRow?.totalSessions !== undefined
+          ? Math.max(0, activeSubRow.totalSessions - activeSubRow.usedSessions)
+          : null;
+
+      return {
+        requiresDuplicateConfirmation: true,
+        allowed: decision.allowed,
+        reason: decision.reason,
+        member: {
+          id: member.id,
+          code: member.code,
+          name: member.name,
+          phone: member.phone,
+          photoUrl: null,
+          isBlocked: member.isBlocked,
+          blockedReason: member.blockedReason,
+          remainingDebt,
+          walletBalance,
+        },
+        subscription: activeSubRow
+          ? {
+              id: activeSubRow.id,
+              kind: activeSubRow.kind,
+              planName: activeSubRow.plan.name,
+              startDate: activeSubRow.startDate.toISOString(),
+              endDate: activeSubRow.endDate.toISOString(),
+              daysLeft: decision.daysLeft,
+              sessionsLeft,
+              totalSessions: activeSubRow.totalSessions,
+              usedSessions: activeSubRow.usedSessions,
+              coachName: chosenCoach?.name,
+              className: chosenClassSlot?.name,
+              classTime: chosenClassSlot ? `${chosenClassSlot.startTime} - ${chosenClassSlot.endTime}` : undefined,
+            }
+          : undefined,
+        planName: activeSubRow?.plan?.name,
+        planKind: activeSubRow?.kind,
+        daysLeft: decision.daysLeft,
+        sessionsLeft,
+        totalSessions: activeSubRow?.totalSessions,
+        coachName: chosenCoach?.name,
+        className: chosenClassSlot?.name,
+        classTime: chosenClassSlot ? `${chosenClassSlot.startTime} - ${chosenClassSlot.endTime}` : undefined,
+        expiringSoon: decision.expiringSoon ?? false,
+        nextAction: "NONE",
+        hasMultipleSubscriptions: activeSubsSummary.length > 1,
+        activeSubscriptions: activeSubsSummary,
+        hasPreviousScanToday: true,
+        scansCountToday: todayAllowedLogs.length,
+        lastScanTimeToday,
+      };
     }
 
     if (

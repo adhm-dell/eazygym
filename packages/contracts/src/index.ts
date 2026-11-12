@@ -249,6 +249,7 @@ export const ScanRequestSchema = z.object({
   code: z.string().min(1),
   timestamp: z.string().optional(),
   subscriptionId: z.string().optional(),
+  confirmDuplicate: z.boolean().optional(),
 });
 export type ScanRequest = z.infer<typeof ScanRequestSchema>;
 
@@ -1134,6 +1135,7 @@ export interface ShiftReport {
 export interface ScanResult {
   allowed: boolean;
   reason: string;
+  requiresDuplicateConfirmation?: boolean;
   member?: {
     id: string;
     code: string;
