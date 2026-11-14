@@ -72,14 +72,78 @@ export class VisitorsService {
   }
 
   async checkInVisitor(gymId: string, actorId: string, dto: CheckInVisitorDto) {
+    let resolvedVisitorId = dto.visitorId;
+
+    if (!resolvedVisitorId) {
+      if (dto.guestMemberId) {
+        // Inviting a member from the gym's database (former or current member)
+        const guestMember = await this.prisma.member.findFirst({
+          where: { id: dto.guestMemberId, gymId },
+        });
+        if (!guestMember) {
+          throw new NotFoundException({
+            statusCode: 404,
+            code: "GUEST_MEMBER_NOT_FOUND",
+            message: "العضو المدعو غير موجود في قائمة أعضاء الجيم",
+          });
+        }
+
+        let v = await this.prisma.visitor.findFirst({
+          where: { gymId, phone: guestMember.phone },
+        });
+        if (!v) {
+          v = await this.prisma.visitor.create({
+            data: {
+              gymId,
+              name: guestMember.name,
+              phone: guestMember.phone,
+              notes: `عضو مسجل بالنادي (كود: ${guestMember.code})`,
+            },
+          });
+        }
+        resolvedVisitorId = v.id;
+      } else if (dto.newVisitor && dto.newVisitor.name && dto.newVisitor.phone) {
+        // Registering a new visitor inline
+        const trimmedPhone = dto.newVisitor.phone.trim();
+        let v = await this.prisma.visitor.findFirst({
+          where: { gymId, phone: trimmedPhone },
+        });
+        if (!v) {
+          v = await this.prisma.visitor.create({
+            data: {
+              gymId,
+              name: dto.newVisitor.name.trim(),
+              phone: trimmedPhone,
+              notes: dto.newVisitor.notes?.trim() || null,
+            },
+          });
+        } else {
+          v = await this.prisma.visitor.update({
+            where: { id: v.id },
+            data: {
+              name: dto.newVisitor.name.trim() || v.name,
+              notes: dto.newVisitor.notes?.trim() || v.notes,
+            },
+          });
+        }
+        resolvedVisitorId = v.id;
+      } else {
+        throw new UnprocessableEntityException({
+          statusCode: 422,
+          code: "VISITOR_INFO_REQUIRED",
+          message: "يرجى تحديد الزائر أو إدخال بيانات زائر جديد أو اختيار عضو من القائمة",
+        });
+      }
+    }
+
     const visitor = await this.prisma.visitor.findFirst({
-      where: { id: dto.visitorId, gymId },
+      where: { id: resolvedVisitorId, gymId },
     });
     if (!visitor) {
       throw new NotFoundException({
         statusCode: 404,
         code: "VISITOR_NOT_FOUND",
-        message: `Visitor ${dto.visitorId} not found`,
+        message: `الزائر غير موجود`,
       });
     }
 
@@ -88,6 +152,9 @@ export class VisitorsService {
       include: {
         subscriptions: {
           where: { status: "ACTIVE" },
+          include: {
+            plan: true,
+          },
           orderBy: { endDate: "desc" },
         },
       },
@@ -97,11 +164,11 @@ export class VisitorsService {
       throw new NotFoundException({
         statusCode: 404,
         code: "MEMBER_NOT_FOUND",
-        message: `Inviting member ${dto.invitedByMemberId} not found`,
+        message: `العضو الداعي غير موجود`,
       });
     }
 
-    // Select the specified subscription or the active subscription with invitations
+    // Select the specified subscription or active subscription with remaining invitations
     let subscription = dto.subscriptionId
       ? member.subscriptions.find((s) => s.id === dto.subscriptionId)
       : member.subscriptions.find((s) => s.usedInvitations < s.maxInvitations);
@@ -114,7 +181,7 @@ export class VisitorsService {
       throw new UnprocessableEntityException({
         statusCode: 422,
         code: "NO_ACTIVE_SUBSCRIPTION",
-        message: "Inviting member has no active subscription",
+        message: "العضو الداعي ليس لديه أي اشتراك نشط حالياً",
       });
     }
 
@@ -131,7 +198,7 @@ export class VisitorsService {
       throw new UnprocessableEntityException({
         statusCode: 422,
         code: check,
-        message: `Visitor check-in denied: ${check}`,
+        message: `تعذر تسجيل حضور الدعوة: استهلك العضو جميع الدعوات المتاحة (${subscription.usedInvitations}/${subscription.maxInvitations})`,
       });
     }
 
@@ -150,6 +217,18 @@ export class VisitorsService {
           invitedByMemberId: member.id,
           subscriptionId: subscription.id,
         },
+        include: {
+          visitor: true,
+          invitedBy: { select: { id: true, code: true, name: true, phone: true } },
+          subscription: {
+            select: {
+              id: true,
+              plan: { select: { id: true, name: true, kind: true } },
+              maxInvitations: true,
+              usedInvitations: true,
+            },
+          },
+        },
       });
     });
 
@@ -167,6 +246,83 @@ export class VisitorsService {
     });
 
     return attendance;
+  }
+
+  async listAttendances(
+    gymId: string,
+    query: { date?: string; memberId?: string; visitorId?: string }
+  ) {
+    const where: any = { gymId };
+    if (query.memberId) where.invitedByMemberId = query.memberId;
+    if (query.visitorId) where.visitorId = query.visitorId;
+
+    if (query.date) {
+      const start = new Date(query.date);
+      start.setHours(0, 0, 0, 0);
+      const end = new Date(query.date);
+      end.setHours(23, 59, 59, 999);
+      where.checkInAt = { gte: start, lte: end };
+    }
+
+    return this.prisma.visitorAttendance.findMany({
+      where,
+      orderBy: { checkInAt: "desc" },
+      include: {
+        visitor: true,
+        invitedBy: { select: { id: true, code: true, name: true, phone: true } },
+        subscription: {
+          select: {
+            id: true,
+            plan: { select: { id: true, name: true, kind: true } },
+            maxInvitations: true,
+            usedInvitations: true,
+          },
+        },
+      },
+    });
+  }
+
+  async deleteAttendance(gymId: string, actorId: string, id: string) {
+    const existing = await this.prisma.visitorAttendance.findFirst({
+      where: { id, gymId },
+      include: {
+        subscription: true,
+      },
+    });
+
+    if (!existing) {
+      throw new NotFoundException({
+        statusCode: 404,
+        code: "NOT_FOUND",
+        message: "سجل تسجيل الزائر غير موجود",
+      });
+    }
+
+    await this.prisma.runInTransaction(async (tx) => {
+      await tx.visitorAttendance.delete({
+        where: { id },
+      });
+
+      if (existing.subscriptionId && existing.subscription) {
+        await tx.subscription.update({
+          where: { id: existing.subscriptionId },
+          data: {
+            usedInvitations: Math.max(0, existing.subscription.usedInvitations - 1),
+          },
+        });
+      }
+    });
+
+    await this.auditService.log({
+      gymId,
+      actorId,
+      action: "VISITOR_ATTENDANCE_DELETE",
+      entityType: "VisitorAttendance",
+      entityId: id,
+      before: existing,
+    });
+
+    return { success: true, message: "تم إلغاء تسجيل الزائر بنجاح واستعادة رصيد الدعوة" };
   }
 
   async getVisitorById(gymId: string, id: string) {
@@ -198,4 +354,3 @@ export class VisitorsService {
     return visitor;
   }
 }
-

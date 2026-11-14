@@ -2,6 +2,7 @@ import {
   Controller,
   Get,
   Post,
+  Delete,
   Body,
   Param,
   Query,
@@ -35,6 +36,21 @@ export class VisitorsController {
     return this.visitorsService.searchVisitors(user.gymId, q);
   }
 
+  @Get("attendances")
+  @Roles("SUPER_ADMIN", "GYM_ADMIN", "RECEPTION")
+  async listAttendances(
+    @CurrentUser() user: any,
+    @Query("date") date?: string,
+    @Query("memberId") memberId?: string,
+    @Query("visitorId") visitorId?: string
+  ) {
+    return this.visitorsService.listAttendances(user.gymId, {
+      date,
+      memberId,
+      visitorId,
+    });
+  }
+
   @Post()
   @Roles("SUPER_ADMIN", "GYM_ADMIN", "RECEPTION")
   async createVisitor(
@@ -53,6 +69,15 @@ export class VisitorsController {
     return this.visitorsService.checkInVisitor(user.gymId, user.sub, body);
   }
 
+  @Delete("attendances/:id")
+  @Roles("SUPER_ADMIN", "GYM_ADMIN", "RECEPTION")
+  async deleteAttendance(
+    @CurrentUser() user: any,
+    @Param("id") id: string
+  ) {
+    return this.visitorsService.deleteAttendance(user.gymId, user.sub, id);
+  }
+
   @Get(":id")
   @Roles("SUPER_ADMIN", "GYM_ADMIN", "RECEPTION", "COACH")
   async getVisitorById(
@@ -62,4 +87,3 @@ export class VisitorsController {
     return this.visitorsService.getVisitorById(user.gymId, id);
   }
 }
-

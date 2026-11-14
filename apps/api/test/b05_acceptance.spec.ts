@@ -157,6 +157,12 @@ describe("B05 Access, Classes & Visitors Acceptance Tests", () => {
   });
 
   it("5. Classes Lifecycle: Schedule class today -> member scan before start is CLASS_NOT_STARTED -> reception starts -> member scan is ACTIVE", async () => {
+    // Ensure mode is RECEPTION_STARTS
+    await request(server)
+      .patch("/api/v1/gym/settings")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ classEntryMode: "RECEPTION_STARTS" });
+
     // Current day of week (0 = Sunday .. 6 = Saturday)
     const todayDayOfWeek = new Date().getDay();
 

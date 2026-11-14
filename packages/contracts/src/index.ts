@@ -36,7 +36,12 @@ export const SubscriptionStatusSchema = z.enum([
 ]);
 export type SubscriptionStatus = z.infer<typeof SubscriptionStatusSchema>;
 
-export const PaymentMethodSchema = z.enum(["CASH", "INSTAPAY", "CARD", "WALLET"]);
+export const PaymentMethodSchema = z.enum([
+  "CASH",
+  "INSTAPAY",
+  "CARD",
+  "WALLET",
+]);
 export type PaymentMethod = z.infer<typeof PaymentMethodSchema>;
 
 export const InvoiceStatusSchema = z.enum(["OPEN", "PAID", "VOID"]);
@@ -188,7 +193,9 @@ export type FreezeSubscriptionDto = z.infer<typeof FreezeSubscriptionSchema>;
 export const UnfreezeSubscriptionSchema = z.object({
   endedAt: z.string().optional(),
 });
-export type UnfreezeSubscriptionDto = z.infer<typeof UnfreezeSubscriptionSchema>;
+export type UnfreezeSubscriptionDto = z.infer<
+  typeof UnfreezeSubscriptionSchema
+>;
 
 export const CancelSubscriptionSchema = z.object({
   reason: z.string().min(1),
@@ -225,9 +232,18 @@ export const CreateVisitorSchema = z.object({
 export type CreateVisitorDto = z.infer<typeof CreateVisitorSchema>;
 
 export const CheckInVisitorSchema = z.object({
-  visitorId: z.string().min(1),
+  visitorId: z.string().optional().nullable(),
   invitedByMemberId: z.string().min(1),
   subscriptionId: z.string().optional().nullable(),
+  newVisitor: z
+    .object({
+      name: z.string().min(1),
+      phone: z.string().min(1),
+      notes: z.string().optional().nullable(),
+    })
+    .optional()
+    .nullable(),
+  guestMemberId: z.string().optional().nullable(),
 });
 export type CheckInVisitorDto = z.infer<typeof CheckInVisitorSchema>;
 
@@ -299,7 +315,11 @@ export type ShiftDto = z.infer<typeof ShiftDtoSchema>;
 // POS & Invoicing DTOs
 // ---------------------------------------------------------------------------
 
-export const InvoiceItemKindSchema = z.enum(["SUBSCRIPTION", "SERVICE", "PRODUCT"]);
+export const InvoiceItemKindSchema = z.enum([
+  "SUBSCRIPTION",
+  "SERVICE",
+  "PRODUCT",
+]);
 export type InvoiceItemKind = z.infer<typeof InvoiceItemKindSchema>;
 
 export const CreateInvoiceItemSchema = z.object({
@@ -409,7 +429,9 @@ export const PlanIncludedServiceItemSchema = z.object({
   serviceId: z.string(),
   quantity: z.number().int().nonnegative().nullable().optional(),
 });
-export type PlanIncludedServiceItemDto = z.infer<typeof PlanIncludedServiceItemSchema>;
+export type PlanIncludedServiceItemDto = z.infer<
+  typeof PlanIncludedServiceItemSchema
+>;
 
 export const CreatePlanSchema = z.object({
   name: z.string().min(1),
@@ -452,6 +474,14 @@ export const UpdateServiceSchema = z.object({
 });
 export type UpdateServiceDto = z.infer<typeof UpdateServiceSchema>;
 
+export const RecordServiceUsageSchema = z.object({
+  memberId: z.string().min(1),
+  serviceId: z.string().min(1),
+  subscriptionId: z.string().optional().nullable(),
+  usedAt: z.string().optional(),
+});
+export type RecordServiceUsageDto = z.infer<typeof RecordServiceUsageSchema>;
+
 export const CreateProductSchema = z.object({
   name: z.string().min(1),
   price: z.number().int().nonnegative(),
@@ -477,7 +507,9 @@ export const CreatePromotionSchema = z.object({
   value: z.number().nonnegative(),
   maxDiscount: z.number().int().nonnegative().nullable().optional(),
   minSubtotal: z.number().int().nonnegative().nullable().optional(),
-  itemKinds: z.array(z.enum(["SUBSCRIPTION", "SERVICE", "PRODUCT"])).default([]),
+  itemKinds: z
+    .array(z.enum(["SUBSCRIPTION", "SERVICE", "PRODUCT"]))
+    .default([]),
   planIds: z.array(z.string()).default([]),
   startsAt: z.string().nullable().optional(),
   endsAt: z.string().nullable().optional(),
@@ -521,19 +553,30 @@ export const CreateClassScheduleSchema = z.object({
 });
 export type CreateClassScheduleDto = z.infer<typeof CreateClassScheduleSchema>;
 
-export const UpdateClassScheduleSchema = CreateClassScheduleSchema.partial().extend({
-  isActive: z.boolean().optional(),
-});
+export const UpdateClassScheduleSchema =
+  CreateClassScheduleSchema.partial().extend({
+    isActive: z.boolean().optional(),
+  });
 export type UpdateClassScheduleDto = z.infer<typeof UpdateClassScheduleSchema>;
 
 export const CreateClassExceptionSchema = z.object({
   date: z.string(), // YYYY-MM-DD
   isCancelled: z.boolean().default(false),
-  newStartTime: z.string().regex(/^\d{2}:\d{2}$/).optional().nullable(),
-  newEndTime: z.string().regex(/^\d{2}:\d{2}$/).optional().nullable(),
+  newStartTime: z
+    .string()
+    .regex(/^\d{2}:\d{2}$/)
+    .optional()
+    .nullable(),
+  newEndTime: z
+    .string()
+    .regex(/^\d{2}:\d{2}$/)
+    .optional()
+    .nullable(),
   substituteCoachId: z.string().optional().nullable(),
 });
-export type CreateClassExceptionDto = z.infer<typeof CreateClassExceptionSchema>;
+export type CreateClassExceptionDto = z.infer<
+  typeof CreateClassExceptionSchema
+>;
 
 export const StartClassSchema = z.object({
   actualCoachId: z.string().optional().nullable(),
@@ -565,7 +608,9 @@ export const CreateCoachWeeklyScheduleSchema = z.object({
   endTime: z.string().regex(/^\d{2}:\d{2}$/),
   replaceExisting: z.boolean().optional().default(true),
 });
-export type CreateCoachWeeklyScheduleDto = z.infer<typeof CreateCoachWeeklyScheduleSchema>;
+export type CreateCoachWeeklyScheduleDto = z.infer<
+  typeof CreateCoachWeeklyScheduleSchema
+>;
 
 export const UpdateCoachShiftSchema = CreateCoachShiftSchema.partial().extend({
   isActive: z.boolean().optional(),
@@ -595,7 +640,9 @@ export const UpdateFitnessProfileSchema = z.object({
   previousGymExperience: z.string().optional().nullable(),
   notes: z.string().optional().nullable(),
 });
-export type UpdateFitnessProfileDto = z.infer<typeof UpdateFitnessProfileSchema>;
+export type UpdateFitnessProfileDto = z.infer<
+  typeof UpdateFitnessProfileSchema
+>;
 
 export const FitnessAssessmentMetricsSchema = z.object({
   weight: z.number().optional(),
@@ -606,30 +653,38 @@ export const FitnessAssessmentMetricsSchema = z.object({
   bmr: z.number().optional(),
   notes: z.string().optional(),
 });
-export type FitnessAssessmentMetrics = z.infer<typeof FitnessAssessmentMetricsSchema>;
+export type FitnessAssessmentMetrics = z.infer<
+  typeof FitnessAssessmentMetricsSchema
+>;
 
 export const CreateFitnessAssessmentSchema = z.object({
   metrics: FitnessAssessmentMetricsSchema,
   assessmentDate: z.string().optional(),
 });
-export type CreateFitnessAssessmentDto = z.infer<typeof CreateFitnessAssessmentSchema>;
+export type CreateFitnessAssessmentDto = z.infer<
+  typeof CreateFitnessAssessmentSchema
+>;
 
 export const AssignFitnessProfileSchema = z.object({
   coachId: z.string().min(1),
 });
-export type AssignFitnessProfileDto = z.infer<typeof AssignFitnessProfileSchema>;
+export type AssignFitnessProfileDto = z.infer<
+  typeof AssignFitnessProfileSchema
+>;
 
 export const RejectFitnessAssignmentSchema = z.object({
   reason: z.string().min(1),
 });
-export type RejectFitnessAssignmentDto = z.infer<typeof RejectFitnessAssignmentSchema>;
+export type RejectFitnessAssignmentDto = z.infer<
+  typeof RejectFitnessAssignmentSchema
+>;
 
 export const UpdateRotationQueueSchema = z.object({
   queue: z.array(
     z.object({
       coachId: z.string().min(1),
       position: z.number().int().min(0),
-    })
+    }),
   ),
 });
 export type UpdateRotationQueueDto = z.infer<typeof UpdateRotationQueueSchema>;
@@ -653,12 +708,16 @@ export const AddSessionParticipantSchema = z.object({
   source: z.enum(["FREE_GRANT", "PT_LINKED", "CLASS_LINKED"]),
   subscriptionId: z.string().optional().nullable(),
 });
-export type AddSessionParticipantDto = z.infer<typeof AddSessionParticipantSchema>;
+export type AddSessionParticipantDto = z.infer<
+  typeof AddSessionParticipantSchema
+>;
 
 export const RecordSessionAttendanceSchema = z.object({
   attendedMemberIds: z.array(z.string()),
 });
-export type RecordSessionAttendanceDto = z.infer<typeof RecordSessionAttendanceSchema>;
+export type RecordSessionAttendanceDto = z.infer<
+  typeof RecordSessionAttendanceSchema
+>;
 
 // ---------------------------------------------------------------------------
 // Commissions & Payroll (B08 & Phase 07)
@@ -1176,5 +1235,3 @@ export interface ScanResult {
     coachName?: string | null;
   }>;
 }
-
-

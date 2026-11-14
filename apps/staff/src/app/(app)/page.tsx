@@ -15,6 +15,7 @@ import { http } from "../../lib/api";
 import { QuickSubscribeDialog } from "../../features/scan/components/quick-subscribe-dialog";
 import { CreateMemberDialog } from "../../features/members/components/create-member-dialog";
 import { CollectBalanceDialog } from "../../features/members/components/collect-balance-dialog";
+import { ServiceAttendanceDialog } from "../../features/scan/components/service-attendance-dialog";
 import {
   Search,
   Play,
@@ -214,7 +215,7 @@ export default function ReceptionScanPage() {
   const todayDateStr = new Date().toISOString().slice(0, 10);
   const [selectedDate, setSelectedDate] = useState<string>(todayDateStr);
   const [accessLogs, setAccessLogs] = useState<AccessLog[]>([]);
-  const [logToDelete, setLogToDelete] = useState<AccessLog | null>(null);
+  const [logToDelete, setLogToDelete] = useState<any | null>(null);
   const [isDeletingLog, setIsDeletingLog] = useState(false);
   const [todayClasses, setTodayClasses] = useState<ClassScheduleWithDetails[]>(
     [],
@@ -222,6 +223,14 @@ export default function ReceptionScanPage() {
   const [isLoadingClasses, setIsLoadingClasses] = useState(true);
   const [collectTriggeredFromDeniedScan, setCollectTriggeredFromDeniedScan] =
     useState(false);
+
+  // Service & Invitation attendance states
+  const [attendanceLogTab, setAttendanceLogTab] = useState<"access" | "services">("access");
+  const [serviceUsages, setServiceUsages] = useState<any[]>([]);
+  const [visitorAttendances, setVisitorAttendances] = useState<any[]>([]);
+  const [isServiceAttendanceDialogOpen, setIsServiceAttendanceDialogOpen] = useState(false);
+  const [serviceAttendanceInitialMember, setServiceAttendanceInitialMember] = useState<any | null>(null);
+  const [serviceAttendanceInitialTab, setServiceAttendanceInitialTab] = useState<"services" | "invitations">("services");
 
   const handleCollectForMemberId = async (
     memberId: string,
@@ -281,18 +290,42 @@ export default function ReceptionScanPage() {
     if (!logToDelete) return;
     setIsDeletingLog(true);
     try {
-      await scanApi.deleteLog(logToDelete.id);
-      toast({
-        title: "تم حذف سجل الدخول",
-        description: "تم حذف العملية بنجاح وتحديث السجلات",
-        variant: "success",
-      });
+      if (logToDelete.type === "service") {
+        await scanApi.deleteServiceUsage(logToDelete.id);
+        toast({
+          title: "تم حذف سجل حضور الخدمة",
+          description: "تم حذف العملية واستعادة رصيد الخدمة بنجاح",
+          variant: "success",
+        });
+        const updatedServices = await scanApi.listServiceUsages({
+          date: selectedDate,
+        });
+        setServiceUsages(updatedServices);
+      } else if (logToDelete.type === "visitor") {
+        await scanApi.deleteVisitorAttendance(logToDelete.id);
+        toast({
+          title: "تم حذف سجل حضور الزائر",
+          description: "تم حذف العملية واستعادة رصيد الدعوة للعضو بنجاح",
+          variant: "success",
+        });
+        const updatedVisitors = await scanApi.listVisitorAttendances({
+          date: selectedDate,
+        });
+        setVisitorAttendances(updatedVisitors);
+      } else {
+        await scanApi.deleteLog(logToDelete.id);
+        toast({
+          title: "تم حذف سجل الدخول",
+          description: "تم حذف العملية بنجاح وتحديث السجلات",
+          variant: "success",
+        });
+        const updatedLogs = await scanApi.listAccessLogs({ date: selectedDate });
+        setAccessLogs(updatedLogs);
+      }
       setLogToDelete(null);
-      const updatedLogs = await scanApi.listAccessLogs({ date: selectedDate });
-      setAccessLogs(updatedLogs);
     } catch (err: any) {
       toast({
-        title: "تعذر حذف سجل الدخول",
+        title: "تعذر حذف السجل",
         description: err.message || "حدث خطأ أثناء محاولة حذف السجل",
         variant: "error",
       });
@@ -316,12 +349,16 @@ export default function ReceptionScanPage() {
   const loadData = useCallback(async (dateFilter?: string) => {
     try {
       const targetDate = dateFilter || selectedDate;
-      const [logs, classes] = await Promise.all([
+      const [logs, classes, services, visitors] = await Promise.all([
         scanApi.listAccessLogs({ date: targetDate }),
         scanApi.listTodayClassSchedules(),
+        scanApi.listServiceUsages({ date: targetDate }).catch(() => []),
+        scanApi.listVisitorAttendances({ date: targetDate }).catch(() => []),
       ]);
       setAccessLogs(logs);
       setTodayClasses(classes);
+      setServiceUsages(services);
+      setVisitorAttendances(visitors);
     } catch {
       // ignore
     } finally {
@@ -620,9 +657,28 @@ export default function ReceptionScanPage() {
       <main className="p-6 md:p-[26px_30px] flex flex-col gap-[18px] lg:h-full lg:overflow-y-auto min-h-0">
         {/* Header Row with Shift Gate Chip */}
         <header className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-          <h1 className="text-[28px] font-bold tracking-tight text-[#14181F]">
-            مسح الدخول
-          </h1>
+          <div className="flex items-center gap-3">
+            <h1 className="text-[28px] font-bold tracking-tight text-[#14181F]">
+              مسح الدخول
+            </h1>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setServiceAttendanceInitialMember(
+                  activeResult?.member && activeResult.member.id !== "unknown"
+                    ? activeResult.member
+                    : null,
+                );
+                setServiceAttendanceInitialTab("services");
+                setIsServiceAttendanceDialogOpen(true);
+              }}
+              className="font-bold text-xs flex items-center gap-1.5 border-[#62734b] text-[#3d492d] hover:bg-[#A2C76A]/15 h-8 px-3"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-[#62734b]" />
+              <span>تسجيل خدمة / دعوة زائر</span>
+            </Button>
+          </div>
 
           {isShiftOpen && shift ? (
             <Chip>
@@ -936,6 +992,37 @@ export default function ReceptionScanPage() {
                   </div>
                 )}
 
+              {/* Quick Service / Invitation Attendance Actions on Banner */}
+              {activeResult.member &&
+                activeResult.member.id !== "unknown" && (
+                  <div className="col-span-full pt-2 border-t border-white/20 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setServiceAttendanceInitialMember(activeResult.member);
+                        setServiceAttendanceInitialTab("services");
+                        setIsServiceAttendanceDialogOpen(true);
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-white/20 hover:bg-white/30 text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      <span>تسجيل خدمة (InBody / سبا)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setServiceAttendanceInitialMember(activeResult.member);
+                        setServiceAttendanceInitialTab("invitations");
+                        setIsServiceAttendanceDialogOpen(true);
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-white/20 hover:bg-white/30 text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <Users className="h-3.5 w-3.5" />
+                      <span>تسجيل دعوة زائر</span>
+                    </button>
+                  </div>
+                )}
+
               {/* Expiring Soon Banner */}
               {activeResult.expiringSoon && (
                 <div className="col-span-full mt-1 bg-[#FFF1D6] text-[#6B4400] rounded-[10px] p-[10px_14px] font-bold text-sm flex items-center justify-between gap-2 shadow-sm">
@@ -1001,16 +1088,41 @@ export default function ReceptionScanPage() {
         {/* Recent Check-ins Card (Dynamic from Mock Data AccessLog) */}
         <section className="bg-white border border-[#E1E5DF] rounded-[14px] p-[18px]">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-base font-bold text-[#14181F]">
-                  سجل الحضور
-                </h3>
-                <span className="text-xs bg-gray-100 text-gray-700 font-bold px-2 py-0.5 rounded-full">
-                  {accessLogs.length} سجل
-                </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center bg-gray-100 p-0.5 rounded-lg border border-gray-200">
+                <button
+                  type="button"
+                  onClick={() => setAttendanceLogTab("access")}
+                  className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                    attendanceLogTab === "access"
+                      ? "bg-white text-gray-900 shadow-sm"
+                      : "text-gray-500 hover:text-gray-900"
+                  }`}
+                >
+                  <QrCode className="h-3.5 w-3.5" />
+                  <span>سجل دخول الصالة</span>
+                  <span className="bg-gray-200 text-gray-700 text-[10px] px-1.5 py-0.2 rounded-full font-bold">
+                    {accessLogs.length}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAttendanceLogTab("services")}
+                  className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                    attendanceLogTab === "services"
+                      ? "bg-white text-gray-900 shadow-sm"
+                      : "text-gray-500 hover:text-gray-900"
+                  }`}
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>سجل الخدمات والدعوات</span>
+                  <span className="bg-[#A2C76A] text-[#14181F] text-[10px] px-1.5 py-0.2 rounded-full font-black">
+                    {serviceUsages.length + visitorAttendances.length}
+                  </span>
+                </button>
               </div>
-              <span className="text-xs text-[#5B6470] font-medium">
+
+              <span className="text-xs text-[#5B6470] font-medium hidden sm:inline">
                 {selectedDate === todayDateStr
                   ? "سجل اليوم المباشر"
                   : `سجل حضور يوم (${selectedDate})`}
@@ -1045,124 +1157,233 @@ export default function ReceptionScanPage() {
             </div>
           </div>
 
-          {accessLogs.length === 0 ? (
-            <div className="py-8 text-center text-sm text-[#5B6470] border-t border-[#E1E5DF]">
-              لا توجد عمليات حضور مسجلة في هذا التاريخ ({selectedDate})
-            </div>
-          ) : (
-            <div className="flex flex-col">
-              {accessLogs.map((log) => {
-                const timeStr = new Date(log.scannedAt).toLocaleTimeString(
-                  "ar-EG",
-                  {
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  },
-                );
+          {attendanceLogTab === "access" ? (
+            accessLogs.length === 0 ? (
+              <div className="py-8 text-center text-sm text-[#5B6470] border-t border-[#E1E5DF]">
+                لا توجد عمليات حضور مسجلة في هذا التاريخ ({selectedDate})
+              </div>
+            ) : (
+              <div className="flex flex-col">
+                {accessLogs.map((log) => {
+                  const timeStr = new Date(log.scannedAt).toLocaleTimeString(
+                    "ar-EG",
+                    {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    },
+                  );
 
-                const memberName =
-                  log.memberName || (log as any).member?.name || "عضو غير مسجل";
-                const memberCode =
-                  (log as any).memberCode || (log as any).member?.code;
-                const planName =
-                  log.planName || (log as any).subscription?.plan?.name;
-                const hasDebt = ((log as any).memberRemainingDebt ?? 0) > 0;
+                  const memberName =
+                    log.memberName || (log as any).member?.name || "عضو غير مسجل";
+                  const memberCode =
+                    (log as any).memberCode || (log as any).member?.code;
+                  const planName =
+                    log.planName || (log as any).subscription?.plan?.name;
+                  const hasDebt = ((log as any).memberRemainingDebt ?? 0) > 0;
 
-                return (
-                  <div
-                    key={log.id}
-                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 py-3 border-t border-[#E1E5DF]"
-                  >
-                    <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
-                      <span className="font-bold text-[#14181F] text-sm">
-                        {memberName}
-                      </span>
-                      {memberCode && (
-                        <span className="text-[11px] text-[#5B6470] font-mono">
-                          (كود: {memberCode})
+                  return (
+                    <div
+                      key={log.id}
+                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 py-3 border-t border-[#E1E5DF]"
+                    >
+                      <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+                        <span className="font-bold text-[#14181F] text-sm">
+                          {memberName}
                         </span>
-                      )}
-                      {planName && (
-                        <span className="text-xs text-[#5B6470] hidden sm:inline">
-                          · {planName}
-                        </span>
-                      )}
-                      {(log as any).isDuplicateToday && (
-                        <span
-                          className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-300 px-2 py-0.5 rounded-full shrink-0"
-                          title={`العضو لديه ${(log as any).scansCountToday || 2} عمليات دخول مسجلة اليوم`}
-                        >
-                          <AlertTriangle className="h-3 w-3 text-amber-600 shrink-0" />
-                          <span>دخول مكرر اليوم</span>
-                        </span>
-                      )}
-                      {hasDebt && (
-                        <span
-                          className="inline-flex items-center gap-1 text-[11px] font-bold text-red-700 bg-red-50 border border-red-200 px-2 py-0.5 rounded-full shrink-0"
-                          title={`مديونية مستحقة على العضو: ${(((log as any).memberRemainingDebt || 0) / 100).toFixed(2)} ج.م`}
-                        >
-                          <span>متبقي: {(((log as any).memberRemainingDebt || 0) / 100).toFixed(2)} ج.م</span>
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      <Badge
-                        variant={
-                          log.allowed
-                            ? "g"
-                            : log.reason === "CLASS_NOT_STARTED"
-                              ? "w"
-                              : "r"
-                        }
-                      >
-                        {REASON_CONFIG[log.reason]?.message || log.reason}
-                      </Badge>
-
-                      {/* Action button: Show collect if member currently owes debt */}
-                      {log.memberId && hasDebt && (
-                        <Button
-                          variant="lime"
-                          size="sm"
-                          onClick={() =>
-                            handleCollectForMemberId(log.memberId!, memberName)
-                          }
-                          title={`تحصيل المبلغ المتبقي (${(((log as any).memberRemainingDebt || 0) / 100).toFixed(2)} ج.م)`}
-                        >
-                          تحصيل المتبقي
-                        </Button>
-                      )}
-
-                      {!log.allowed &&
-                        log.reason === "EXPIRED" &&
-                        log.memberId && (
-                          <Button
-                            variant="default"
-                            size="sm"
-                            onClick={() => handleRenewForMemberId(log.memberId!)}
+                        {memberCode && (
+                          <span className="text-[11px] text-[#5B6470] font-mono">
+                            (كود: {memberCode})
+                          </span>
+                        )}
+                        {planName && (
+                          <span className="text-xs text-[#5B6470] hidden sm:inline">
+                            · {planName}
+                          </span>
+                        )}
+                        {(log as any).isDuplicateToday && (
+                          <span
+                            className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-300 px-2 py-0.5 rounded-full shrink-0"
+                            title={`العضو لديه ${(log as any).scansCountToday || 2} عمليات دخول مسجلة اليوم`}
                           >
-                            تجديد
+                            <AlertTriangle className="h-3 w-3 text-amber-600 shrink-0" />
+                            <span>دخول مكرر اليوم</span>
+                          </span>
+                        )}
+                        {hasDebt && (
+                          <span
+                            className="inline-flex items-center gap-1 text-[11px] font-bold text-red-700 bg-red-50 border border-red-200 px-2 py-0.5 rounded-full shrink-0"
+                            title={`مديونية مستحقة على العضو: ${(((log as any).memberRemainingDebt || 0) / 100).toFixed(2)} ج.م`}
+                          >
+                            <span>متبقي: {(((log as any).memberRemainingDebt || 0) / 100).toFixed(2)} ج.م</span>
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <Badge
+                          variant={
+                            log.allowed
+                              ? "g"
+                              : log.reason === "CLASS_NOT_STARTED"
+                                ? "w"
+                                : "r"
+                          }
+                        >
+                          {REASON_CONFIG[log.reason]?.message || log.reason}
+                        </Badge>
+
+                        {/* Action button: Show collect if member currently owes debt */}
+                        {log.memberId && hasDebt && (
+                          <Button
+                            variant="lime"
+                            size="sm"
+                            onClick={() =>
+                              handleCollectForMemberId(log.memberId!, memberName)
+                            }
+                            title={`تحصيل المبلغ المتبقي (${(((log as any).memberRemainingDebt || 0) / 100).toFixed(2)} ج.م)`}
+                          >
+                            تحصيل المتبقي
                           </Button>
                         )}
 
-                      <span className="text-[13px] text-[#5B6470] tabular-nums ps-1">
-                        {timeStr}
-                      </span>
+                        {!log.allowed &&
+                          log.reason === "EXPIRED" &&
+                          log.memberId && (
+                            <Button
+                              variant="default"
+                              size="sm"
+                              onClick={() => handleRenewForMemberId(log.memberId!)}
+                            >
+                              تجديد
+                            </Button>
+                          )}
 
-                      {/* Delete scan record / session recorder */}
-                      <button
-                        type="button"
-                        onClick={() => setLogToDelete(log)}
-                        className="text-gray-400 hover:text-red-600 p-1.5 rounded-lg hover:bg-red-50 transition-colors shrink-0 cursor-pointer"
-                        title="حذف عملية الدخول"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
+                        <span className="text-[13px] text-[#5B6470] tabular-nums ps-1">
+                          {timeStr}
+                        </span>
+
+                        {/* Delete scan record / session recorder */}
+                        <button
+                          type="button"
+                          onClick={() => setLogToDelete({ ...log, type: "access" })}
+                          className="text-gray-400 hover:text-red-600 p-1.5 rounded-lg hover:bg-red-50 transition-colors shrink-0 cursor-pointer"
+                          title="حذف عملية الدخول"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
                     </div>
+                  );
+                })}
+              </div>
+            )
+          ) : (
+            /* Services & Invitations Log Tab */
+            (() => {
+              const combinedItems = [
+                ...serviceUsages.map((s) => ({
+                  type: "service" as const,
+                  id: s.id,
+                  time: s.usedAt,
+                  memberName: s.member?.name || "عضو",
+                  memberCode: s.member?.code,
+                  badgeLabel: s.service?.name || "خدمة",
+                  badgeVariant: "g" as const,
+                  detail: s.subscription
+                    ? `مشمول باشتراك: ${s.subscription.planName}`
+                    : "خدمة مباشرة بالنادي",
+                })),
+                ...visitorAttendances.map((v) => ({
+                  type: "visitor" as const,
+                  id: v.id,
+                  time: v.checkInAt,
+                  memberName: `الزائر: ${v.visitor?.name || "زائر"}`,
+                  memberCode: v.visitor?.phone,
+                  badgeLabel: "دعوة زائر",
+                  badgeVariant: "w" as const,
+                  detail: `بدعوة من: ${v.invitedBy?.name || "عضو"} (كود: ${v.invitedBy?.code || "---"}) · ${v.subscription?.plan?.name || "اشتراك العضو"}`,
+                })),
+              ].sort(
+                (a, b) =>
+                  new Date(b.time).getTime() - new Date(a.time).getTime(),
+              );
+
+              if (combinedItems.length === 0) {
+                return (
+                  <div className="py-8 text-center text-sm text-[#5B6470] border-t border-[#E1E5DF]">
+                    لا توجد خدمات أو دعوات مسجلة في هذا التاريخ ({selectedDate})
                   </div>
                 );
-              })}
-            </div>
+              }
+
+              return (
+                <div className="flex flex-col">
+                  {combinedItems.map((item) => {
+                    const timeStr = new Date(item.time).toLocaleTimeString(
+                      "ar-EG",
+                      {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      },
+                    );
+
+                    return (
+                      <div
+                        key={`${item.type}-${item.id}`}
+                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 py-3 border-t border-[#E1E5DF]"
+                      >
+                        <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+                          <div className="h-7 w-7 rounded-lg bg-gray-100 flex items-center justify-center shrink-0">
+                            {item.type === "service" ? (
+                              <Sparkles className="h-4 w-4 text-[#62734b]" />
+                            ) : (
+                              <Users className="h-4 w-4 text-purple-600" />
+                            )}
+                          </div>
+                          <span className="font-bold text-[#14181F] text-sm">
+                            {item.memberName}
+                          </span>
+                          {item.memberCode && (
+                            <span className="text-[11px] text-[#5B6470] font-mono">
+                              ({item.memberCode})
+                            </span>
+                          )}
+                          <span className="text-xs text-[#5B6470]">
+                            · {item.detail}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <Badge variant={item.badgeVariant}>
+                            {item.badgeLabel}
+                          </Badge>
+
+                          <span className="text-[13px] text-[#5B6470] tabular-nums ps-1">
+                            {timeStr}
+                          </span>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setLogToDelete({
+                                id: item.id,
+                                type: item.type,
+                                memberName: item.memberName,
+                                scannedAt: item.time,
+                              })
+                            }
+                            className="text-gray-400 hover:text-red-600 p-1.5 rounded-lg hover:bg-red-50 transition-colors shrink-0 cursor-pointer"
+                            title="حذف هذا السجل واستعادة الرصيد"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()
           )}
         </section>
       </main>
@@ -1662,13 +1883,19 @@ export default function ReceptionScanPage() {
         </Dialog>
       )}
 
-      {/* Delete Access Log Confirmation Dialog */}
+      {/* Delete Access / Service / Visitor Log Confirmation Dialog */}
       {logToDelete && (
         <Dialog
           isOpen={Boolean(logToDelete)}
           onClose={() => setLogToDelete(null)}
-          title="حذف سجل الدخول"
-          description="تأكيد حذف عملية الدخول للعضو واستعادة الحصة إن وُجدت"
+          title={
+            logToDelete.type === "service"
+              ? "إلغاء تسجيل حضور الخدمة"
+              : logToDelete.type === "visitor"
+                ? "إلغاء تسجيل حضور الزائر (الدعوة)"
+                : "حذف سجل الدخول"
+          }
+          description="تأكيد حذف العملية واستعادة الرصيد"
         >
           <div className="space-y-4 pt-2" dir="rtl">
             <div className="p-3.5 bg-red-50 border border-red-200 rounded-2xl flex items-center gap-3 text-red-900 text-xs font-medium">
@@ -1678,25 +1905,29 @@ export default function ReceptionScanPage() {
                   هل أنت متأكد من حذف هذا السجل؟
                 </p>
                 <p className="text-red-800/90 mt-0.5">
-                  العضو:{" "}
+                  البيان:{" "}
                   <span className="font-bold text-red-950">
-                    {logToDelete.memberName || "عضو غير مسجل"}
+                    {logToDelete.memberName || "سجل غير محدد"}
                   </span>{" "}
                   · الوقت:{" "}
                   <span className="font-mono">
-                    {new Date(logToDelete.scannedAt).toLocaleTimeString(
-                      "ar-EG",
-                      { hour: "2-digit", minute: "2-digit" },
-                    )}
+                    {new Date(
+                      logToDelete.scannedAt || logToDelete.time || Date.now(),
+                    ).toLocaleTimeString("ar-EG", {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}
                   </span>
                 </p>
               </div>
             </div>
 
             <p className="text-xs text-[#5B6470] leading-relaxed">
-              سيتم إزالة هذا السجل نهائياً من سجلات الحضور. إذا كانت هذه العملية
-              قد خصمت حصة من اشتراك العضو، فسيتم استعادة الحصة تلقائياً إلى
-              رصيده.
+              {logToDelete.type === "service"
+                ? "سيتم إزالة تسجيل حضور الخدمة واستعادة رصيد الخدمة المشمول في الباقة تلقائياً إلى رصيد العضو."
+                : logToDelete.type === "visitor"
+                  ? "سيتم إزالة تسجيل حضور الزائر واستعادة رصيد الدعوة تلقائياً إلى رصيد العضو الداعي."
+                  : "سيتم إزالة هذا السجل نهائياً من سجلات الحضور. إذا كانت هذه العملية قد خصمت حصة من اشتراك العضو، فسيتم استعادة الحصة تلقائياً إلى رصيده."}
             </p>
 
             <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#E1E5DF]">
@@ -1721,6 +1952,20 @@ export default function ReceptionScanPage() {
           </div>
         </Dialog>
       )}
+
+      {/* Service Attendance & Visitor Invitations Dialog */}
+      <ServiceAttendanceDialog
+        isOpen={isServiceAttendanceDialogOpen}
+        onClose={() => {
+          setIsServiceAttendanceDialogOpen(false);
+          focusInput();
+        }}
+        initialMember={serviceAttendanceInitialMember}
+        initialTab={serviceAttendanceInitialTab}
+        onSuccess={async () => {
+          await loadData();
+        }}
+      />
     </div>
   );
 }
