@@ -17,6 +17,8 @@ import {
   settleFreeze,
   endDateAfterFreeze,
   splitOnTransfer,
+  buildMilestones,
+  toMinor,
   type HeldMilestone,
   type AccessSubscription,
 } from "@gym/domain";
@@ -839,30 +841,81 @@ export class SubscriptionsService {
 
     const transferAt = dto.effectiveAt ? new Date(dto.effectiveAt) : new Date();
 
-    const heldMilestones: HeldMilestone[] = entries.map((e: any) => ({
-      index: e.milestoneIndex,
-      periodStart: new Date(e.periodStart),
-      dueDate: new Date(e.dueDate),
-      heldBps: e.shareBps,
-    }));
+    let heldMilestones: HeldMilestone[] = [];
+    let milestoneMeta: Array<{ index: number; periodStart: Date; dueDate: Date; base: number }> = [];
+
+    if (entries.length > 0) {
+      heldMilestones = entries.map((e: any) => ({
+        index: e.milestoneIndex,
+        periodStart: new Date(e.periodStart),
+        dueDate: new Date(e.dueDate),
+        heldBps: e.shareBps,
+      }));
+      milestoneMeta = entries.map((e: any) => ({
+        index: e.milestoneIndex,
+        periodStart: new Date(e.periodStart),
+        dueDate: new Date(e.dueDate),
+        base: decimalToPiasters(e.baseAmount),
+      }));
+    } else {
+      // Fallback: Calculate milestones dynamically on-the-fly from subscription parameters
+      const priceMinor = toMinor(Number(sub.price));
+      const count = sub.commissionMilestones || 1;
+      const generated = buildMilestones({
+        price: priceMinor,
+        milestones: count,
+        startDate: new Date(sub.startDate),
+        durationDays: sub.durationDays,
+      });
+
+      heldMilestones = generated.map((m) => ({
+        index: m.index,
+        periodStart: m.periodStart,
+        dueDate: m.dueDate,
+        heldBps: 10_000, // 100% currently held by the assigned coach
+      }));
+
+      milestoneMeta = generated.map((m) => ({
+        index: m.index,
+        periodStart: m.periodStart,
+        dueDate: m.dueDate,
+        base: m.base,
+      }));
+    }
 
     const splits = splitOnTransfer(heldMilestones, transferAt);
 
+    const totalDays = Math.max(1, Math.round((sub.endDate.getTime() - sub.startDate.getTime()) / 86400000));
+    const elapsedDays = Math.min(
+      totalDays,
+      Math.max(0, Math.floor((transferAt.getTime() - sub.startDate.getTime()) / 86400000))
+    );
+    const remainingDays = Math.max(0, totalDays - elapsedDays);
+
     const milestones = splits.map((s) => {
-      const entry = entries.find((e: any) => e.milestoneIndex === s.index);
+      const meta = milestoneMeta.find((m) => m.index === s.index);
+      const totalBase = meta?.base || 0;
+      const oldAmount = Math.round((totalBase * s.oldKeepsBps) / 10_000);
+      const newAmount = totalBase - oldAmount;
+
       return {
         index: s.index,
-        periodStart: entry?.periodStart ? new Date(entry.periodStart).toISOString() : new Date().toISOString(),
-        dueDate: entry?.dueDate ? new Date(entry.dueDate).toISOString() : new Date().toISOString(),
-        base: entry ? decimalToPiasters(entry.baseAmount) : 0,
+        periodStart: meta?.periodStart ? meta.periodStart.toISOString() : new Date().toISOString(),
+        dueDate: meta?.dueDate ? meta.dueDate.toISOString() : new Date().toISOString(),
+        base: totalBase,
         oldCoachPercent: Math.round(s.oldKeepsBps / 100),
         oldCoachShareBps: s.oldKeepsBps,
+        oldCoachAmount: oldAmount,
         newCoachPercent: Math.round(s.newGetsBps / 100),
         newCoachShareBps: s.newGetsBps,
+        newCoachAmount: newAmount,
+        totalDays,
+        elapsedDays,
+        remainingDays,
       };
     });
 
-    return { milestones };
+    return { milestones, totalDays, elapsedDays, remainingDays };
   }
 
   async changeCoach(gymId: string, actorId: string, id: string, dto: ChangeCoachDto) {

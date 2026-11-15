@@ -1289,7 +1289,7 @@ export default function PosSellPage() {
                         <span>رصيد المحفظة: <b>{formatMoney(walletBalance)}</b></span>
                       </span>
 
-                      {Boolean(selectedMember.totalRemainingDebt && selectedMember.totalRemainingDebt > 0) ? (
+                      {selectedMember.totalRemainingDebt && selectedMember.totalRemainingDebt > 0 ? (
                         <span className="font-bold text-red-700 bg-red-50 px-2.5 py-1 rounded-lg border border-red-200 flex items-center gap-1.5 shadow-xs">
                           <AlertTriangle className="h-3.5 w-3.5 text-red-600 shrink-0" />
                           <span>المتبقي المستحق: <b className="font-mono text-[13px]">{formatMoney(selectedMember.totalRemainingDebt || 0)}</b></span>

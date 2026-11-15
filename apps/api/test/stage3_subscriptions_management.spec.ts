@@ -49,6 +49,29 @@ describe("Stage 3: Subscriptions Management Across All Members Acceptance Tests"
       .send({ email: "reception@powercore.gym", password: "123456" });
     receptionToken = recLogin.body.accessToken;
 
+    // Ensure admin and reception have open shifts for sales/payments
+    const currentAdminShift = await request(server)
+      .get("/api/v1/shifts/current")
+      .set("Authorization", `Bearer ${adminToken}`);
+
+    if (!currentAdminShift.body?.id) {
+      await request(server)
+        .post("/api/v1/shifts/open")
+        .set("Authorization", `Bearer ${adminToken}`)
+        .send({ openingCash: 10000 });
+    }
+
+    const currentShift = await request(server)
+      .get("/api/v1/shifts/current")
+      .set("Authorization", `Bearer ${receptionToken}`);
+
+    if (!currentShift.body?.id) {
+      await request(server)
+        .post("/api/v1/shifts/open")
+        .set("Authorization", `Bearer ${receptionToken}`)
+        .send({ openingCash: 10000 });
+    }
+
     // Find two coaches
     const coaches = await prisma.staff.findMany({
       where: { gymId, role: "COACH", isActive: true },

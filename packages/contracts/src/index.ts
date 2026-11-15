@@ -144,6 +144,7 @@ export const CreateMemberSchema = z.object({
   birthDate: z.string().optional().nullable(),
   gender: z.enum(["MALE", "FEMALE"]).optional().nullable(),
   notes: z.string().optional().nullable(),
+  photoUrl: z.string().optional().nullable(),
 });
 export type CreateMemberDto = z.infer<typeof CreateMemberSchema>;
 
@@ -154,6 +155,7 @@ export const UpdateMemberSchema = z.object({
   birthDate: z.string().optional().nullable(),
   gender: z.enum(["MALE", "FEMALE"]).optional().nullable(),
   notes: z.string().optional().nullable(),
+  photoUrl: z.string().optional().nullable(),
 });
 export type UpdateMemberDto = z.infer<typeof UpdateMemberSchema>;
 
@@ -851,6 +853,7 @@ export interface Member {
   birthDate: string | null;
   gender: "MALE" | "FEMALE" | null;
   notes: string | null;
+  photoUrl?: string | null;
   isBlocked: boolean;
   blockedReason: string | null;
   createdAt: string;
@@ -1223,6 +1226,7 @@ export interface ScanResult {
     code: string;
     name: string;
     phone?: string;
+    photoUrl?: string | null;
     isBlocked?: boolean;
     blockedReason?: string | null;
     remainingDebt?: number;

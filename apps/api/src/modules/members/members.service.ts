@@ -34,6 +34,24 @@ export interface MemberListQuery {
   limit?: number;
 }
 
+export function extractMemberPhoto(notes: string | null | undefined): { photoUrl: string | null; cleanNotes: string | null } {
+  if (!notes) return { photoUrl: null, cleanNotes: null };
+  const match = notes.match(/\[MEMBER_PHOTO:([^\]]+)\]/);
+  if (match) {
+    const photoUrl = match[1] || null;
+    const cleanNotes = notes.replace(/\[MEMBER_PHOTO:[^\]]+\]\s*/g, "").trim() || null;
+    return { photoUrl, cleanNotes };
+  }
+  return { photoUrl: null, cleanNotes: notes };
+}
+
+export function packMemberPhoto(notes: string | null | undefined, photoUrl: string | null | undefined): string | null {
+  const { cleanNotes } = extractMemberPhoto(notes);
+  const base = cleanNotes ? cleanNotes.trim() : "";
+  if (!photoUrl) return base || null;
+  return `[MEMBER_PHOTO:${photoUrl}] ${base}`.trim();
+}
+
 @Injectable()
 export class MembersService {
   constructor(
@@ -239,6 +257,8 @@ export class MembersService {
       endedSubs.sort((a, b) => b.endDate.getTime() - a.endDate.getTime());
       const lastEndedSub = endedSubs[0];
 
+      const photoMeta = extractMemberPhoto(member.notes);
+
       return {
         id: member.id,
         gymId: member.gymId,
@@ -248,7 +268,8 @@ export class MembersService {
         email: member.email,
         gender: member.gender,
         birthDate: member.birthDate ? member.birthDate.toISOString().split("T")[0] : null,
-        notes: member.notes,
+        notes: photoMeta.cleanNotes,
+        photoUrl: photoMeta.photoUrl,
         isBlocked: member.isBlocked,
         blockedReason: member.blockedReason,
         status: decision.reason,
@@ -417,6 +438,8 @@ export class MembersService {
       remainingBalance += diff;
     }
 
+    const photoMeta = extractMemberPhoto(member.notes);
+
     return {
       id: member.id,
       gymId: member.gymId,
@@ -426,7 +449,8 @@ export class MembersService {
       email: member.email,
       gender: member.gender,
       birthDate: member.birthDate ? member.birthDate.toISOString().split("T")[0] : null,
-      notes: member.notes,
+      notes: photoMeta.cleanNotes,
+      photoUrl: photoMeta.photoUrl,
       isBlocked: member.isBlocked,
       blockedReason: member.blockedReason,
       status: accessDecision.reason,
@@ -474,6 +498,7 @@ export class MembersService {
 
     const code = await this.numberingService.generateMemberCode(gymId);
     const initialPasswordHash = await this.authService.hashPassword(code);
+    const packedNotes = packMemberPhoto(dto.notes, dto.photoUrl);
 
     const result = await this.prisma.runInTransaction(async (tx) => {
       const member = await tx.member.create({
@@ -486,7 +511,7 @@ export class MembersService {
           email: dto.email || null,
           gender: dto.gender || null,
           birthDate: dto.birthDate ? new Date(dto.birthDate) : null,
-          notes: dto.notes || null,
+          notes: packedNotes,
         },
       });
 
@@ -514,6 +539,8 @@ export class MembersService {
       },
     });
 
+    const photoMeta = extractMemberPhoto(result.notes);
+
     return {
       id: result.id,
       gymId: result.gymId,
@@ -523,9 +550,8 @@ export class MembersService {
       email: result.email,
       gender: result.gender,
       birthDate: result.birthDate ? result.birthDate.toISOString().split("T")[0] : null,
-      notes: result.notes,
-      isBlocked: result.isBlocked,
-      blockedReason: result.blockedReason,
+      notes: photoMeta.cleanNotes,
+      photoUrl: photoMeta.photoUrl,
       status: "NO_SUBSCRIPTION",
       walletBalance: 0,
       createdAt: result.createdAt.toISOString(),
@@ -571,7 +597,12 @@ export class MembersService {
     if (dto.birthDate !== undefined) {
       data.birthDate = dto.birthDate ? new Date(dto.birthDate) : null;
     }
-    if (dto.notes !== undefined) data.notes = dto.notes;
+    if (dto.notes !== undefined || dto.photoUrl !== undefined) {
+      const currentPhotoMeta = extractMemberPhoto(member.notes);
+      const targetPhoto = dto.photoUrl !== undefined ? dto.photoUrl : currentPhotoMeta.photoUrl;
+      const targetNotes = dto.notes !== undefined ? dto.notes : currentPhotoMeta.cleanNotes;
+      data.notes = packMemberPhoto(targetNotes, targetPhoto);
+    }
 
     const updated = await this.prisma.member.update({
       where: { id: memberId },
@@ -588,7 +619,13 @@ export class MembersService {
       after: updated,
     });
 
-    return updated;
+    const updatedPhotoMeta = extractMemberPhoto(updated.notes);
+
+    return {
+      ...updated,
+      notes: updatedPhotoMeta.cleanNotes,
+      photoUrl: updatedPhotoMeta.photoUrl,
+    };
   }
 
   async block(gymId: string, actorId: string, memberId: string, dto: BlockMemberDto) {

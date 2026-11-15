@@ -8,17 +8,20 @@ import { SessionsBoard } from "../../../features/coach-ops/components/sessions-b
 import { Clock, Coffee, Users, Calendar } from "lucide-react";
 
 export default function CoachOpsPage() {
-  const [activeTab, setActiveTab] = useState<"shifts" | "breaks" | "rotation" | "sessions">("shifts");
+  const [activeTab, setActiveTab] = useState<
+    "shifts" | "breaks" | "rotation" | "sessions"
+  >("shifts");
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto" dir="rtl">
+    <div className="space-y-6 p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto" dir="rtl">
       {/* Page Header */}
       <div>
         <h1 className="text-2xl font-black text-[#14181F] tracking-tight">
           إدارة عمليات المدربين (Coach Operations)
         </h1>
         <p className="text-xs text-[#5B6470] mt-1 font-medium">
-          متابعة ورديات المدربين، وإدارة الاستراحات الفورية، وطابور الدور لتكليف الأعضاء الجدد، وجدول الجلسات التدريبية
+          متابعة ورديات المدربين، وإدارة الاستراحات الفورية، وطابور الدور لتكليف
+          الأعضاء الجدد، وجدول الجلسات التدريبية
         </p>
       </div>
 
@@ -87,4 +90,3 @@ export default function CoachOpsPage() {
     </div>
   );
 }
-

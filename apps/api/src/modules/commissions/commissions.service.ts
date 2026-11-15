@@ -296,7 +296,7 @@ export class CommissionsService {
     newCoachId: string,
     transferAt: Date
   ) {
-    const entries = await tx.commissionEntry.findMany({
+    let entries = await tx.commissionEntry.findMany({
       where: {
         subscriptionId,
         coachId: oldCoachId,
@@ -304,6 +304,35 @@ export class CommissionsService {
         status: { not: CommissionEntryStatus.VOID },
       },
     });
+
+    // Fallback: If subscription had no generated commission entries yet, generate them now for the old coach
+    if (entries.length === 0) {
+      const sub = await tx.subscription.findUnique({
+        where: { id: subscriptionId },
+      });
+      if (sub && sub.kind === "PT") {
+        await this.generateMilestones(
+          tx,
+          sub.gymId,
+          {
+            id: sub.id,
+            price: sub.price,
+            commissionMilestones: sub.commissionMilestones || 1,
+            startDate: sub.startDate,
+            durationDays: sub.durationDays,
+          },
+          oldCoachId
+        );
+        entries = await tx.commissionEntry.findMany({
+          where: {
+            subscriptionId,
+            coachId: oldCoachId,
+            payrollRunId: null,
+            status: { not: CommissionEntryStatus.VOID },
+          },
+        });
+      }
+    }
 
     const heldMilestones: HeldMilestone[] = entries.map((e: any) => ({
       index: e.milestoneIndex,

@@ -31,6 +31,7 @@ export function ChangeCoachDialog({
   const [error, setError] = useState<string | null>(null);
 
   const currentCoach = subscription.currentCoach;
+  const selectedCoachObj = coaches.find((c) => c.id === selectedCoachId);
 
   // Load coaches
   useEffect(() => {
@@ -195,40 +196,69 @@ export function ChangeCoachDialog({
                       <th className="p-3">الشهر / المرحلة</th>
                       <th className="p-3">الفترة الزمنية</th>
                       <th className="p-3">قيمة الشريحة</th>
-                      <th className="p-3 text-purple-700">حصة المدرب السابق ({currentCoach?.name?.split(" ")[1] || "السابق"})</th>
-                      <th className="p-3 text-emerald-700">حصة المدرب الجديد</th>
+                      <th className="p-3 text-purple-700">حصة المدرب السابق ({currentCoach?.name || "السابق"})</th>
+                      <th className="p-3 text-emerald-700">حصة المدرب الجديد ({selectedCoachObj?.name || "الجديد"})</th>
                       <th className="p-3 text-center">المجموع</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
-                    {previewData?.map((m) => (
-                      <tr key={m.index} className="hover:bg-purple-50/30 transition-colors">
-                        <td className="p-3 font-bold text-gray-800">المرحلة {m.index}</td>
-                        <td className="p-3 text-gray-500">
-                          {new Date(m.periodStart).toLocaleDateString("ar-EG")} ←{" "}
-                          {new Date(m.dueDate).toLocaleDateString("ar-EG")}
-                        </td>
-                        <td className="p-3 font-semibold text-gray-900">{formatMoney(m.base)}</td>
-                        <td className="p-3 font-bold text-purple-700">
-                          {m.oldCoachPercent}%{" "}
-                          <span className="text-[10px] text-gray-400 font-normal">({m.oldCoachShareBps} bps)</span>
-                        </td>
-                        <td className="p-3 font-bold text-emerald-700">
-                          {m.newCoachPercent}%{" "}
-                          <span className="text-[10px] text-gray-400 font-normal">({m.newCoachShareBps} bps)</span>
-                        </td>
-                        <td className="p-3 text-center font-black text-gray-900 bg-gray-50/50">
-                          {m.oldCoachPercent + m.newCoachPercent}%
+                    {isLoadingPreview ? (
+                      <tr>
+                        <td colSpan={6} className="p-6 text-center text-purple-600 font-medium">
+                          جاري احتساب الشرائح والنسب تلقائياً...
                         </td>
                       </tr>
-                    ))}
+                    ) : !previewData || previewData.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="p-6 text-center text-gray-500 font-medium">
+                          لا توجد مراحل مسجلة أو تعذر تحميل المعاينة.
+                        </td>
+                      </tr>
+                    ) : (
+                      previewData.map((m: any) => (
+                        <tr key={m.index} className="hover:bg-purple-50/30 transition-colors">
+                          <td className="p-3 font-bold text-gray-800">المرحلة {m.index}</td>
+                          <td className="p-3 text-gray-500">
+                            {new Date(m.periodStart).toLocaleDateString("ar-EG")} ←{" "}
+                            {new Date(m.dueDate).toLocaleDateString("ar-EG")}
+                          </td>
+                          <td className="p-3 font-semibold text-gray-900">{formatMoney(m.base)}</td>
+                          <td className="p-3 text-purple-700">
+                            <div className="font-bold text-sm">
+                              {m.oldCoachAmount !== undefined ? formatMoney(m.oldCoachAmount) : `${m.oldCoachPercent}%`}
+                            </div>
+                            <div className="text-[11px] text-purple-600/80 font-medium">
+                              {m.oldCoachPercent}% {m.elapsedDays !== undefined ? `(${m.elapsedDays} يوم)` : ""}
+                            </div>
+                          </td>
+                          <td className="p-3 text-emerald-700">
+                            <div className="font-bold text-sm">
+                              {m.newCoachAmount !== undefined ? formatMoney(m.newCoachAmount) : `${m.newCoachPercent}%`}
+                            </div>
+                            <div className="text-[11px] text-emerald-600/80 font-medium">
+                              {m.newCoachPercent}% {m.remainingDays !== undefined ? `(${m.remainingDays} يوم)` : ""}
+                            </div>
+                          </td>
+                          <td className="p-3 text-center font-black text-gray-900 bg-gray-50/50">
+                            {m.oldCoachPercent + m.newCoachPercent}%
+                          </td>
+                        </tr>
+                      ))
+                    )}
                   </tbody>
                 </table>
               </div>
 
-              <p className="text-[11px] text-gray-400 mt-2">
-                وفقاً لقواعد النظام: يحتفظ المدرب السابق بحصته عن الأيام المنقضية، ويبدأ استحقاق المدرب الجديد من تاريخ التحويل بدقة 100%.
-              </p>
+              {previewData && previewData.length > 0 && (
+                <div className="mt-3 p-3 bg-purple-50/70 border border-purple-200/70 rounded-xl text-xs text-purple-900 space-y-1">
+                  <div className="font-bold flex items-center gap-1.5">
+                    <span>قواعد احتساب استحقاقات التحويل (Milestone Split):</span>
+                  </div>
+                  <p className="text-[11px] text-purple-800 leading-relaxed">
+                    يحتفظ المدرب السابق بحصته المستحقة عن الأيام المنقضية ({previewData[0]?.elapsedDays ?? 4} أيام من أصل {previewData[0]?.totalDays ?? 30} يوماً)، وتتحول بقية الأيام ({previewData[0]?.remainingDays ?? 26} يوماً) للمدرب الجديد بنسبة 100%. يتم إيداع واستحقاق العمولات طبقاً لـ Milestones في مسير الرواتب.
+                  </p>
+                </div>
+              )}
             </div>
           </div>
 

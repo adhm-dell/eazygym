@@ -269,7 +269,7 @@ export function ServiceAttendanceDialog({
     }
     if (!selectedMember) return;
 
-    let payload: any = {
+    const payload: any = {
       invitedByMemberId: selectedMember.id,
       subscriptionId: selectedSubIdForInvitation || null,
     };

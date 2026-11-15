@@ -29,6 +29,7 @@ import {
   QrCode,
   Dumbbell,
   Users,
+  User,
   Target,
   Clock,
   ArrowRight,
@@ -454,9 +455,9 @@ export default function ReceptionScanPage() {
       const updatedLogs = await scanApi.listAccessLogs({ date: selectedDate });
       setAccessLogs(updatedLogs);
 
-      // Auto-dismiss on allowed
+      // Auto-dismiss on allowed (3 minutes retention as requested)
       if (result.allowed) {
-        const dismissDelay = 10000;
+        const dismissDelay = 180000; // 3 minutes
         autoDismissTimerRef.current = setTimeout(() => {
           setActiveResult(null);
           focusInput();
@@ -896,18 +897,31 @@ export default function ReceptionScanPage() {
                 </h2>
               </div>
 
-              <div className="sm:text-end">
-                <p className="text-[26px] font-bold">
-                  {activeResult.member?.name || "عضو غير مسجل"}
-                </p>
-                <p className="text-sm opacity-90 font-mono">
-                  كود {activeResult.member?.code || "---"}
-                </p>
-                {activeResult.member?.phone && (
-                  <p className="text-xs opacity-75 dir-ltr sm:text-end font-mono">
-                    {activeResult.member.phone}
-                  </p>
+              <div className="flex items-center gap-3 sm:flex-row-reverse sm:text-end">
+                {activeResult.member?.photoUrl ? (
+                  <img
+                    src={activeResult.member.photoUrl}
+                    alt={activeResult.member.name}
+                    className="h-16 w-16 sm:h-20 sm:w-20 rounded-2xl object-cover border-2 border-white/40 shadow-md shrink-0 bg-white/10"
+                  />
+                ) : (
+                  <div className="h-16 w-16 sm:h-20 sm:w-20 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center text-white/50 shrink-0">
+                    <User className="h-8 w-8 text-white/70" />
+                  </div>
                 )}
+                <div>
+                  <p className="text-[24px] sm:text-[26px] font-bold">
+                    {activeResult.member?.name || "عضو غير مسجل"}
+                  </p>
+                  <p className="text-sm opacity-90 font-mono">
+                    كود {activeResult.member?.code || "---"}
+                  </p>
+                  {activeResult.member?.phone && (
+                    <p className="text-xs opacity-75 dir-ltr sm:text-end font-mono">
+                      {activeResult.member.phone}
+                    </p>
+                  )}
+                </div>
               </div>
 
               {/* Same-Day Duplicate Scan Warning Alert */}
@@ -1054,7 +1068,7 @@ export default function ReceptionScanPage() {
               <div className="sm:text-end mt-1 flex flex-col justify-end">
                 {activeResult.allowed ? (
                   <p className="text-xs text-white/80 font-medium">
-                    سيتم إغلاق النافذة تلقائياً · اضغط Enter للمتابعة
+                    سيتم إغلاق النافذة تلقائياً بعد 3 دقائق · اضغط Esc أو Enter للإغلاق
                   </p>
                 ) : (
                   <p className="text-xs text-white/90 font-bold">

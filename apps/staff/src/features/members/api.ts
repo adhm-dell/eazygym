@@ -76,7 +76,7 @@ export const membersApi = {
   previewCoachTransfer: (subscriptionId: string, newCoachId: string, effectiveAt?: string) =>
     http
       .post<any>(`/subscriptions/${subscriptionId}/transfer-coach/preview`, { newCoachId, effectiveAt })
-      .catch(() => ({})),
+      .catch(() => ({ milestones: [] })),
   changeCoach: (subscriptionId: string, dto: ChangeCoachDto) =>
     http.post<any>(`/subscriptions/${subscriptionId}/transfer-coach`, dto),
   logPtSession: (subscriptionId: string, dto?: LogPtSessionDto) =>

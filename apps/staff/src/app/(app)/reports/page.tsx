@@ -38,14 +38,17 @@ export default function ComprehensiveReportsPage() {
   const { currentUser } = useShift();
 
   // Period filters
-  const [period, setPeriod] = useState<"daily" | "weekly" | "monthly" | "custom">("daily");
+  const [period, setPeriod] = useState<
+    "daily" | "weekly" | "monthly" | "custom"
+  >("daily");
   const todayStr = useMemo(() => new Date().toISOString().slice(0, 10), []);
   const [customFrom, setCustomFrom] = useState(todayStr);
   const [customTo, setCustomTo] = useState(todayStr);
   const [dailyDate, setDailyDate] = useState(todayStr);
 
   // Data state
-  const [reportData, setReportData] = useState<ComprehensiveReportResponse | null>(null);
+  const [reportData, setReportData] =
+    useState<ComprehensiveReportResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
   // Collapsible sections
@@ -116,7 +119,7 @@ export default function ComprehensiveReportsPage() {
           s.memberPhone.includes(q) ||
           s.memberCode.toLowerCase().includes(q) ||
           s.planName.toLowerCase().includes(q) ||
-          (s.coachName && s.coachName.toLowerCase().includes(q))
+          (s.coachName && s.coachName.toLowerCase().includes(q)),
       );
     }
 
@@ -144,17 +147,24 @@ export default function ComprehensiveReportsPage() {
         (e) =>
           e.description.toLowerCase().includes(q) ||
           e.category.toLowerCase().includes(q) ||
-          e.createdByName.toLowerCase().includes(q)
+          e.createdByName.toLowerCase().includes(q),
       );
     }
 
     return list;
-  }, [reportData?.expenses, expCategoryFilter, expDrawerFilter, expSearchQuery]);
+  }, [
+    reportData?.expenses,
+    expCategoryFilter,
+    expDrawerFilter,
+    expSearchQuery,
+  ]);
 
   // Unique categories for filter
   const expenseCategories = useMemo(() => {
     if (!reportData?.expenses) return [];
-    return Array.from(new Set(reportData.expenses.map((e) => e.category).filter(Boolean)));
+    return Array.from(
+      new Set(reportData.expenses.map((e) => e.category).filter(Boolean)),
+    );
   }, [reportData?.expenses]);
 
   const totals = reportData?.totals || {
@@ -197,7 +207,8 @@ export default function ComprehensiveReportsPage() {
               </h1>
             </div>
             <p className="text-[12px] md:text-[13px] text-[#5B6470] mt-1">
-              متابعة مالية شاملة للإيرادات بحسب طريقة الدفع، تفاصيل الاشتراكات الجديدة، المصروفات التشغيلية وصافي الأرباح.
+              متابعة مالية شاملة للإيرادات بحسب طريقة الدفع، تفاصيل الاشتراكات
+              الجديدة، المصروفات التشغيلية وصافي الأرباح.
             </p>
           </div>
 
@@ -210,7 +221,9 @@ export default function ComprehensiveReportsPage() {
               disabled={isLoading}
               className="text-[12px] font-bold"
             >
-              <RefreshCw className={`h-3.5 w-3.5 me-1.5 ${isLoading ? "animate-spin" : ""}`} />
+              <RefreshCw
+                className={`h-3.5 w-3.5 me-1.5 ${isLoading ? "animate-spin" : ""}`}
+              />
               <span>تحديث</span>
             </Button>
 
@@ -278,7 +291,9 @@ export default function ComprehensiveReportsPage() {
           {/* Daily Date Selector */}
           {period === "daily" && (
             <div className="flex items-center gap-2">
-              <span className="text-[12px] font-bold text-[#5B6470]">تاريخ اليوم:</span>
+              <span className="text-[12px] font-bold text-[#5B6470]">
+                تاريخ اليوم:
+              </span>
               <input
                 type="date"
                 value={dailyDate}
@@ -290,9 +305,14 @@ export default function ComprehensiveReportsPage() {
 
           {/* Custom Date Range Controls */}
           {period === "custom" && (
-            <form onSubmit={handleApplyCustomFilter} className="flex flex-wrap items-center gap-2">
+            <form
+              onSubmit={handleApplyCustomFilter}
+              className="flex flex-wrap items-center gap-2"
+            >
               <div className="flex items-center gap-1.5">
-                <span className="text-[12px] font-bold text-[#5B6470]">من:</span>
+                <span className="text-[12px] font-bold text-[#5B6470]">
+                  من:
+                </span>
                 <input
                   type="date"
                   value={customFrom}
@@ -303,7 +323,9 @@ export default function ComprehensiveReportsPage() {
               </div>
 
               <div className="flex items-center gap-1.5">
-                <span className="text-[12px] font-bold text-[#5B6470]">إلى:</span>
+                <span className="text-[12px] font-bold text-[#5B6470]">
+                  إلى:
+                </span>
                 <input
                   type="date"
                   value={customTo}
@@ -327,7 +349,9 @@ export default function ComprehensiveReportsPage() {
           {reportData && (
             <div className="text-[12px] font-mono text-[#5B6470] bg-[#F2F4F1] px-3 py-1.5 rounded-xl">
               <span>الفترة المعروضة: </span>
-              <b>{new Date(reportData.startDate).toLocaleDateString("ar-EG")}</b>
+              <b>
+                {new Date(reportData.startDate).toLocaleDateString("ar-EG")}
+              </b>
               <span> إلى </span>
               <b>{new Date(reportData.endDate).toLocaleDateString("ar-EG")}</b>
             </div>
@@ -339,13 +363,23 @@ export default function ComprehensiveReportsPage() {
           <div className="flex justify-between items-center">
             <div>
               <h2 className="text-xl font-black text-gray-900">{gymName}</h2>
-              <h3 className="text-sm font-bold text-gray-700">تقرير الحركة المالية والإيرادات والمصروفات</h3>
+              <h3 className="text-sm font-bold text-gray-700">
+                تقرير الحركة المالية والإيرادات والمصروفات
+              </h3>
             </div>
             <div className="text-end text-xs text-gray-600 font-mono">
-              <div>تاريخ استخراج التقرير: {new Date().toLocaleString("ar-EG")}</div>
               <div>
-                الفترة: {new Date(reportData?.startDate || new Date()).toLocaleDateString("ar-EG")} إلى{" "}
-                {new Date(reportData?.endDate || new Date()).toLocaleDateString("ar-EG")}
+                تاريخ استخراج التقرير: {new Date().toLocaleString("ar-EG")}
+              </div>
+              <div>
+                الفترة:{" "}
+                {new Date(
+                  reportData?.startDate || new Date(),
+                ).toLocaleDateString("ar-EG")}{" "}
+                إلى{" "}
+                {new Date(reportData?.endDate || new Date()).toLocaleDateString(
+                  "ar-EG",
+                )}
               </div>
             </div>
           </div>
@@ -355,7 +389,7 @@ export default function ComprehensiveReportsPage() {
       {/* 8 State KPI Metric Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
         {/* Card 1: Total Inflow */}
-        <div className="bg-[#14181F] text-white p-4.5 rounded-2xl shadow-sm border border-[#14181F] relative overflow-hidden">
+        <div className="bg-[#14181F] text-white p-4 rounded-2xl shadow-sm border border-[#14181F] relative overflow-hidden">
           <div className="flex items-center justify-between mb-2">
             <span className="text-[11px] font-bold text-white/70">
               إجمالي الإيرادات والمقبوضات
@@ -369,12 +403,14 @@ export default function ComprehensiveReportsPage() {
           </div>
           <div className="text-[11px] text-white/60 mt-1 flex items-center justify-between">
             <span>{totals.paymentsCount} عمليات دفع مسجلة</span>
-            <span className="bg-white/10 px-2 py-0.5 rounded text-[10px]">كافة الطرق</span>
+            <span className="bg-white/10 px-2 py-0.5 rounded text-[10px]">
+              كافة الطرق
+            </span>
           </div>
         </div>
 
         {/* Card 2: Net Profit */}
-        <div className="bg-white p-4.5 rounded-2xl shadow-subtle border border-[#E1E5DF]">
+        <div className="bg-white p-4 rounded-2xl shadow-subtle border border-[#E1E5DF]">
           <div className="flex items-center justify-between mb-2">
             <span className="text-[11px] font-bold text-[#5B6470]">
               صافي الدخل / الأرباح
@@ -397,7 +433,7 @@ export default function ComprehensiveReportsPage() {
         </div>
 
         {/* Card 3: Total Expenses */}
-        <div className="bg-white p-4.5 rounded-2xl shadow-subtle border border-[#E1E5DF]">
+        <div className="bg-white p-4 rounded-2xl shadow-subtle border border-[#E1E5DF]">
           <div className="flex items-center justify-between mb-2">
             <span className="text-[11px] font-bold text-[#5B6470]">
               إجمالي المصروفات التشغيلية
@@ -418,7 +454,7 @@ export default function ComprehensiveReportsPage() {
         </div>
 
         {/* Card 4: Subscriptions Count */}
-        <div className="bg-white p-4.5 rounded-2xl shadow-subtle border border-[#E1E5DF]">
+        <div className="bg-white p-4 rounded-2xl shadow-subtle border border-[#E1E5DF]">
           <div className="flex items-center justify-between mb-2">
             <span className="text-[11px] font-bold text-[#5B6470]">
               الاشتراكات الجديدة والمجددة
@@ -440,7 +476,7 @@ export default function ComprehensiveReportsPage() {
         </div>
 
         {/* Card 5: Cash Revenue */}
-        <div className="bg-white p-4.5 rounded-2xl shadow-subtle border border-[#E1E5DF]">
+        <div className="bg-white p-4 rounded-2xl shadow-subtle border border-[#E1E5DF]">
           <div className="flex items-center justify-between mb-2">
             <span className="text-[11px] font-bold text-[#5B6470]">
               المقبوضات النقدية (الكاش)
@@ -458,7 +494,7 @@ export default function ComprehensiveReportsPage() {
         </div>
 
         {/* Card 6: InstaPay */}
-        <div className="bg-white p-4.5 rounded-2xl shadow-subtle border border-[#E1E5DF]">
+        <div className="bg-white p-4 rounded-2xl shadow-subtle border border-[#E1E5DF]">
           <div className="flex items-center justify-between mb-2">
             <span className="text-[11px] font-bold text-[#5B6470]">
               تحويلات إنستاباي (InstaPay)
@@ -476,7 +512,7 @@ export default function ComprehensiveReportsPage() {
         </div>
 
         {/* Card 7: Cards / POS */}
-        <div className="bg-white p-4.5 rounded-2xl shadow-subtle border border-[#E1E5DF]">
+        <div className="bg-white p-4 rounded-2xl shadow-subtle border border-[#E1E5DF]">
           <div className="flex items-center justify-between mb-2">
             <span className="text-[11px] font-bold text-[#5B6470]">
               البطاقات البنكية / فوري / POS
@@ -494,7 +530,7 @@ export default function ComprehensiveReportsPage() {
         </div>
 
         {/* Card 8: Wallets */}
-        <div className="bg-white p-4.5 rounded-2xl shadow-subtle border border-[#E1E5DF]">
+        <div className="bg-white p-4 rounded-2xl shadow-subtle border border-[#E1E5DF]">
           <div className="flex items-center justify-between mb-2">
             <span className="text-[11px] font-bold text-[#5B6470]">
               المحافظ الإلكترونية (Wallets)
@@ -536,7 +572,8 @@ export default function ComprehensiveReportsPage() {
                 </span>
               </div>
               <p className="text-[11px] text-[#5B6470] mt-0.5">
-                بيان تفصيلي بأسماء المشتركين، الباقات المبيعة، طرق الدفع، المبالغ المسددة والمتبقي.
+                بيان تفصيلي بأسماء المشتركين، الباقات المبيعة، طرق الدفع،
+                المبالغ المسددة والمتبقي.
               </p>
             </div>
           </div>
@@ -555,7 +592,9 @@ export default function ComprehensiveReportsPage() {
               ) : (
                 <>
                   <ChevronDown className="h-3.5 w-3.5 me-1" />
-                  <span>توسيع وعرض ({reportData?.subscriptions?.length ?? 0})</span>
+                  <span>
+                    توسيع وعرض ({reportData?.subscriptions?.length ?? 0})
+                  </span>
                 </>
               )}
             </Button>
@@ -640,7 +679,8 @@ export default function ComprehensiveReportsPage() {
                   لا توجد اشتراكات مسجلة في هذه الفترة
                 </h4>
                 <p className="text-[11px] text-[#5B6470]">
-                  لم يتم تسجيل أي عقود أو مبيعات اشتراكات جديدة وفق الفلاتر المحددة.
+                  لم يتم تسجيل أي عقود أو مبيعات اشتراكات جديدة وفق الفلاتر
+                  المحددة.
                 </p>
               </div>
             ) : (
@@ -649,7 +689,9 @@ export default function ComprehensiveReportsPage() {
                   <thead className="sticky top-0 bg-white z-10">
                     <tr className="border-b border-[#E1E5DF] text-[#5B6470] text-[11px]">
                       <th className="py-2.5 px-3 text-start">التاريخ والوقت</th>
-                      <th className="py-2.5 px-3 text-start">المشترك (الاسم والكود)</th>
+                      <th className="py-2.5 px-3 text-start">
+                        المشترك (الاسم والكود)
+                      </th>
                       <th className="py-2.5 px-3 text-start">الباقة / النوع</th>
                       <th className="py-2.5 px-3 text-start">المدرب المعين</th>
                       <th className="py-2.5 px-3 text-start">طرق السداد</th>
@@ -661,14 +703,24 @@ export default function ComprehensiveReportsPage() {
                   </thead>
                   <tbody className="divide-y divide-[#E1E5DF]">
                     {filteredSubscriptions.map((sub) => (
-                      <tr key={sub.id} className="hover:bg-[#F2F4F1]/50 transition-colors">
+                      <tr
+                        key={sub.id}
+                        className="hover:bg-[#F2F4F1]/50 transition-colors"
+                      >
                         <td className="py-2.5 px-3 font-mono text-[11px] text-[#5B6470]">
-                          <div>{new Date(sub.createdAt).toLocaleDateString("ar-EG")}</div>
+                          <div>
+                            {new Date(sub.createdAt).toLocaleDateString(
+                              "ar-EG",
+                            )}
+                          </div>
                           <div className="opacity-75">
-                            {new Date(sub.createdAt).toLocaleTimeString("ar-EG", {
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            })}
+                            {new Date(sub.createdAt).toLocaleTimeString(
+                              "ar-EG",
+                              {
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              },
+                            )}
                           </div>
                         </td>
 
@@ -680,14 +732,16 @@ export default function ComprehensiveReportsPage() {
                         </td>
 
                         <td className="py-2.5 px-3">
-                          <div className="font-bold text-[#14181F]">{sub.planName}</div>
+                          <div className="font-bold text-[#14181F]">
+                            {sub.planName}
+                          </div>
                           <div className="flex items-center gap-1 mt-0.5">
                             <span className="inline-block px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#F2F4F1] text-[#5B6470]">
                               {sub.planKind === "GYM"
                                 ? "جيم"
                                 : sub.planKind === "PT"
-                                ? "تدريب خاص"
-                                : "حصص"}
+                                  ? "تدريب خاص"
+                                  : "حصص"}
                             </span>
                             <span className="text-[10px] text-[#5B6470]">
                               {sub.durationDays} يوم
@@ -721,12 +775,12 @@ export default function ComprehensiveReportsPage() {
                                   {m === "CASH"
                                     ? "كاش"
                                     : m === "INSTAPAY"
-                                    ? "إنستاباي"
-                                    : m === "CARD"
-                                    ? "فيزا"
-                                    : m === "WALLET"
-                                    ? "محفظة"
-                                    : m}
+                                      ? "إنستاباي"
+                                      : m === "CARD"
+                                        ? "فيزا"
+                                        : m === "WALLET"
+                                          ? "محفظة"
+                                          : m}
                                 </span>
                               ))
                             )}
@@ -792,7 +846,8 @@ export default function ComprehensiveReportsPage() {
                 </span>
               </div>
               <p className="text-[11px] text-[#5B6470] mt-0.5">
-                بيان تفصيلي بالمصروفات اليومية المسجلة، بنود الصرف، جهة الخصم (من الدرج أو البنك) ومسؤولي التسجيل.
+                بيان تفصيلي بالمصروفات اليومية المسجلة، بنود الصرف، جهة الخصم
+                (من الدرج أو البنك) ومسؤولي التسجيل.
               </p>
             </div>
           </div>
@@ -876,7 +931,8 @@ export default function ComprehensiveReportsPage() {
                   لا توجد مصروفات مسجلة في هذه الفترة
                 </h4>
                 <p className="text-[11px] text-[#5B6470]">
-                  لم يتم تسجيل أي بنود صرف أو فواتير خلال الفترة الزمنية المحددة.
+                  لم يتم تسجيل أي بنود صرف أو فواتير خلال الفترة الزمنية
+                  المحددة.
                 </p>
               </div>
             ) : (
@@ -886,22 +942,36 @@ export default function ComprehensiveReportsPage() {
                     <tr className="border-b border-[#E1E5DF] text-[#5B6470] text-[11px]">
                       <th className="py-2.5 px-3 text-start">التاريخ والوقت</th>
                       <th className="py-2.5 px-3 text-start">التصنيف</th>
-                      <th className="py-2.5 px-3 text-start">البيان والشرح التفصيلي</th>
+                      <th className="py-2.5 px-3 text-start">
+                        البيان والشرح التفصيلي
+                      </th>
                       <th className="py-2.5 px-3 text-start">جهة الصرف</th>
-                      <th className="py-2.5 px-3 text-start">المسؤول / الوردية</th>
+                      <th className="py-2.5 px-3 text-start">
+                        المسؤول / الوردية
+                      </th>
                       <th className="py-2.5 px-3 text-end">المبلغ المصروف</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E1E5DF]">
                     {filteredExpenses.map((exp) => (
-                      <tr key={exp.id} className="hover:bg-[#F2F4F1]/50 transition-colors">
+                      <tr
+                        key={exp.id}
+                        className="hover:bg-[#F2F4F1]/50 transition-colors"
+                      >
                         <td className="py-2.5 px-3 font-mono text-[11px] text-[#5B6470]">
-                          <div>{new Date(exp.createdAt).toLocaleDateString("ar-EG")}</div>
+                          <div>
+                            {new Date(exp.createdAt).toLocaleDateString(
+                              "ar-EG",
+                            )}
+                          </div>
                           <div className="opacity-75">
-                            {new Date(exp.createdAt).toLocaleTimeString("ar-EG", {
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            })}
+                            {new Date(exp.createdAt).toLocaleTimeString(
+                              "ar-EG",
+                              {
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              },
+                            )}
                           </div>
                         </td>
 
@@ -928,8 +998,12 @@ export default function ComprehensiveReportsPage() {
                         </td>
 
                         <td className="py-2.5 px-3 text-[11px] text-[#5B6470]">
-                          <div className="font-semibold text-gray-800">{exp.createdByName}</div>
-                          <div className="font-mono text-[10px]">#{exp.shiftId.slice(0, 8)}</div>
+                          <div className="font-semibold text-gray-800">
+                            {exp.createdByName}
+                          </div>
+                          <div className="font-mono text-[10px]">
+                            #{exp.shiftId.slice(0, 8)}
+                          </div>
                         </td>
 
                         <td className="py-2.5 px-3 text-end font-mono font-bold text-red-600 text-[13px]">
@@ -950,17 +1024,23 @@ export default function ComprehensiveReportsPage() {
         <div className="space-y-6">
           <span className="font-bold text-gray-800 block">إعداد الحسابات</span>
           <div className="border-b border-gray-400 w-36 mx-auto" />
-          <span className="text-[10px] text-gray-500 font-mono">مسؤول المراجعة</span>
+          <span className="text-[10px] text-gray-500 font-mono">
+            مسؤول المراجعة
+          </span>
         </div>
 
         <div className="space-y-6">
-          <span className="font-bold text-gray-800 block">اعتماد المدير المالي</span>
+          <span className="font-bold text-gray-800 block">
+            اعتماد المدير المالي
+          </span>
           <div className="border-b border-gray-400 w-36 mx-auto" />
           <span className="text-[10px] text-gray-500">الإدارة المالية</span>
         </div>
 
         <div className="space-y-6">
-          <span className="font-bold text-gray-800 block">خاتم الصالة والاعتماد الرسمي</span>
+          <span className="font-bold text-gray-800 block">
+            خاتم الصالة والاعتماد الرسمي
+          </span>
           <div className="border-b border-gray-400 w-36 mx-auto" />
           <span className="text-[10px] text-gray-400">الختم</span>
         </div>

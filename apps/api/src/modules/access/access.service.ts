@@ -5,6 +5,7 @@ import {
 import { PrismaService } from "../../prisma/prisma.service";
 import { SubscriptionsService } from "../subscriptions/subscriptions.service";
 import { evaluateAccess, evaluateSubscription, type AccessDecision } from "@gym/domain";
+import { extractMemberPhoto } from "../members/members.service";
 
 interface DebounceEntry {
   timestamp: number;
@@ -254,7 +255,7 @@ export class AccessService {
           code: member.code,
           name: member.name,
           phone: member.phone,
-          photoUrl: null,
+          photoUrl: extractMemberPhoto(member.notes).photoUrl,
           isBlocked: member.isBlocked,
           blockedReason: member.blockedReason,
           remainingDebt,
@@ -361,7 +362,7 @@ export class AccessService {
         code: member.code,
         name: member.name,
         phone: member.phone,
-        photoUrl: null,
+        photoUrl: extractMemberPhoto(member.notes).photoUrl,
         isBlocked: member.isBlocked,
         blockedReason: member.blockedReason,
         remainingDebt,
