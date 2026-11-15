@@ -30,6 +30,7 @@ export const membersApi = {
     expiringInDays?: number;
     overdue?: boolean;
     blocked?: boolean;
+    expiredUnrenewed?: boolean;
   }) => {
     const params = new URLSearchParams();
     if (filters?.query) params.set("search", filters.query);
@@ -39,6 +40,7 @@ export const membersApi = {
     if (filters?.expiringInDays !== undefined) params.set("expiringInDays", String(filters.expiringInDays));
     if (filters?.overdue) params.set("overdue", "true");
     if (filters?.blocked !== undefined) params.set("blocked", String(filters.blocked));
+    if (filters?.expiredUnrenewed) params.set("expiredUnrenewed", "true");
     params.set("limit", "100");
 
     const res = await http.get<any>(`/members?${params.toString()}`);
@@ -47,6 +49,10 @@ export const membersApi = {
       ...m,
       derivedStatus: m.status || m.derivedStatus || "NO_SUBSCRIPTION",
       totalRemainingDebt: m.totalRemainingDebt ?? 0,
+      isExpiredUnrenewed: Boolean(m.isExpiredUnrenewed || m.status === "EXPIRED" || m.derivedStatus === "EXPIRED"),
+      lastPlanName: m.lastPlanName ?? null,
+      lastPlanKind: m.lastPlanKind ?? null,
+      lastEndedAt: m.lastEndedAt ?? null,
     }));
   },
 

@@ -863,6 +863,10 @@ export interface Member {
   daysLeft?: number;
   currentCoachName?: string;
   activeSubscriptions?: Subscription[];
+  isExpiredUnrenewed?: boolean;
+  lastPlanName?: string | null;
+  lastPlanKind?: string | null;
+  lastEndedAt?: string | null;
 }
 
 export interface Visitor {

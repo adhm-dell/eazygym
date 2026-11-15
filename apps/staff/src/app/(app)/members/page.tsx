@@ -13,6 +13,7 @@ import {
   ShoppingCart,
   Phone,
   CheckCircle2,
+  Clock,
 } from "lucide-react";
 import { formatMoney } from "../../../lib/money";
 import { membersApi } from "../../../features/members/api";
@@ -34,6 +35,7 @@ export default function MembersListPage() {
   const [coachFilter, setCoachFilter] = useState("ALL");
   const [expiringInDays, setExpiringInDays] = useState<string>("ALL");
   const [onlyOverdue, setOnlyOverdue] = useState(false);
+  const [onlyExpiredUnrenewed, setOnlyExpiredUnrenewed] = useState(false);
 
   // Modal states
   const [isCreateOpen, setIsCreateOpen] = useState(false);
@@ -41,16 +43,54 @@ export default function MembersListPage() {
   const [selectedSubForFreeze, setSelectedSubForFreeze] = useState<{ sub: Subscription; member: Member } | null>(null);
   const [selectedSubForUnfreeze, setSelectedSubForUnfreeze] = useState<{ sub: Subscription; member: Member } | null>(null);
 
+  // Overview stats across all members
+  const [overviewStats, setOverviewStats] = useState({
+    total: 0,
+    active: 0,
+    expired: 0,
+    overdue: 0,
+    frozen: 0,
+    blocked: 0,
+  });
+
+  const loadOverviewStats = async () => {
+    try {
+      const all: any[] = await membersApi.listMembers();
+      setOverviewStats({
+        total: all.length,
+        active: all.filter((m: any) => m.derivedStatus === "ACTIVE").length,
+        expired: all.filter(
+          (m: any) =>
+            m.isExpiredUnrenewed || m.derivedStatus === "EXPIRED" || m.derivedStatus === "PT_EXPIRED"
+        ).length,
+        overdue: all.filter(
+          (m: any) => (m.totalRemainingDebt ?? 0) > 0 || m.derivedStatus === "PAYMENT_OVERDUE"
+        ).length,
+        frozen: all.filter((m: any) => m.derivedStatus === "FROZEN").length,
+        blocked: all.filter((m: any) => m.isBlocked).length,
+      });
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
   const fetchMembers = async () => {
     setIsLoading(true);
     try {
+      const isExpiredFilter =
+        onlyExpiredUnrenewed || statusFilter === "EXPIRED" || expiringInDays === "EXPIRED";
+
       const res = await membersApi.listMembers({
         query: searchQuery || undefined,
-        status: statusFilter !== "ALL" ? statusFilter : undefined,
+        status: statusFilter !== "ALL" && statusFilter !== "EXPIRED" ? statusFilter : undefined,
         planKind: planKindFilter !== "ALL" ? planKindFilter : undefined,
         coachId: coachFilter !== "ALL" ? coachFilter : undefined,
-        expiringInDays: expiringInDays !== "ALL" ? parseInt(expiringInDays, 10) : undefined,
+        expiringInDays:
+          expiringInDays !== "ALL" && expiringInDays !== "EXPIRED"
+            ? parseInt(expiringInDays, 10)
+            : undefined,
         overdue: onlyOverdue ? true : undefined,
+        expiredUnrenewed: isExpiredFilter ? true : undefined,
       });
       setMembers(res);
     } catch (err) {
@@ -62,6 +102,7 @@ export default function MembersListPage() {
 
   useEffect(() => {
     membersApi.listStaff().then((s) => setCoaches(s.filter((st) => st.role === "COACH")));
+    loadOverviewStats();
   }, []);
 
   useEffect(() => {
@@ -69,17 +110,33 @@ export default function MembersListPage() {
       fetchMembers();
     }, 150);
     return () => clearTimeout(timer);
-  }, [searchQuery, statusFilter, planKindFilter, coachFilter, expiringInDays, onlyOverdue]);
+  }, [
+    searchQuery,
+    statusFilter,
+    planKindFilter,
+    coachFilter,
+    expiringInDays,
+    onlyOverdue,
+    onlyExpiredUnrenewed,
+  ]);
 
   // Overall counters
-  const stats = useMemo(() => {
+  const currentFilteredStats = useMemo(() => {
     const total = members.length;
     const active = members.filter((m) => m.derivedStatus === "ACTIVE").length;
-    const overdue = members.filter((m) => (m.totalRemainingDebt ?? 0) > 0 || m.derivedStatus === "PAYMENT_OVERDUE").length;
+    const overdue = members.filter(
+      (m) => (m.totalRemainingDebt ?? 0) > 0 || m.derivedStatus === "PAYMENT_OVERDUE"
+    ).length;
     const frozen = members.filter((m) => m.derivedStatus === "FROZEN").length;
     const blocked = members.filter((m) => m.isBlocked).length;
-    return { total, active, overdue, frozen, blocked };
+    const expired = members.filter(
+      (m: any) =>
+        m.isExpiredUnrenewed || m.derivedStatus === "EXPIRED" || m.derivedStatus === "PT_EXPIRED"
+    ).length;
+    return { total, active, overdue, frozen, blocked, expired };
   }, [members]);
+
+  const displayStats = overviewStats.total > 0 ? overviewStats : currentFilteredStats;
 
   const handleMemberFreezeClick = async (member: Member) => {
     try {
@@ -123,41 +180,64 @@ export default function MembersListPage() {
       </div>
 
       {/* KPI Stats Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3.5">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5">
         <div
           onClick={() => {
             setStatusFilter("ALL");
             setOnlyOverdue(false);
+            setOnlyExpiredUnrenewed(false);
+            setExpiringInDays("ALL");
           }}
           className={`p-4 rounded-2xl border transition-all cursor-pointer ${
-            statusFilter === "ALL" && !onlyOverdue
+            statusFilter === "ALL" && !onlyOverdue && !onlyExpiredUnrenewed && expiringInDays === "ALL"
               ? "bg-[#14181F] text-white border-[#14181F] shadow-md"
               : "bg-white text-gray-800 border-gray-200 hover:border-gray-300"
           }`}
         >
           <span className="text-xs opacity-75 block font-medium">إجمالي المشتركين</span>
-          <span className="text-2xl font-black block mt-1">{stats.total}</span>
+          <span className="text-2xl font-black block mt-1">{displayStats.total}</span>
         </div>
 
         <div
           onClick={() => {
             setStatusFilter("ACTIVE");
             setOnlyOverdue(false);
+            setOnlyExpiredUnrenewed(false);
+            setExpiringInDays("ALL");
           }}
           className={`p-4 rounded-2xl border transition-all cursor-pointer ${
-            statusFilter === "ACTIVE" && !onlyOverdue
+            statusFilter === "ACTIVE" && !onlyOverdue && !onlyExpiredUnrenewed
               ? "bg-emerald-600 text-white border-emerald-600 shadow-md"
               : "bg-white text-gray-800 border-gray-200 hover:border-gray-300"
           }`}
         >
           <span className="text-xs opacity-75 block font-medium">النشطين حالياً</span>
-          <span className="text-2xl font-black block mt-1 text-emerald-600">{stats.active}</span>
+          <span className="text-2xl font-black block mt-1 text-emerald-600">{displayStats.active}</span>
+        </div>
+
+        <div
+          onClick={() => {
+            setOnlyExpiredUnrenewed(true);
+            setStatusFilter("EXPIRED");
+            setOnlyOverdue(false);
+            setExpiringInDays("ALL");
+          }}
+          className={`p-4 rounded-2xl border transition-all cursor-pointer ${
+            onlyExpiredUnrenewed || statusFilter === "EXPIRED"
+              ? "bg-amber-600 text-white border-amber-600 shadow-md"
+              : "bg-white text-gray-800 border-gray-200 hover:border-gray-300"
+          }`}
+        >
+          <span className="text-xs opacity-75 block font-medium">منتهية لم تُجدد</span>
+          <span className="text-2xl font-black block mt-1 text-amber-600">{displayStats.expired}</span>
         </div>
 
         <div
           onClick={() => {
             setOnlyOverdue(true);
             setStatusFilter("ALL");
+            setOnlyExpiredUnrenewed(false);
+            setExpiringInDays("ALL");
           }}
           className={`p-4 rounded-2xl border transition-all cursor-pointer ${
             onlyOverdue
@@ -166,13 +246,15 @@ export default function MembersListPage() {
           }`}
         >
           <span className="text-xs opacity-75 block font-medium">مديونيات مستحقة</span>
-          <span className="text-2xl font-black block mt-1 text-red-600">{stats.overdue}</span>
+          <span className="text-2xl font-black block mt-1 text-red-600">{displayStats.overdue}</span>
         </div>
 
         <div
           onClick={() => {
             setStatusFilter("FROZEN");
             setOnlyOverdue(false);
+            setOnlyExpiredUnrenewed(false);
+            setExpiringInDays("ALL");
           }}
           className={`p-4 rounded-2xl border transition-all cursor-pointer ${
             statusFilter === "FROZEN"
@@ -181,13 +263,15 @@ export default function MembersListPage() {
           }`}
         >
           <span className="text-xs opacity-75 block font-medium">الاشتراكات المجمدة</span>
-          <span className="text-2xl font-black block mt-1 text-blue-600">{stats.frozen}</span>
+          <span className="text-2xl font-black block mt-1 text-blue-600">{displayStats.frozen}</span>
         </div>
 
         <div
           onClick={() => {
             setStatusFilter("BLOCKED");
             setOnlyOverdue(false);
+            setOnlyExpiredUnrenewed(false);
+            setExpiringInDays("ALL");
           }}
           className={`p-4 rounded-2xl border transition-all cursor-pointer ${
             statusFilter === "BLOCKED"
@@ -196,7 +280,7 @@ export default function MembersListPage() {
           }`}
         >
           <span className="text-xs opacity-75 block font-medium">المحظورين إدارياً</span>
-          <span className="text-2xl font-black block mt-1 text-gray-700">{stats.blocked}</span>
+          <span className="text-2xl font-black block mt-1 text-gray-700">{displayStats.blocked}</span>
         </div>
       </div>
 
@@ -243,20 +327,64 @@ export default function MembersListPage() {
 
           {/* Expiring In Days Filter */}
           <select
-            value={expiringInDays}
-            onChange={(e) => setExpiringInDays(e.target.value)}
+            value={onlyExpiredUnrenewed || statusFilter === "EXPIRED" ? "EXPIRED" : expiringInDays}
+            onChange={(e) => {
+              const val = e.target.value;
+              if (val === "EXPIRED") {
+                setOnlyExpiredUnrenewed(true);
+                setStatusFilter("EXPIRED");
+                setExpiringInDays("ALL");
+              } else {
+                setOnlyExpiredUnrenewed(false);
+                if (statusFilter === "EXPIRED") setStatusFilter("ALL");
+                setExpiringInDays(val);
+              }
+            }}
             className="px-3.5 py-2.5 rounded-xl border border-gray-200 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#C6F24E] focus:border-black bg-white"
           >
             <option value="ALL">فترة الانتهاء</option>
+            <option value="EXPIRED">اشتراكات منتهية (لم تُجدد)</option>
             <option value="7">ينتهي خلال 7 أيام</option>
             <option value="14">ينتهي خلال 14 يوم</option>
             <option value="30">ينتهي خلال 30 يوم</option>
           </select>
 
+          {/* Quick Filter: منتهية لم تُجدد */}
+          <button
+            type="button"
+            onClick={() => {
+              const next = !onlyExpiredUnrenewed && statusFilter !== "EXPIRED";
+              setOnlyExpiredUnrenewed(next);
+              if (next) {
+                setStatusFilter("EXPIRED");
+                setOnlyOverdue(false);
+                setExpiringInDays("ALL");
+              } else {
+                setStatusFilter("ALL");
+              }
+            }}
+            className={`px-3.5 py-2.5 rounded-xl text-xs font-bold border transition-colors flex items-center gap-1.5 whitespace-nowrap ${
+              onlyExpiredUnrenewed || statusFilter === "EXPIRED"
+                ? "bg-amber-50 border-amber-300 text-amber-800 font-black shadow-sm"
+                : "border-gray-200 text-gray-600 hover:bg-gray-50"
+            }`}
+          >
+            <Clock className="h-4 w-4 text-amber-500" />
+            <span>منتهية لم تُجدد</span>
+          </button>
+
           {/* Overdue shortcut button */}
           <button
-            onClick={() => setOnlyOverdue(!onlyOverdue)}
-            className={`px-3.5 py-2.5 rounded-xl text-xs font-bold border transition-colors flex items-center gap-1.5 ${
+            type="button"
+            onClick={() => {
+              const next = !onlyOverdue;
+              setOnlyOverdue(next);
+              if (next) {
+                setOnlyExpiredUnrenewed(false);
+                if (statusFilter === "EXPIRED") setStatusFilter("ALL");
+              }
+            }}
+            className={`px-3.5 py-2.5 rounded-xl text-xs font-bold border transition-colors flex items-center gap-1.5 whitespace-nowrap ${
               onlyOverdue
                 ? "bg-red-50 border-red-300 text-red-700 font-black shadow-sm"
                 : "border-gray-200 text-gray-600 hover:bg-gray-50"
@@ -383,6 +511,22 @@ export default function MembersListPage() {
                               </span>
                             )}
                           </div>
+                        ) : (member as any).lastPlanName ? (
+                          <div>
+                            <span className="font-semibold text-gray-700 text-xs block">
+                              آخر باقة: {(member as any).lastPlanName}
+                            </span>
+                            <div className="flex items-center gap-1.5 mt-0.5">
+                              <span className="text-[10px] text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200 font-medium">
+                                منتهية
+                              </span>
+                              {(member as any).lastEndedAt && (
+                                <span className="text-[10px] text-gray-400 font-mono">
+                                  انتهت: {new Date((member as any).lastEndedAt).toLocaleDateString("ar-EG")}
+                                </span>
+                              )}
+                            </div>
+                          </div>
                         ) : (
                           <span className="text-xs text-gray-400">لا يوجد اشتراك نشط</span>
                         )}
@@ -410,9 +554,10 @@ export default function MembersListPage() {
                             <AlertTriangle className="h-3 w-3" />
                             متأخر عن السداد
                           </span>
-                        ) : status === "EXPIRED" ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-gray-100 text-gray-600">
-                            منتهي
+                        ) : (member as any).isExpiredUnrenewed || status === "EXPIRED" || status === "PT_EXPIRED" ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                            <Clock className="h-3 w-3" />
+                            منتهي (لم يُجدد)
                           </span>
                         ) : status === "PENDING_PAYMENT" ? (
                           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800">
@@ -427,7 +572,11 @@ export default function MembersListPage() {
 
                       {/* Days / Sessions Left */}
                       <td className="p-4 text-xs">
-                        {member.daysLeft !== undefined && member.daysLeft !== null ? (
+                        {(member as any).isExpiredUnrenewed || status === "EXPIRED" || status === "PT_EXPIRED" ? (
+                          <span className="text-amber-700 font-bold text-[11px] bg-amber-50 px-2 py-0.5 rounded-md inline-block border border-amber-200">
+                            انتهت الصلاحية
+                          </span>
+                        ) : member.daysLeft !== undefined && member.daysLeft !== null ? (
                           <div>
                             <span className={`font-bold ${member.daysLeft <= 3 ? "text-amber-600" : "text-gray-800"}`}>
                               {member.daysLeft} يوم متبقي
@@ -510,7 +659,10 @@ export default function MembersListPage() {
       <CreateMemberDialog
         isOpen={isCreateOpen}
         onClose={() => setIsCreateOpen(false)}
-        onSuccess={() => fetchMembers()}
+        onSuccess={() => {
+          fetchMembers();
+          loadOverviewStats();
+        }}
       />
 
       {selectedMemberForBlock && (
@@ -520,6 +672,7 @@ export default function MembersListPage() {
           onClose={() => setSelectedMemberForBlock(null)}
           onSuccess={() => {
             fetchMembers();
+            loadOverviewStats();
             setSelectedMemberForBlock(null);
           }}
         />
@@ -533,6 +686,7 @@ export default function MembersListPage() {
           onClose={() => setSelectedSubForFreeze(null)}
           onSuccess={() => {
             fetchMembers();
+            loadOverviewStats();
             setSelectedSubForFreeze(null);
           }}
         />
@@ -546,6 +700,7 @@ export default function MembersListPage() {
           onClose={() => setSelectedSubForUnfreeze(null)}
           onSuccess={() => {
             fetchMembers();
+            loadOverviewStats();
             setSelectedSubForUnfreeze(null);
           }}
         />

@@ -29,6 +29,7 @@ export interface MemberListQuery {
   expiringInDays?: number;
   overdue?: boolean;
   blocked?: boolean;
+  expiredUnrenewed?: boolean;
   page?: number;
   limit?: number;
 }
@@ -43,6 +44,7 @@ export class MembersService {
   ) {}
 
   async list(params: MemberListQuery) {
+    const now = new Date();
     const page = Math.max(1, params.page || 1);
     const limit = Math.min(100, Math.max(1, params.limit || 20));
     const skip = (page - 1) * limit;
@@ -91,6 +93,33 @@ export class MembersService {
       };
     }
 
+    // Filter members whose subscriptions have ended and who have not renewed
+    if (params.expiredUnrenewed || params.status === "EXPIRED") {
+      where.AND = [
+        ...(where.AND || []),
+        // Had at least one subscription that expired or ended
+        {
+          subscriptions: {
+            some: {
+              OR: [
+                { endDate: { lt: now } },
+                { status: "EXPIRED" },
+              ],
+            },
+          },
+        },
+        // Has NO active, pending, or frozen subscription extending into now or future
+        {
+          subscriptions: {
+            none: {
+              endDate: { gte: now },
+              status: { in: ["ACTIVE", "FROZEN", "PENDING_PAYMENT"] },
+            },
+          },
+        },
+      ];
+    }
+
     const [members, total] = await Promise.all([
       this.prisma.member.findMany({
         where,
@@ -127,7 +156,6 @@ export class MembersService {
       },
     });
 
-    const now = new Date();
     const subsByMember = new Map<string, typeof subscriptions>();
     for (const sub of subscriptions) {
       const list = subsByMember.get(sub.memberId) || [];
@@ -184,7 +212,9 @@ export class MembersService {
       );
 
       const activeSubs = memberSubs.filter(
-        (s) => s.status === "ACTIVE" || s.status === "FROZEN" || s.status === "PENDING_PAYMENT"
+        (s) =>
+          (s.status === "ACTIVE" || s.status === "FROZEN" || s.status === "PENDING_PAYMENT") &&
+          s.endDate >= now
       );
 
       const activeSubscriptions = activeSubs.map((s) => ({
@@ -197,6 +227,17 @@ export class MembersService {
       }));
 
       const activeSub = activeSubs[0];
+
+      // Expired & Unrenewed logic:
+      // Has past/ended subscription AND has no currently active/frozen subscription
+      const hasEndedSub = memberSubs.some((s) => s.endDate < now || s.status === "EXPIRED");
+      const hasActiveSub = activeSubs.length > 0;
+      const isExpiredUnrenewed = hasEndedSub && !hasActiveSub;
+
+      // Find the most recent ended subscription for reference
+      const endedSubs = memberSubs.filter((s) => s.endDate < now || s.status === "EXPIRED");
+      endedSubs.sort((a, b) => b.endDate.getTime() - a.endDate.getTime());
+      const lastEndedSub = endedSubs[0];
 
       return {
         id: member.id,
@@ -211,8 +252,12 @@ export class MembersService {
         isBlocked: member.isBlocked,
         blockedReason: member.blockedReason,
         status: decision.reason,
+        isExpiredUnrenewed,
         activePlanName: activeSub?.plan?.name || null,
         activePlanKind: activeSub?.plan?.kind || null,
+        lastPlanName: lastEndedSub?.plan?.name || null,
+        lastPlanKind: lastEndedSub?.plan?.kind || null,
+        lastEndedAt: lastEndedSub?.endDate?.toISOString() || null,
         currentCoachName: (activeSub as any)?.assignments?.[0]?.coach?.name || null,
         activeSubscriptions,
         daysLeft: decision.daysLeft ?? null,
@@ -223,10 +268,30 @@ export class MembersService {
 
     let filteredItems = items;
     if (params.status) {
-      filteredItems = filteredItems.filter((i) => i.status === params.status);
+      if (params.status === "EXPIRED") {
+        filteredItems = filteredItems.filter(
+          (i) => i.isExpiredUnrenewed || i.status === "EXPIRED" || i.status === "PT_EXPIRED"
+        );
+      } else {
+        filteredItems = filteredItems.filter((i) => i.status === params.status);
+      }
+    }
+    if (params.expiredUnrenewed) {
+      filteredItems = filteredItems.filter(
+        (i) => i.isExpiredUnrenewed || i.status === "EXPIRED" || i.status === "PT_EXPIRED"
+      );
     }
     if (params.overdue) {
       filteredItems = filteredItems.filter((i) => i.status === "PAYMENT_OVERDUE");
+    }
+    if (params.expiringInDays !== undefined && params.expiringInDays > 0) {
+      filteredItems = filteredItems.filter(
+        (i) =>
+          i.daysLeft !== null &&
+          i.daysLeft !== undefined &&
+          i.daysLeft >= 0 &&
+          i.daysLeft <= params.expiringInDays!
+      );
     }
 
     return {

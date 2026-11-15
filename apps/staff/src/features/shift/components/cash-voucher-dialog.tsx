@@ -452,7 +452,7 @@ export function CashVoucherDialog({
               type="text"
               value={reference}
               onChange={(e) => setReference(e.target.value)}
-              placeholder="مثال: 01012345678 أو Ref #987213"
+              placeholder="رقم مرجعي أو رقم عملية التحويل..."
               className="w-full px-3 py-2 bg-white border border-[#E1E5DF] rounded-lg text-xs font-mono outline-none focus:border-[#14181F]"
             />
           </div>

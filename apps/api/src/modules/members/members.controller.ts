@@ -46,6 +46,7 @@ export class MembersController {
     @Query("expiringInDays") expiringInDays?: string,
     @Query("overdue") overdue?: string,
     @Query("blocked") blocked?: string,
+    @Query("expiredUnrenewed") expiredUnrenewed?: string,
     @Query("page") page?: string,
     @Query("limit") limit?: string
   ) {
@@ -60,6 +61,7 @@ export class MembersController {
       expiringInDays: expiringInDays ? parseInt(expiringInDays, 10) : undefined,
       overdue: overdue === "true",
       blocked: blocked !== undefined ? blocked === "true" : undefined,
+      expiredUnrenewed: expiredUnrenewed === "true",
       page: page ? parseInt(page, 10) : 1,
       limit: limit ? parseInt(limit, 10) : 20,
     });

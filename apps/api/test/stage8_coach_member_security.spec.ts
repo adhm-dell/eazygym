@@ -342,6 +342,65 @@ describe("Stage 8: Coach App, Member App and Security Hardening Acceptance Tests
       const newStartDate = new Date(renewRes.body.subscription.startDate).getTime();
       expect(newStartDate).toBeGreaterThanOrEqual(oldEndDate - 1000);
     });
+
+    it("Expired & Unrenewed Filter: GET /members?expiredUnrenewed=true returns members with ended subscriptions and no active renewals", async () => {
+      // 1. Member with ended subscription (no renewal)
+      const expiredMember = await prisma.member.create({
+        data: {
+          gymId,
+          name: `عضو منتهي ${Date.now()}`,
+          phone: "010" + Math.floor(10000000 + Math.random() * 90000000),
+          gender: "MALE",
+          code: `exp_${Date.now()}`,
+        },
+      });
+
+      const gymPlan = await prisma.plan.findFirst({
+        where: { gymId, isActive: true },
+      });
+
+      await prisma.subscription.create({
+        data: {
+          gymId,
+          memberId: expiredMember.id,
+          planId: gymPlan!.id,
+          kind: "GYM",
+          status: "ACTIVE",
+          price: 500,
+          minUpfrontPercent: 0,
+          createdById: "staff_gym_admin",
+          durationDays: 30,
+          startDate: new Date(Date.now() - 40 * 86400000),
+          endDate: new Date(Date.now() - 10 * 86400000),
+          originalEndDate: new Date(Date.now() - 10 * 86400000),
+          freezeMaxCount: 1,
+          freezeMaxTotalDays: 10,
+        },
+      });
+
+      // Query with expiredUnrenewed=true
+      const filterRes = await request(server)
+        .get("/api/v1/members?expiredUnrenewed=true")
+        .set("Authorization", `Bearer ${adminToken}`);
+
+      expect(filterRes.status).toBe(200);
+      const items = Array.isArray(filterRes.body) ? filterRes.body : filterRes.body.items;
+      const found = items.find((m: any) => m.id === expiredMember.id);
+      expect(found).toBeDefined();
+      expect(found.isExpiredUnrenewed).toBe(true);
+      expect(found.status).toBe("EXPIRED");
+      expect(found.lastPlanName).toBe(gymPlan!.name);
+
+      // Query with status=EXPIRED
+      const statusRes = await request(server)
+        .get("/api/v1/members?status=EXPIRED")
+        .set("Authorization", `Bearer ${adminToken}`);
+
+      expect(statusRes.status).toBe(200);
+      const statusItems = Array.isArray(statusRes.body) ? statusRes.body : statusRes.body.items;
+      const foundInStatus = statusItems.find((m: any) => m.id === expiredMember.id);
+      expect(foundInStatus).toBeDefined();
+    });
   });
 
   describe("3. Auth Hardening (In-Memory Tokens + httpOnly Cookie)", () => {
