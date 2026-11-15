@@ -18,6 +18,9 @@ export const shiftApi = {
     http.post<any>("/shifts/admin-preview-settlement", { shiftIds }),
   adminSettleShifts: (dto: { shiftIds: string[]; collectedCash?: number; note?: string }) =>
     http.post<any>("/shifts/admin-settle", dto),
+  listAdminSettlements: () => http.get<any[]>("/shifts/admin-settlements").catch(() => []),
+  getAdminSettlement: (settlementId: string) =>
+    http.get<any>(`/shifts/admin-settlements/${settlementId}`),
   openShift: (_staffId: string, openingCash: number) =>
     http.post<any>("/shifts/open", { openingCash }),
   closeShift: (

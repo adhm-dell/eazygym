@@ -28,12 +28,13 @@ function parseShiftSettlement(note: string | null) {
       settledAt: null,
       settledById: null,
       settledByName: null,
+      settlementId: null,
       settledNote: null,
     };
   }
 
-  // Match [ADMIN_SETTLED|adminId|isoDate|adminName] or legacy [ADMIN_SETTLED:adminId:isoDate...]
-  let match = note.match(/\[ADMIN_SETTLED\|([^|]+)\|([^|]+)(?:\|([^|\]]+))?\]/);
+  // Match [ADMIN_SETTLED|adminId|isoDate|adminName|settlementId] or legacy [ADMIN_SETTLED:adminId:isoDate...]
+  let match = note.match(/\[ADMIN_SETTLED\|([^|]+)\|([^|]+)(?:\|([^|\]]+))?(?:\|([^|\]]+))?\]/);
   if (!match) {
     match = note.match(/\[ADMIN_SETTLED:([^:]+):(\d{4}-\d{2}-\d{2}T[^:]+:[^:]+:[^:]+Z?)(?::([^\]]+))?\]/);
   }
@@ -44,6 +45,7 @@ function parseShiftSettlement(note: string | null) {
       settledAt: null,
       settledById: null,
       settledByName: null,
+      settlementId: null,
       settledNote: null,
     };
   }
@@ -55,6 +57,7 @@ function parseShiftSettlement(note: string | null) {
     settledById: match[1],
     settledAt: match[2],
     settledByName: match[3] || null,
+    settlementId: match[4] || null,
     settledNote: cleanNote || null,
   };
 }
@@ -636,6 +639,11 @@ export class ShiftsService {
       throw new BadRequestException("لم يتم العثور على أي من الورديات المحددة");
     }
 
+    const preview = await this.adminPreviewSettlement(gymId, dto.shiftIds);
+    const dateStr = now.toISOString().slice(0, 10).replace(/-/g, "");
+    const randomSuffix = Math.floor(1000 + Math.random() * 9000);
+    const settlementId = `SETTLE-${dateStr}-${randomSuffix}`;
+
     const settledShifts = [];
     let totalExpected = 0;
     let totalCounted = 0;
@@ -650,7 +658,7 @@ export class ShiftsService {
       totalCounted += counted;
       const variance = shiftVariance(expected, counted);
 
-      const settlementTag = `[ADMIN_SETTLED|${actorId}|${nowIso}|${actorName}]`;
+      const settlementTag = `[ADMIN_SETTLED|${actorId}|${nowIso}|${actorName}|${settlementId}]`;
       const baseNote = shift.note ? shift.note.replace(/\[ADMIN_SETTLED[|:][^\]]+\]\s*/g, "").trim() : "";
       const updatedNote = `${settlementTag} ${dto.note ? dto.note + " | " : ""}${baseNote ? "ملاحظة سابقة: " + baseNote : "تم الاستلام وتصفير الدرج بواسطة الإدارة"}`;
 
@@ -674,6 +682,7 @@ export class ShiftsService {
         entityType: "Shift",
         entityId: shift.id,
         after: {
+          settlementId,
           settledAt: nowIso,
           settledById: actorId,
           settledByName: actorName,
@@ -696,22 +705,216 @@ export class ShiftsService {
       });
     }
 
+    const masterSettlement = {
+      settlementId,
+      settledAt: nowIso,
+      settledById: actorId,
+      settledByName: actorName,
+      shiftsCount: settledShifts.length,
+      shiftIds: dto.shiftIds,
+      staffNames: Array.from(new Set(shifts.map((s) => s.staff?.name).filter(Boolean))),
+      shifts: settledShifts,
+      totals: {
+        ...preview.totals,
+        totalExpectedCash: totalExpected,
+        totalCountedCash: totalCounted,
+        totalVariance: totalCounted - totalExpected,
+        collectedCash: dto.collectedCash ?? totalCounted,
+      },
+      expenses: preview.expenses,
+      vouchers: preview.vouchers,
+      totalExpected,
+      totalCounted,
+      totalVariance: totalCounted - totalExpected,
+      collectedCash: dto.collectedCash ?? totalCounted,
+      note: dto.note || "تم استلام الكاش وتصفير الدرج",
+    };
+
+    await this.prisma.auditLog.create({
+      data: {
+        gymId,
+        actorId,
+        action: "ADMIN_SETTLEMENT_BATCH",
+        entityType: "SettlementBatch",
+        entityId: settlementId,
+        after: masterSettlement,
+      },
+    });
+
     return {
       success: true,
       message: `تم استلام عهدة ${settledShifts.length} وردية وتصفير الدرج بنجاح`,
-      settlement: {
-        settledAt: nowIso,
-        settledById: actorId,
-        settledByName: actorName,
-        shiftsCount: settledShifts.length,
-        shifts: settledShifts,
-        totalExpected,
-        totalCounted,
-        totalVariance: totalCounted - totalExpected,
-        collectedCash: dto.collectedCash ?? totalCounted,
-        note: dto.note || "تم استلام الكاش وتصفير الدرج",
-      },
+      settlement: masterSettlement,
     };
+  }
+
+  async listAdminSettlements(gymId: string) {
+    // 1. Fetch batches from auditLog
+    const logs = await this.prisma.auditLog.findMany({
+      where: {
+        gymId,
+        action: "ADMIN_SETTLEMENT_BATCH",
+      },
+      orderBy: { createdAt: "desc" },
+    });
+
+    const results: any[] = [];
+    const seenIds = new Set<string>();
+
+    for (const log of logs) {
+      if (log.after && typeof log.after === "object") {
+        const data = log.after as any;
+        results.push({
+          ...data,
+          id: log.id,
+          batchId: log.entityId,
+          createdAt: log.createdAt,
+        });
+        seenIds.add(log.entityId);
+        if (data.settlementId) seenIds.add(data.settlementId);
+      }
+    }
+
+    // 2. Also check for historical settled shifts that were settled before this feature
+    const legacySettledShifts = await this.prisma.shift.findMany({
+      where: {
+        gymId,
+        status: "CLOSED",
+        note: { contains: "ADMIN_SETTLED" },
+      },
+      include: {
+        staff: { select: { id: true, name: true, role: true } },
+      },
+      orderBy: { closedAt: "desc" },
+    });
+
+    const legacyGroups = new Map<string, typeof legacySettledShifts>();
+    for (const s of legacySettledShifts) {
+      const parsed = parseShiftSettlement(s.note);
+      if (parsed.isSettled) {
+        const batchKey =
+          parsed.settlementId ||
+          `legacy_${parsed.settledAt || s.closedAt?.toISOString() || s.id}`;
+        if (!seenIds.has(batchKey) && !seenIds.has(parsed.settlementId || "")) {
+          const list = legacyGroups.get(batchKey) || [];
+          list.push(s);
+          legacyGroups.set(batchKey, list);
+        }
+      }
+    }
+
+    for (const [key, shifts] of legacyGroups.entries()) {
+      if (!shifts || shifts.length === 0 || !shifts[0]) continue;
+      const first = shifts[0];
+      const parsed = parseShiftSettlement(first.note);
+      const totalExpected = shifts.reduce(
+        (acc, s) => acc + (s.expectedCash ? decimalToPiasters(s.expectedCash) : 0),
+        0
+      );
+      const totalCounted = shifts.reduce(
+        (acc, s) => acc + (s.countedCash ? decimalToPiasters(s.countedCash) : 0),
+        0
+      );
+
+      results.push({
+        settlementId: key.startsWith("SETTLE-") ? key : `SETTLE-PREV-${first.id.slice(0, 8)}`,
+        batchId: key,
+        settledAt: parsed.settledAt || first.closedAt?.toISOString() || first.openedAt.toISOString(),
+        settledById: parsed.settledById || first.closedById || "ADMIN",
+        settledByName: parsed.settledByName || "الإدارة",
+        note: parsed.settledNote || first.note || "تسوية وتصفير سابق",
+        shiftsCount: shifts.length,
+        shiftIds: shifts.map((s) => s.id),
+        staffNames: Array.from(new Set(shifts.map((s) => s.staff?.name).filter(Boolean))),
+        totals: {
+          totalOpeningCash: shifts.reduce((acc, s) => acc + decimalToPiasters(s.openingCash), 0),
+          totalExpectedCash: totalExpected,
+          totalCountedCash: totalCounted,
+          totalVariance: totalCounted - totalExpected,
+          collectedCash: totalCounted,
+        },
+        shifts: shifts.map((s) => ({
+          id: s.id,
+          staffName: s.staff?.name,
+          expectedCash: s.expectedCash ? decimalToPiasters(s.expectedCash) : 0,
+          countedCash: s.countedCash ? decimalToPiasters(s.countedCash) : 0,
+          variance: s.variance ? decimalToPiasters(s.variance) : 0,
+        })),
+        expenses: [],
+        vouchers: [],
+        createdAt: first.closedAt || first.openedAt,
+      });
+    }
+
+    // Sort all by settledAt / createdAt desc
+    results.sort(
+      (a, b) =>
+        new Date(b.settledAt || b.createdAt).getTime() -
+        new Date(a.settledAt || a.createdAt).getTime()
+    );
+
+    return results;
+  }
+
+  async getAdminSettlement(gymId: string, settlementId: string) {
+    // 1. Look in AuditLog
+    const log = await this.prisma.auditLog.findFirst({
+      where: {
+        gymId,
+        action: "ADMIN_SETTLEMENT_BATCH",
+        OR: [{ entityId: settlementId }, { id: settlementId }],
+      },
+    });
+
+    if (log && log.after && typeof log.after === "object") {
+      const data = log.after as any;
+      return {
+        ...data,
+        id: log.id,
+        createdAt: log.createdAt,
+      };
+    }
+
+    // 2. If not found in auditLog, look for shifts with this settlement tag in note
+    const shifts = await this.prisma.shift.findMany({
+      where: {
+        gymId,
+        note: { contains: settlementId },
+      },
+      include: {
+        staff: { select: { id: true, name: true, role: true } },
+      },
+    });
+
+    const firstShift = shifts[0];
+    if (shifts.length > 0 && firstShift) {
+      const preview = await this.adminPreviewSettlement(
+        gymId,
+        shifts.map((s) => s.id)
+      );
+      const parsed = parseShiftSettlement(firstShift.note);
+      return {
+        settlementId,
+        settledAt: parsed.settledAt || firstShift.closedAt?.toISOString() || new Date().toISOString(),
+        settledById: parsed.settledById || "ADMIN",
+        settledByName: parsed.settledByName || "الإدارة",
+        note: parsed.settledNote || "تسوية وتصفير ورديات",
+        shiftsCount: shifts.length,
+        shiftIds: shifts.map((s) => s.id),
+        staffNames: Array.from(new Set(shifts.map((s) => s.staff?.name).filter(Boolean))),
+        totals: preview.totals,
+        shifts: preview.shifts,
+        expenses: preview.expenses,
+        vouchers: preview.vouchers,
+        collectedCash: preview.totals.totalCountedCash,
+      };
+    }
+
+    throw new NotFoundException({
+      statusCode: 404,
+      code: "SETTLEMENT_NOT_FOUND",
+      message: `Settlement ${settlementId} not found`,
+    });
   }
 
   async getShiftReport(gymId: string, id: string) {

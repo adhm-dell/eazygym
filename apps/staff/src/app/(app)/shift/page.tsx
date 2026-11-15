@@ -17,6 +17,7 @@ import {
   Receipt,
   CheckCircle2,
   Check,
+  ShieldCheck,
 } from "lucide-react";
 import { useToast, Button, Dialog } from "@gym/ui";
 import { useShift } from "../../../lib/shift-context";
@@ -25,6 +26,7 @@ import { formatMoney } from "../../../lib/money";
 import { CloseShiftDialog } from "../../../features/shift/components/close-shift-dialog";
 import { ShiftReportModal } from "../../../features/shift/components/shift-report-modal";
 import { AddExpenseDialog } from "../../../features/shift/components/add-expense-dialog";
+import { AdminSettlementReceiptModal } from "../../../features/shift/components/admin-settlement-receipt-modal";
 import type { Shift, ShiftReport, Staff } from "@gym/contracts";
 
 export default function ShiftManagementPage() {
@@ -60,6 +62,12 @@ export default function ShiftManagementPage() {
   const [allStaffList, setAllStaffList] = useState<Staff[]>([]);
 
   // Admin Shift Settlement States
+  const [settlementSubTab, setSettlementSubTab] = useState<"pending" | "history">("pending");
+  const [adminSettlements, setAdminSettlements] = useState<any[]>([]);
+  const [isLoadingSettlements, setIsLoadingSettlements] = useState(false);
+  const [selectedSettlementForReceipt, setSelectedSettlementForReceipt] = useState<any | null>(null);
+  const [isSettlementReceiptOpen, setIsSettlementReceiptOpen] = useState(false);
+
   const [selectedShiftIds, setSelectedShiftIds] = useState<string[]>([]);
   const [settlementNote, setSettlementNote] = useState("");
   const [isSubmittingSettlement, setIsSubmittingSettlement] = useState(false);
@@ -104,10 +112,36 @@ export default function ShiftManagementPage() {
     }
   };
 
+  const loadAdminSettlements = async () => {
+    if (!isAdmin) return;
+    setIsLoadingSettlements(true);
+    try {
+      const list = await shiftApi.listAdminSettlements();
+      setAdminSettlements(list || []);
+    } catch (err: any) {
+      console.error("Failed to load admin settlements:", err);
+    } finally {
+      setIsLoadingSettlements(false);
+    }
+  };
+
+  const handleViewSettlementReceipt = async (settlement: any) => {
+    try {
+      const full = await shiftApi.getAdminSettlement(settlement.settlementId || settlement.batchId);
+      setSelectedSettlementForReceipt(full);
+    } catch {
+      setSelectedSettlementForReceipt(settlement);
+    }
+    setIsSettlementReceiptOpen(true);
+  };
+
   useEffect(() => {
     loadReport();
     loadAllShifts();
-  }, [currentShift?.id, isShiftOpen]);
+    if (isAdmin) {
+      loadAdminSettlements();
+    }
+  }, [currentShift?.id, isShiftOpen, isAdmin]);
 
   // Fetch admin preview settlement breakdown (totals, expenses, vouchers)
   useEffect(() => {
@@ -236,7 +270,7 @@ export default function ShiftManagementPage() {
     }
     setIsSubmittingSettlement(true);
     try {
-      await shiftApi.adminSettleShifts({
+      const res = await shiftApi.adminSettleShifts({
         shiftIds: selectedShiftIds,
         note: settlementNote.trim() || undefined,
       });
@@ -249,6 +283,12 @@ export default function ShiftManagementPage() {
       setSettlementNote("");
       await loadAllShifts();
       await refreshShift();
+      await loadAdminSettlements();
+
+      if (res?.settlement) {
+        setSelectedSettlementForReceipt(res.settlement);
+        setIsSettlementReceiptOpen(true);
+      }
     } catch (err: any) {
       toast({
         title: "خطأ في التسوية",
@@ -1037,6 +1077,48 @@ export default function ShiftManagementPage() {
         {/* TAB 4: Admin Settlement & Drawer Clearance */}
         {activeTab === "settlement" && isAdmin && (
           <div className="space-y-6">
+            {/* Sub-tab Switcher: Pending vs Archive/History */}
+            <div className="flex items-center gap-2 bg-[#F2F4F1] p-1.5 rounded-2xl w-fit">
+              <button
+                type="button"
+                onClick={() => setSettlementSubTab("pending")}
+                className={`px-4 py-2 text-[13px] font-bold rounded-xl transition-colors flex items-center gap-2 ${
+                  settlementSubTab === "pending"
+                    ? "bg-white shadow text-[#14181F]"
+                    : "text-[#5B6470] hover:text-[#14181F]"
+                }`}
+              >
+                <Coins className="h-4 w-4" />
+                <span>الورديات المعلقة للاستلام والتصفير</span>
+                {pendingSettlementShifts.length > 0 && (
+                  <span className="bg-amber-100 text-amber-900 text-[11px] font-black px-2 py-0.5 rounded-full">
+                    {pendingSettlementShifts.length}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSettlementSubTab("history")}
+                className={`px-4 py-2 text-[13px] font-bold rounded-xl transition-colors flex items-center gap-2 ${
+                  settlementSubTab === "history"
+                    ? "bg-white shadow text-[#14181F]"
+                    : "text-[#5B6470] hover:text-[#14181F]"
+                }`}
+              >
+                <ShieldCheck className="h-4 w-4 text-emerald-600" />
+                <span>سجل تقفيلات وتسويات الإدارة (المطبوعة)</span>
+                {adminSettlements.length > 0 && (
+                  <span className="bg-emerald-100 text-emerald-900 text-[11px] font-black px-2 py-0.5 rounded-full">
+                    {adminSettlements.length}
+                  </span>
+                )}
+              </button>
+            </div>
+
+            {/* Sub-Tab 1: Pending Shifts for Settlement */}
+            {settlementSubTab === "pending" && (
+              <>
             <div className="bg-white rounded-2xl border border-[#E1E5DF] p-6 shadow-subtle space-y-4">
               <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3 border-b border-[#E1E5DF] pb-4">
                 <div>
@@ -1459,6 +1541,154 @@ export default function ShiftManagementPage() {
                 </div>
               </div>
             )}
+              </>
+            )}
+
+            {/* Sub-Tab 2: Archive & Historical Printed Admin Settlements */}
+            {settlementSubTab === "history" && (
+              <div className="bg-white rounded-2xl border border-[#E1E5DF] p-6 shadow-subtle space-y-4">
+                <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-b border-[#E1E5DF] pb-4">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <div className="h-8 w-8 rounded-lg bg-emerald-100 text-emerald-800 flex items-center justify-center font-bold">
+                        <ShieldCheck className="h-4 w-4" />
+                      </div>
+                      <h3 className="text-[17px] font-bold text-[#14181F]">
+                        أرشيف تقفيلات وتسويات الإدارة المعتمدة
+                      </h3>
+                    </div>
+                    <p className="text-[12px] text-[#5B6470] mt-1">
+                      سجل كامل بجميع عمليات استلام العهد وتصفير الأدراج والتوريد للخزينة الرئيسية مع إمكانية إعادة عرض وطباعة أذون الاستلام الرسمية والإيصالات الحرارية في أي وقت.
+                    </p>
+                  </div>
+
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={loadAdminSettlements}
+                    isLoading={isLoadingSettlements}
+                    className="text-[12px] font-bold"
+                  >
+                    تحديث السجل
+                  </Button>
+                </div>
+
+                {isLoadingSettlements ? (
+                  <div className="py-12 text-center text-[#5B6470] text-sm">
+                    جاري تحميل سجل التقفيلات والتسويات...
+                  </div>
+                ) : adminSettlements.length === 0 ? (
+                  <div className="py-12 text-center space-y-2">
+                    <div className="h-12 w-12 rounded-full bg-gray-100 text-gray-500 flex items-center justify-center mx-auto">
+                      <Receipt className="h-6 w-6" />
+                    </div>
+                    <h4 className="font-bold text-[15px] text-[#14181F]">
+                      لا توجد تسويات إدارة مسجلة حتى الآن
+                    </h4>
+                    <p className="text-[12px] text-[#5B6470] max-w-md mx-auto">
+                      عند قيام الإدارة بمراجعة واستلام عهدة أي ورديات وتصفير الأدراج، سيتم تسجيل إذن الاستلام وتوريد الخزينة هنا تلقائياً لطباعته والرجوع إليه في أي وقت.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-start text-[13px] border-collapse">
+                      <thead>
+                        <tr className="border-b border-[#E1E5DF] text-[#5B6470] text-[12px]">
+                          <th className="py-2.5 px-3 text-start">رقم إذن التسوية والتاريخ</th>
+                          <th className="py-2.5 px-3 text-start">المسؤول المستلم</th>
+                          <th className="py-2.5 px-3 text-start">الورديات / الموظفين</th>
+                          <th className="py-2.5 px-3 text-end">مصروفات الأدراج</th>
+                          <th className="py-2.5 px-3 text-end">المبلغ المورد للخزينة</th>
+                          <th className="py-2.5 px-3 text-end">فارق الجرد</th>
+                          <th className="py-2.5 px-3 text-center">الإجراءات</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#E1E5DF]">
+                        {adminSettlements.map((item: any) => {
+                          const id = item.settlementId || item.batchId || item.id;
+                          const date = item.settledAt || item.createdAt;
+                          const staffList = item.staffNames || [];
+                          const totals = item.totals || {};
+                          const expenses = totals.totalExpensesFromDrawer || 0;
+                          const collected = item.collectedCash ?? totals.collectedCash ?? totals.totalCountedCash ?? totals.totalExpectedCash ?? 0;
+                          const variance = totals.totalVariance ?? ((totals.totalCountedCash ?? 0) - (totals.totalExpectedCash ?? 0));
+
+                          return (
+                            <tr key={id} className="hover:bg-[#F2F4F1]/50 transition-colors">
+                              <td className="py-3 px-3 text-[#14181F]">
+                                <div className="font-bold font-mono text-[13px] flex items-center gap-1.5">
+                                  <Receipt className="h-4 w-4 text-emerald-600" />
+                                  <span>#{id}</span>
+                                </div>
+                                <div className="text-[11px] text-[#5B6470] mt-0.5">
+                                  {date ? new Date(date).toLocaleString("ar-EG", {
+                                    year: "numeric",
+                                    month: "short",
+                                    day: "numeric",
+                                    hour: "2-digit",
+                                    minute: "2-digit",
+                                  }) : "-"}
+                                </div>
+                              </td>
+
+                              <td className="py-3 px-3">
+                                <span className="inline-block px-2.5 py-1 rounded-lg bg-gray-100 text-gray-800 text-[11px] font-bold">
+                                  {item.settledByName || "الإدارة"}
+                                </span>
+                              </td>
+
+                              <td className="py-3 px-3 text-[12px]">
+                                <div className="font-bold text-[#14181F]">
+                                  {item.shiftsCount || item.shifts?.length || 1} ورديات
+                                </div>
+                                <div className="text-[11px] text-[#5B6470] truncate max-w-xs">
+                                  {staffList.length > 0 ? staffList.join("، ") : "موظفي الفرع"}
+                                </div>
+                              </td>
+
+                              <td className="py-3 px-3 text-end font-mono font-bold text-red-600">
+                                {expenses > 0 ? `-${formatMoney(expenses)}` : formatMoney(0)}
+                              </td>
+
+                              <td className="py-3 px-3 text-end font-mono font-bold text-emerald-700 text-[14px]">
+                                {formatMoney(collected)}
+                              </td>
+
+                              <td className="py-3 px-3 text-end font-mono">
+                                <span
+                                  className={`inline-block px-2 py-0.5 rounded-lg text-[11px] font-black ${
+                                    variance < 0
+                                      ? "bg-red-100 text-red-800"
+                                      : variance > 0
+                                      ? "bg-emerald-100 text-emerald-800"
+                                      : "bg-emerald-50 text-emerald-700"
+                                  }`}
+                                >
+                                  {variance > 0 && "+"}
+                                  {formatMoney(variance)}
+                                </span>
+                              </td>
+
+                              <td className="py-3 px-3 text-center">
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => handleViewSettlementReceipt(item)}
+                                  className="text-[11px] font-bold hover:bg-emerald-50 hover:text-emerald-800 hover:border-emerald-300"
+                                >
+                                  <Printer className="h-3.5 w-3.5 me-1 text-emerald-600" />
+                                  <span>عرض وطباعة السند</span>
+                                </Button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
       </main>
@@ -1548,6 +1778,16 @@ export default function ShiftManagementPage() {
           </div>
         </div>
       </Dialog>
+
+      {/* ADMIN SETTLEMENT RECEIPT MODAL (A4 & 80MM THERMAL) */}
+      <AdminSettlementReceiptModal
+        isOpen={isSettlementReceiptOpen}
+        onClose={() => {
+          setIsSettlementReceiptOpen(false);
+          setSelectedSettlementForReceipt(null);
+        }}
+        settlement={selectedSettlementForReceipt}
+      />
     </div>
   );
 }

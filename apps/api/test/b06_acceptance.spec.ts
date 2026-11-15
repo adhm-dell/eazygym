@@ -395,5 +395,55 @@ describe("B06 Shifts & Expenses Acceptance Tests", () => {
       });
     expect(validExpense.status).toBe(201);
   });
+
+  it("9. Admin Multi-Shift Settlement: logs audit snapshot, lists in GET /shifts/admin-settlements, and retrieves voucher in GET /shifts/admin-settlements/:id", async () => {
+    // Close any open shifts first
+    await request(server)
+      .post("/api/v1/shifts/close-all")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ note: "cleanup before test 9" });
+
+    // Open a fresh shift for reception
+    const shiftRes = await request(server)
+      .post("/api/v1/shifts/open")
+      .set("Authorization", `Bearer ${receptionToken}`)
+      .send({ openingCash: 30000 });
+    expect(shiftRes.status).toBe(201);
+    const shiftId = shiftRes.body.id;
+
+    // Admin closes and settles the shift
+    const settleRes = await request(server)
+      .post("/api/v1/shifts/admin-settle")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        shiftIds: [shiftId],
+        note: "تسوية نهاية الأسبوع وتوريد الخزينة",
+      });
+    expect([200, 201]).toContain(settleRes.status);
+    expect(settleRes.body.success).toBe(true);
+    expect(settleRes.body.settlement).toBeDefined();
+    const settlementId = settleRes.body.settlement.settlementId;
+    expect(settlementId).toMatch(/^SETTLE-\d{8}-[A-F0-9]{4}$/);
+
+    // List all admin settlements
+    const listRes = await request(server)
+      .get("/api/v1/shifts/admin-settlements")
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(listRes.status).toBe(200);
+    expect(Array.isArray(listRes.body)).toBe(true);
+    const found = listRes.body.find((s: any) => s.settlementId === settlementId);
+    expect(found).toBeDefined();
+    expect(found.shiftsCount).toBe(1);
+    expect(found.totals.totalOpeningCash).toBe(30000);
+
+    // Get specific settlement voucher report
+    const detailRes = await request(server)
+      .get(`/api/v1/shifts/admin-settlements/${settlementId}`)
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(detailRes.status).toBe(200);
+    expect(detailRes.body.settlementId).toBe(settlementId);
+    expect(detailRes.body.totals.totalExpectedCash).toBe(30000);
+    expect(detailRes.body.note).toContain("تسوية نهاية الأسبوع");
+  });
 });
 

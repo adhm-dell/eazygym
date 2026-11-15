@@ -94,6 +94,21 @@ export class ShiftsController {
     return this.shiftsService.listShifts(user.gymId, { staffId, status, hasVariance, settled });
   }
 
+  @Get("admin-settlements")
+  @Roles("SUPER_ADMIN", "GYM_ADMIN")
+  async listAdminSettlements(@CurrentUser() user: any) {
+    return this.shiftsService.listAdminSettlements(user.gymId);
+  }
+
+  @Get("admin-settlements/:settlementId")
+  @Roles("SUPER_ADMIN", "GYM_ADMIN")
+  async getAdminSettlement(
+    @CurrentUser() user: any,
+    @Param("settlementId") settlementId: string
+  ) {
+    return this.shiftsService.getAdminSettlement(user.gymId, settlementId);
+  }
+
   @Get(":id/report")
   @Roles("SUPER_ADMIN", "GYM_ADMIN", "RECEPTION", "BAR_CASHIER")
   async getShiftReport(
