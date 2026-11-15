@@ -49,6 +49,7 @@ import {
 import { sellApi } from "../../../features/sell/api";
 import { coachOpsApi } from "../../../features/coach-ops/api";
 import { CreateMemberDialog } from "../../../features/members/components/create-member-dialog";
+import { CashVoucherDialog } from "../../../features/shift/components/cash-voucher-dialog";
 import { membersApi } from "../../../features/members/api";
 import {
   FitnessProfileIntakeDialog,
@@ -2629,104 +2630,17 @@ export default function PosSellPage() {
         </div>
       </Dialog>
 
-      {/* MODAL 4: VOUCHERS (سند قبض / صرف) */}
-      <Dialog
+      {/* MODAL 4: VOUCHERS (سند قبض / صرف نقدي وإلكتروني) */}
+      <CashVoucherDialog
         isOpen={vouchersModalOpen}
         onClose={() => setVouchersModalOpen(false)}
-        title="إصدار سند قبض / صرف نقدي"
-        maxWidth="md"
-        footer={
-          <div className="flex items-center justify-end gap-2 w-full">
-            <Button variant="outline" onClick={() => setVouchersModalOpen(false)}>
-              إلغاء
-            </Button>
-            <Button
-              onClick={handleCreateVoucher}
-              className="bg-[#14181F] text-white hover:bg-[#262D38] font-bold"
-            >
-              إصدار السند
-            </Button>
-          </div>
-        }
-      >
-        <div className="space-y-4 py-2 text-[13px]">
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => setVoucherType("RECEIPT")}
-              className={`py-2 rounded-xl text-[13px] font-bold border transition-colors ${
-                voucherType === "RECEIPT"
-                  ? "bg-emerald-600 text-white border-emerald-600"
-                  : "bg-[#F2F4F1] text-[#14181F] border-[#E1E5DF]"
-              }`}
-            >
-              سند قبض (توريد نقدية)
-            </button>
-            <button
-              type="button"
-              onClick={() => setVoucherType("DISBURSEMENT")}
-              className={`py-2 rounded-xl text-[13px] font-bold border transition-colors ${
-                voucherType === "DISBURSEMENT"
-                  ? "bg-red-600 text-white border-red-600"
-                  : "bg-[#F2F4F1] text-[#14181F] border-[#E1E5DF]"
-              }`}
-            >
-              سند صرف (خروج نقدية)
-            </button>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="font-bold block mb-1">طريقة المعاملة:</label>
-              <select
-                value={voucherMethod}
-                onChange={(e) => setVoucherMethod(e.target.value as any)}
-                className="w-full px-3 py-2 bg-[#F2F4F1] border border-[#E1E5DF] rounded-xl font-bold"
-              >
-                <option value="CASH">كاش (خزينة الوردية)</option>
-                <option value="INSTAPAY">إنستاباي</option>
-                <option value="CARD">بطاقة بنكية</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="font-bold block mb-1">المبلغ (ج.م):</label>
-              <input
-                type="number"
-                value={voucherAmountStr}
-                onChange={(e) => setVoucherAmountStr(e.target.value)}
-                placeholder="0.00"
-                className="w-full px-3 py-2 bg-[#F2F4F1] border border-[#E1E5DF] rounded-xl font-mono font-bold"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="font-bold block mb-1">سبب السند والبيان:</label>
-            <input
-              type="text"
-              value={voucherReason}
-              onChange={(e) => setVoucherReason(e.target.value)}
-              placeholder="مثال: إيداع نقدي لمحفظة العضو / شراء مستلزمات نظافة..."
-              className="w-full px-3 py-2 bg-[#F2F4F1] border border-[#E1E5DF] rounded-xl"
-            />
-          </div>
-
-          {selectedMember && (
-            <label className="flex items-center gap-2 cursor-pointer pt-1 font-bold text-[#5B6470]">
-              <input
-                type="checkbox"
-                checked={voucherCreditWallet}
-                onChange={(e) => setVoucherCreditWallet(e.target.checked)}
-                className="rounded border-[#E1E5DF]"
-              />
-              {voucherType === "RECEIPT"
-                ? `إيداع هذا المبلغ في محفظة العضو (${selectedMember.name})`
-                : `خصم هذا المبلغ من محفظة العضو (${selectedMember.name})`}
-            </label>
-          )}
-        </div>
-      </Dialog>
+        initialType={voucherType}
+        initialMember={selectedMember}
+        onSuccess={() => {
+          setVouchersModalOpen(false);
+          if (selectedMember) handleSelectMember(selectedMember);
+        }}
+      />
 
       {/* Create Member Modal */}
       <CreateMemberDialog

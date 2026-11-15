@@ -27,16 +27,45 @@ export class VouchersController {
     return this.vouchersService.list(req.gymId);
   }
 
+  @Post()
+  @Roles("GYM_ADMIN", "RECEPTION", "BAR_CASHIER", "SUPER_ADMIN")
+  @ApiOperation({ summary: "Create voucher (receipt or disbursement)" })
+  async createVoucher(
+    @Req() req: any,
+    @Body("type") type: "RECEIPT" | "DISBURSEMENT",
+    @Body("amount") amount: number,
+    @Body("method") method: "CASH" | "INSTAPAY" | "CARD" | "WALLET",
+    @Body("note") note?: string,
+    @Body("reason") reason?: string,
+    @Body("memberId") memberId?: string,
+    @Body("creditToWallet") creditToWallet?: boolean,
+    @Body("reference") reference?: string
+  ) {
+    return this.vouchersService.createVoucher(
+      req.gymId,
+      req.user?.id || req.user?.sub,
+      type || "RECEIPT",
+      amount,
+      method || "CASH",
+      reason || note || "",
+      memberId,
+      creditToWallet,
+      reference
+    );
+  }
+
   @Post("receipt")
   @Roles("GYM_ADMIN", "RECEPTION", "BAR_CASHIER", "SUPER_ADMIN")
   @ApiOperation({ summary: "Create standalone receipt voucher (سند قبض)" })
   async createReceipt(
     @Req() req: any,
     @Body("amount") amount: number,
-    @Body("method") method: "CASH" | "INSTAPAY" | "CARD",
-    @Body("note") note: string,
-    @Body("reason") reason: string,
-    @Body("memberId") memberId?: string
+    @Body("method") method: "CASH" | "INSTAPAY" | "CARD" | "WALLET",
+    @Body("note") note?: string,
+    @Body("reason") reason?: string,
+    @Body("memberId") memberId?: string,
+    @Body("creditToWallet") creditToWallet?: boolean,
+    @Body("reference") reference?: string
   ) {
     return this.vouchersService.createVoucher(
       req.gymId,
@@ -44,8 +73,10 @@ export class VouchersController {
       "RECEIPT",
       amount,
       method || "CASH",
-      note || reason,
-      memberId
+      reason || note || "",
+      memberId,
+      creditToWallet,
+      reference
     );
   }
 
@@ -55,10 +86,12 @@ export class VouchersController {
   async createDisbursement(
     @Req() req: any,
     @Body("amount") amount: number,
-    @Body("method") method: "CASH" | "INSTAPAY" | "CARD",
-    @Body("note") note: string,
-    @Body("reason") reason: string,
-    @Body("memberId") memberId?: string
+    @Body("method") method: "CASH" | "INSTAPAY" | "CARD" | "WALLET",
+    @Body("note") note?: string,
+    @Body("reason") reason?: string,
+    @Body("memberId") memberId?: string,
+    @Body("creditToWallet") creditToWallet?: boolean,
+    @Body("reference") reference?: string
   ) {
     return this.vouchersService.createVoucher(
       req.gymId,
@@ -66,8 +99,10 @@ export class VouchersController {
       "DISBURSEMENT",
       amount,
       method || "CASH",
-      note || reason,
-      memberId
+      reason || note || "",
+      memberId,
+      creditToWallet,
+      reference
     );
   }
 }

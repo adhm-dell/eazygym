@@ -13,6 +13,7 @@ import {
   Tag,
   Plus,
   Trash2,
+  Search,
 } from "lucide-react";
 import { Dialog, Button, Switch } from "@gym/ui";
 import { evaluatePromotion, type CartItem as DomainCartItem, type ItemKind } from "@gym/domain";
@@ -50,6 +51,13 @@ export function PromotionFormDialog({
 
   // Available plans for multi-select
   const [availablePlans, setAvailablePlans] = useState<Plan[]>([]);
+  const [planSearchQuery, setPlanSearchQuery] = useState("");
+
+  const filteredAvailablePlans = useMemo(() => {
+    const q = planSearchQuery.trim().toLowerCase();
+    if (!q) return availablePlans;
+    return availablePlans.filter((p) => p.name.toLowerCase().includes(q));
+  }, [availablePlans, planSearchQuery]);
 
   // Form State
   const [name, setName] = useState("");
@@ -664,36 +672,80 @@ export function PromotionFormDialog({
 
                 {/* Specific Plans */}
                 <div className="space-y-2">
-                  <label className="text-xs font-bold text-[#14181F] flex items-center justify-between">
-                    <span>{t("promotionsManagement.specificPlans") || "باقات محددة"}</span>
-                    <span className="text-[11px] text-[#5B6470] font-normal">
-                      {planIds.length === 0
-                        ? (t("promotionsManagement.allPlans") || "جميع الباقات")
-                        : `${planIds.length} باقات محددة`}
-                    </span>
-                  </label>
-                  <div className="max-h-28 overflow-y-auto p-2 rounded-xl border border-[#E1E5DF] bg-white space-y-1">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-bold text-[#14181F]">
+                      {t("promotionsManagement.specificPlans") || "باقات محددة"}
+                    </label>
+                    <div className="flex items-center gap-2">
+                      {planIds.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setPlanIds([])}
+                          className="text-[11px] text-red-600 hover:underline font-medium"
+                        >
+                          {isRtl ? "إلغاء التحديد" : "Clear"}
+                        </button>
+                      )}
+                      <span className="text-[11px] text-[#5B6470] font-normal">
+                        {planIds.length === 0
+                          ? (t("promotionsManagement.allPlans") || "جميع الباقات (افتراضي)")
+                          : `${planIds.length} ${isRtl ? "باقات مختارة" : "selected"}`}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Search input for plans */}
+                  <div className="relative">
+                    <Search className={`absolute ${isRtl ? "right-2.5" : "left-2.5"} top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#5B6470]`} />
+                    <input
+                      type="text"
+                      value={planSearchQuery}
+                      onChange={(e) => setPlanSearchQuery(e.target.value)}
+                      placeholder={isRtl ? "ابحث عن باقة بالاسم..." : "Search plans by name..."}
+                      className={`w-full h-8 ${isRtl ? "pr-8 pl-14" : "pl-8 pr-14"} text-xs rounded-xl border border-[#E1E5DF] bg-white placeholder:text-[#8E95A0] focus:outline-none focus:border-[#14181F]`}
+                    />
+                    {planSearchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setPlanSearchQuery("")}
+                        className={`absolute ${isRtl ? "left-2" : "right-2"} top-1/2 -translate-y-1/2 text-[10px] text-[#5B6470] hover:text-[#14181F] px-1`}
+                      >
+                        {isRtl ? "مسح" : "Clear"}
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="max-h-36 overflow-y-auto p-2 rounded-xl border border-[#E1E5DF] bg-white space-y-1 divide-y divide-[#F2F4F1]">
                     {availablePlans.length === 0 ? (
-                      <p className="text-[11px] text-[#5B6470] p-1">
+                      <p className="text-[11px] text-[#5B6470] p-1 text-center">
                         {isRtl ? "جاري تحميل الباقات..." : "Loading plans..."}
                       </p>
+                    ) : filteredAvailablePlans.length === 0 ? (
+                      <p className="text-[11px] text-[#5B6470] py-2 text-center">
+                        {isRtl ? "لا توجد باقات مطابقة للبحث" : "No plans match your search"}
+                      </p>
                     ) : (
-                      availablePlans.map((p) => {
+                      filteredAvailablePlans.map((p) => {
                         const checked = planIds.includes(p.id);
                         return (
                           <label
                             key={p.id}
-                            className={`flex items-center gap-2 p-1.5 rounded-lg text-xs cursor-pointer transition-colors ${
+                            className={`flex items-center justify-between gap-2 p-1.5 pt-2 rounded-lg text-xs cursor-pointer transition-colors ${
                               checked ? "bg-[#F2F4F1] font-bold text-[#14181F]" : "text-[#5B6470] hover:bg-gray-50"
                             }`}
                           >
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => togglePlanId(p.id)}
-                              className="rounded border-[#E1E5DF] text-[#14181F] focus:ring-[#C6F24E]"
-                            />
-                            <span className="truncate">{p.name}</span>
+                            <div className="flex items-center gap-2 min-w-0">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => togglePlanId(p.id)}
+                                className="rounded border-[#E1E5DF] text-[#14181F] focus:ring-[#C6F24E]"
+                              />
+                              <span className="truncate">{p.name}</span>
+                            </div>
+                            <span className="text-[10px] text-[#5B6470] font-normal tabular-nums shrink-0">
+                              {(p.price / 100).toLocaleString()} {isRtl ? "ج.م" : "EGP"}
+                            </span>
                           </label>
                         );
                       })

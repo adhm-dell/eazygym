@@ -16,6 +16,7 @@ import { QuickSubscribeDialog } from "../../features/scan/components/quick-subsc
 import { CreateMemberDialog } from "../../features/members/components/create-member-dialog";
 import { CollectBalanceDialog } from "../../features/members/components/collect-balance-dialog";
 import { ServiceAttendanceDialog } from "../../features/scan/components/service-attendance-dialog";
+import { CashVoucherDialog } from "../../features/shift/components/cash-voucher-dialog";
 import {
   Search,
   Play,
@@ -34,6 +35,11 @@ import {
   Sparkles,
   Trash2,
   Calendar,
+  UserPlus,
+  ArrowDownLeft,
+  ArrowUpRight,
+  CreditCard,
+  Zap,
 } from "lucide-react";
 
 // Table of exact Arabic messages & next action mappings per Phase 2 specification
@@ -205,6 +211,11 @@ export default function ReceptionScanPage() {
   // Create Member Dialog state
   const [isCreateMemberOpen, setIsCreateMemberOpen] = useState(false);
 
+  // Cash Voucher Dialog state
+  const [isVoucherDialogOpen, setIsVoucherDialogOpen] = useState(false);
+  const [voucherDialogType, setVoucherDialogType] = useState<"RECEIPT" | "DISBURSEMENT">("RECEIPT");
+  const [voucherDialogMember, setVoucherDialogMember] = useState<any | null>(null);
+
   // Info Details Dialog state
   const [infoDialog, setInfoDialog] = useState<{
     title: string;
@@ -231,6 +242,20 @@ export default function ReceptionScanPage() {
   const [isServiceAttendanceDialogOpen, setIsServiceAttendanceDialogOpen] = useState(false);
   const [serviceAttendanceInitialMember, setServiceAttendanceInitialMember] = useState<any | null>(null);
   const [serviceAttendanceInitialTab, setServiceAttendanceInitialTab] = useState<"services" | "invitations">("services");
+
+  // Helper to ensure shift is open before financial or attendance actions
+  const requireOpenShift = (actionName: string): boolean => {
+    if (!isShiftOpen || !shift) {
+      toast({
+        title: "الوردية مغلقة",
+        description: `لا يمكن ${actionName} إلا بعد فتح وردية الكاشير أولاً`,
+        variant: "warning",
+      });
+      openShiftModal();
+      return false;
+    }
+    return true;
+  };
 
   const handleCollectForMemberId = async (
     memberId: string,
@@ -531,6 +556,7 @@ export default function ReceptionScanPage() {
 
       case "collectBalance":
       case "collectPayment":
+        if (!requireOpenShift("تحصيل المديونية")) return;
         if (member?.id) {
           await handleCollectForMemberId(
             member.id,
@@ -547,6 +573,7 @@ export default function ReceptionScanPage() {
         if (activeResult.reason === "MEMBER_NOT_FOUND") {
           setIsCreateMemberOpen(true);
         } else if (member?.id) {
+          if (!requireOpenShift("تجديد أو بيع الاشتراك")) return;
           setSelectedMemberForSubscribe(member);
           setIsSubscribeDialogOpen(true);
         }
@@ -661,23 +688,6 @@ export default function ReceptionScanPage() {
             <h1 className="text-[28px] font-bold tracking-tight text-[#14181F]">
               مسح الدخول
             </h1>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setServiceAttendanceInitialMember(
-                  activeResult?.member && activeResult.member.id !== "unknown"
-                    ? activeResult.member
-                    : null,
-                );
-                setServiceAttendanceInitialTab("services");
-                setIsServiceAttendanceDialogOpen(true);
-              }}
-              className="font-bold text-xs flex items-center gap-1.5 border-[#62734b] text-[#3d492d] hover:bg-[#A2C76A]/15 h-8 px-3"
-            >
-              <Sparkles className="h-3.5 w-3.5 text-[#62734b]" />
-              <span>تسجيل خدمة / دعوة زائر</span>
-            </Button>
           </div>
 
           {isShiftOpen && shift ? (
@@ -705,6 +715,99 @@ export default function ReceptionScanPage() {
             </button>
           )}
         </header>
+
+        {/* Quick Reception Actions Bar */}
+        <div className="flex flex-wrap items-center gap-2 p-2 bg-white border border-[#E1E5DF] rounded-2xl shadow-sm">
+          <span className="text-xs font-bold text-[#5B6470] px-2 flex items-center gap-1.5 border-e border-[#E1E5DF]">
+            <Zap className="h-3.5 w-3.5 text-[#14181F]" />
+            <span>إجراءات سريعة:</span>
+          </span>
+
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setIsCreateMemberOpen(true)}
+            className="text-xs font-bold flex items-center gap-1.5 h-8 px-3 border-[#E1E5DF] hover:bg-[#F2F4F1] hover:border-[#14181F] text-[#14181F]"
+          >
+            <UserPlus className="h-3.5 w-3.5 text-[#14181F]" />
+            <span>تسجيل عضو جديد</span>
+          </Button>
+
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              if (!requireOpenShift("إنشاء أو تجديد اشتراك")) return;
+              setSelectedMemberForSubscribe(
+                activeResult?.member && activeResult.member.id !== "unknown"
+                  ? activeResult.member
+                  : null,
+              );
+              setIsSubscribeDialogOpen(true);
+            }}
+            className="text-xs font-bold flex items-center gap-1.5 h-8 px-3 border-[#E1E5DF] hover:bg-[#F2F4F1] hover:border-[#14181F] text-[#14181F]"
+          >
+            <CreditCard className="h-3.5 w-3.5 text-[#14181F]" />
+            <span>اشتراك / تجديد</span>
+          </Button>
+
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              if (!requireOpenShift("إصدار سند قبض")) return;
+              setVoucherDialogType("RECEIPT");
+              setVoucherDialogMember(
+                activeResult?.member && activeResult.member.id !== "unknown"
+                  ? activeResult.member
+                  : null,
+              );
+              setIsVoucherDialogOpen(true);
+            }}
+            className="text-xs font-bold flex items-center gap-1.5 h-8 px-3 border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 hover:border-emerald-500"
+          >
+            <ArrowDownLeft className="h-3.5 w-3.5 text-emerald-600" />
+            <span>سند قبض</span>
+          </Button>
+
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              if (!requireOpenShift("إصدار سند صرف")) return;
+              setVoucherDialogType("DISBURSEMENT");
+              setVoucherDialogMember(
+                activeResult?.member && activeResult.member.id !== "unknown"
+                  ? activeResult.member
+                  : null,
+              );
+              setIsVoucherDialogOpen(true);
+            }}
+            className="text-xs font-bold flex items-center gap-1.5 h-8 px-3 border-red-300 bg-red-50 text-red-800 hover:bg-red-100 hover:border-red-500"
+          >
+            <ArrowUpRight className="h-3.5 w-3.5 text-red-600" />
+            <span>سند صرف</span>
+          </Button>
+
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              if (!requireOpenShift("تسجيل الخدمات ودعوات الزوار")) return;
+              setServiceAttendanceInitialMember(
+                activeResult?.member && activeResult.member.id !== "unknown"
+                  ? activeResult.member
+                  : null,
+              );
+              setServiceAttendanceInitialTab("services");
+              setIsServiceAttendanceDialogOpen(true);
+            }}
+            className="text-xs font-bold flex items-center gap-1.5 h-8 px-3 border-[#62734b]/40 bg-[#A2C76A]/15 text-[#3d492d] hover:bg-[#A2C76A]/30 ms-auto"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-[#62734b]" />
+            <span>تسجيل خدمة / دعوة زائر</span>
+          </Button>
+        </div>
 
         {/* Scan Input Form (Keyboard / Barcode Scanner) */}
         <form
@@ -992,13 +1095,52 @@ export default function ReceptionScanPage() {
                   </div>
                 )}
 
-              {/* Quick Service / Invitation Attendance Actions on Banner */}
+              {/* Quick Actions on Scanned Member Banner */}
               {activeResult.member &&
                 activeResult.member.id !== "unknown" && (
                   <div className="col-span-full pt-2 border-t border-white/20 flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={() => {
+                        if (!requireOpenShift("إنشاء أو تجديد اشتراك")) return;
+                        setSelectedMemberForSubscribe(activeResult.member);
+                        setIsSubscribeDialogOpen(true);
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-white/20 hover:bg-white/30 text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <CreditCard className="h-3.5 w-3.5" />
+                      <span>اشتراك / تجديد</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!requireOpenShift("إصدار سند قبض")) return;
+                        setVoucherDialogType("RECEIPT");
+                        setVoucherDialogMember(activeResult.member);
+                        setIsVoucherDialogOpen(true);
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600/40 hover:bg-emerald-600/60 text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer border border-emerald-400/50"
+                    >
+                      <ArrowDownLeft className="h-3.5 w-3.5" />
+                      <span>سند قبض</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!requireOpenShift("إصدار سند صرف")) return;
+                        setVoucherDialogType("DISBURSEMENT");
+                        setVoucherDialogMember(activeResult.member);
+                        setIsVoucherDialogOpen(true);
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-red-600/40 hover:bg-red-600/60 text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer border border-red-400/50"
+                    >
+                      <ArrowUpRight className="h-3.5 w-3.5" />
+                      <span>سند صرف</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!requireOpenShift("تسجيل خدمة")) return;
                         setServiceAttendanceInitialMember(activeResult.member);
                         setServiceAttendanceInitialTab("services");
                         setIsServiceAttendanceDialogOpen(true);
@@ -1011,6 +1153,7 @@ export default function ReceptionScanPage() {
                     <button
                       type="button"
                       onClick={() => {
+                        if (!requireOpenShift("تسجيل دعوة زائر")) return;
                         setServiceAttendanceInitialMember(activeResult.member);
                         setServiceAttendanceInitialTab("invitations");
                         setIsServiceAttendanceDialogOpen(true);
@@ -1615,6 +1758,22 @@ export default function ReceptionScanPage() {
           });
           setSelectedMemberForSubscribe(newMember);
           setIsSubscribeDialogOpen(true);
+        }}
+      />
+
+      {/* Cash & Electronic Voucher Dialog (سند قبض / صرف نقدي وإلكتروني) */}
+      <CashVoucherDialog
+        isOpen={isVoucherDialogOpen}
+        onClose={() => {
+          setIsVoucherDialogOpen(false);
+          focusInput();
+        }}
+        initialType={voucherDialogType}
+        initialMember={voucherDialogMember}
+        onSuccess={() => {
+          setIsVoucherDialogOpen(false);
+          focusInput();
+          loadData();
         }}
       />
 

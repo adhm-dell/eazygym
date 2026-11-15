@@ -169,7 +169,14 @@ export default function AdminDashboardPage() {
         fetchAuditLogs({ limit: 30 }),
       ]);
       setNotifications(notifs);
-      setAuditLogs(audits.data || audits || []);
+      const logs = Array.isArray(audits?.items)
+        ? audits.items
+        : Array.isArray(audits?.data)
+        ? audits.data
+        : Array.isArray(audits)
+        ? audits
+        : [];
+      setAuditLogs(logs);
     } catch (err: any) {
       // ignore
     } finally {
@@ -1167,9 +1174,10 @@ export default function AdminDashboardPage() {
                 variant="outline"
                 size="sm"
                 onClick={() => {
+                  const safeLogs = Array.isArray(auditLogs) ? auditLogs : [];
                   exportToCsv(
                     "audit_trail",
-                    auditLogs.map((a) => ({
+                    safeLogs.map((a) => ({
                       الوقت: a.createdAt,
                       الإجراء: a.action,
                       الكيان: a.entityType,
@@ -1187,7 +1195,7 @@ export default function AdminDashboardPage() {
 
             {auditLoading ? (
               <div className="py-12 text-center text-xs text-[#5B6470]">جاري تحميل سجل التدقيق...</div>
-            ) : auditLogs.length === 0 ? (
+            ) : !Array.isArray(auditLogs) || auditLogs.length === 0 ? (
               <div className="py-12 text-center text-xs text-[#5B6470]">لا توجد سجلات تدقيق مسجلة</div>
             ) : (
               <div className="overflow-x-auto border border-[#E1E5DF] rounded-xl">
@@ -1201,7 +1209,7 @@ export default function AdminDashboardPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E1E5DF]">
-                    {auditLogs.map((log: any) => (
+                    {(Array.isArray(auditLogs) ? auditLogs : []).map((log: any) => (
                       <tr key={log.id} className="hover:bg-[#F9FAF9]">
                         <td className="py-2 px-3 text-[#5B6470] tabular-nums whitespace-nowrap">
                           {new Date(log.createdAt).toLocaleString("ar-EG")}

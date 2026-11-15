@@ -378,10 +378,11 @@ export type VoucherType = z.infer<typeof VoucherTypeSchema>;
 export const CreateVoucherSchema = z.object({
   type: VoucherTypeSchema,
   memberId: z.string().optional().nullable(),
-  method: z.enum(["CASH", "INSTAPAY", "CARD"]),
+  method: z.enum(["CASH", "INSTAPAY", "CARD", "WALLET"]),
   amount: z.number().int().min(1),
   reason: z.string().min(1),
   creditToWallet: z.boolean().optional(),
+  reference: z.string().optional().nullable(),
 });
 export type CreateVoucherDto = z.infer<typeof CreateVoucherSchema>;
 

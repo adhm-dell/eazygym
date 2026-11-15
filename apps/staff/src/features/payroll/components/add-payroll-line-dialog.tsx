@@ -135,7 +135,7 @@ export function AddPayrollLineDialog({
           <input
             type="number"
             min={1}
-            step={10}
+            step="any"
             value={amount}
             onChange={(e) => setAmount(Math.max(1, parseFloat(e.target.value) || 0))}
             className="w-full bg-[#F2F4F1] border border-[#E1E5DF] rounded-xl px-3 py-2 text-sm font-bold text-[#14181F]"

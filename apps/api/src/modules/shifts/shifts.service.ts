@@ -133,6 +133,7 @@ export class ShiftsService {
     let cashDisbursementVouchers = 0;
 
     for (const v of vouchers) {
+      if (v.method && v.method !== "CASH") continue;
       const amt = decimalToPiasters(v.amount);
       if (v.type === "RECEIPT") {
         cashReceiptVouchers += amt;

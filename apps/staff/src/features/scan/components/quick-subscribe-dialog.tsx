@@ -19,6 +19,10 @@ import {
   User,
   ExternalLink,
   Sparkles,
+  Search,
+  X,
+  Split,
+  CheckCircle2,
 } from "lucide-react";
 import { sellApi } from "../../sell/api";
 import { membersApi } from "../../members/api";
@@ -28,6 +32,8 @@ import {
   type IntakeData,
 } from "../../coach-ops/components/fitness-profile-intake-dialog";
 import { formatMoney } from "../../../lib/money";
+import { toMinor } from "@gym/domain";
+import { useShift } from "../../../lib/shift-context";
 import type { Plan, Staff, ClassScheduleWithDetails } from "@gym/contracts";
 
 interface QuickSubscribeDialogProps {
@@ -51,6 +57,7 @@ export function QuickSubscribeDialog({
   onOpenPos,
 }: QuickSubscribeDialogProps) {
   const { toast } = useToast();
+  const { shift: currentShift, openShiftModal } = useShift();
 
   const [plans, setPlans] = useState<Plan[]>([]);
   const [coaches, setCoaches] = useState<Staff[]>([]);
@@ -59,6 +66,45 @@ export function QuickSubscribeDialog({
   const [isLoadingData, setIsLoadingData] = useState<boolean>(true);
 
   // Form State
+  const [localMember, setLocalMember] = useState<{
+    id: string;
+    name: string;
+    code: string;
+    phone?: string;
+  } | null>(member);
+
+  useEffect(() => {
+    setLocalMember(member);
+  }, [member, isOpen]);
+
+  const activeMember = member || localMember;
+
+  // Search state when no member is pre-selected
+  const [memberSearchQuery, setMemberSearchQuery] = useState("");
+  const [memberSearchResults, setMemberSearchResults] = useState<any[]>([]);
+  const [isSearchingMember, setIsSearchingMember] = useState(false);
+
+  useEffect(() => {
+    const q = memberSearchQuery.trim();
+    if (q.length < 2) {
+      setMemberSearchResults([]);
+      setIsSearchingMember(false);
+      return;
+    }
+    const timer = setTimeout(async () => {
+      setIsSearchingMember(true);
+      try {
+        const res = await sellApi.searchMembers(q);
+        setMemberSearchResults(res);
+      } catch {
+        // ignore
+      } finally {
+        setIsSearchingMember(false);
+      }
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [memberSearchQuery]);
+
   const [activeCategory, setActiveCategory] = useState<"ALL" | "GYM" | "PT" | "CLASS">("ALL");
   const [selectedPlanId, setSelectedPlanId] = useState<string>("");
   const [startDate, setStartDate] = useState<string>(new Date().toISOString().slice(0, 10));
@@ -73,26 +119,54 @@ export function QuickSubscribeDialog({
   const [error, setError] = useState<string | null>(null);
   const [isIntakeModalOpen, setIsIntakeModalOpen] = useState<boolean>(false);
 
+  // Split Payment States
+  const [isSplitPayment, setIsSplitPayment] = useState<boolean>(false);
+  const [splitCashStr, setSplitCashStr] = useState<string>("");
+  const [splitInstapayStr, setSplitInstapayStr] = useState<string>("");
+  const [splitInstapayRef, setSplitInstapayRef] = useState<string>("");
+  const [splitVodafoneStr, setSplitVodafoneStr] = useState<string>("");
+  const [splitVodafoneRef, setSplitVodafoneRef] = useState<string>("");
+  const [splitCardStr, setSplitCardStr] = useState<string>("");
+  const [splitWalletStr, setSplitWalletStr] = useState<string>("");
+
   useEffect(() => {
-    if (!isOpen || !member) return;
+    if (isOpen) {
+      setIsSplitPayment(false);
+      setSplitCashStr("");
+      setSplitInstapayStr("");
+      setSplitInstapayRef("");
+      setSplitVodafoneStr("");
+      setSplitVodafoneRef("");
+      setSplitCardStr("");
+      setSplitWalletStr("");
+      setPaymentRef("");
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
 
     let mounted = true;
     setIsLoadingData(true);
     setError(null);
 
-    Promise.all([
+    const promises: Promise<any>[] = [
       sellApi.listPlans(),
       sellApi.listCoaches(),
       sellApi.listClassSchedules(),
-      sellApi.getMemberWallet(member.id),
-    ])
+    ];
+    if (activeMember?.id) {
+      promises.push(sellApi.getMemberWallet(activeMember.id));
+    }
+
+    Promise.all(promises)
       .then(([p, c, cs, w]) => {
         if (!mounted) return;
-        const activePlans = p.filter((item) => item.isActive);
+        const activePlans = (p as any[]).filter((item: any) => item.isActive);
         setPlans(activePlans);
         setCoaches(c);
         setClassSchedules(cs);
-        setWalletBalance(w?.balance || 0);
+        if (w) setWalletBalance(w?.balance || 0);
         if (activePlans.length > 0 && !selectedPlanId && activePlans[0]) {
           setSelectedPlanId(activePlans[0].id);
         }
@@ -108,9 +182,7 @@ export function QuickSubscribeDialog({
     return () => {
       mounted = false;
     };
-  }, [isOpen, member]);
-
-  if (!isOpen || !member) return null;
+  }, [isOpen, activeMember?.id]);
 
   const selectedPlan = plans.find((p) => p.id === selectedPlanId);
 
@@ -120,6 +192,8 @@ export function QuickSubscribeDialog({
       setSelectedClassSlotId(selectedPlan.classScheduleId);
     }
   }, [selectedPlanId, plans]);
+
+  if (!isOpen) return null;
 
   const filteredPlans = plans.filter((p) => {
     if (activeCategory === "ALL") return true;
@@ -131,11 +205,74 @@ export function QuickSubscribeDialog({
   const minUpfrontPiasters = Math.round((planPrice * minUpfrontPercent) / 100);
   const amountToPayPiasters = payFull ? planPrice : minUpfrontPiasters;
 
+  const splitCashPiasters = toMinor(parseFloat(splitCashStr) || 0);
+  const splitInstapayPiasters = toMinor(parseFloat(splitInstapayStr) || 0);
+  const splitVodafonePiasters = toMinor(parseFloat(splitVodafoneStr) || 0);
+  const splitCardPiasters = toMinor(parseFloat(splitCardStr) || 0);
+  const splitWalletPiasters = toMinor(parseFloat(splitWalletStr) || 0);
+
+  const totalSplitPiasters =
+    splitCashPiasters +
+    splitInstapayPiasters +
+    splitVodafonePiasters +
+    splitCardPiasters +
+    splitWalletPiasters;
+
+  const splitRemainingPiasters = amountToPayPiasters - totalSplitPiasters;
+
+  const fillRemaining = (setter: (val: string) => void, currentValStr: string) => {
+    const currentPiasters = toMinor(parseFloat(currentValStr) || 0);
+    const availableToAddPiasters = Math.max(0, splitRemainingPiasters + currentPiasters);
+    const egp = (availableToAddPiasters / 100).toFixed(2).replace(/\.00$/, "");
+    setter(egp);
+  };
+
   const executeSubscriptionCheckout = async () => {
+    if (!activeMember) throw new Error("يرجى اختيار العضو أولاً");
     if (!selectedPlan) throw new Error("يرجى اختيار باقة اشتراك");
 
+    const paymentRows: { method: "CASH" | "INSTAPAY" | "CARD" | "WALLET"; amount: number; reference?: string | null }[] = [];
+
+    if (isSplitPayment) {
+      if (splitCashPiasters > 0) {
+        paymentRows.push({ method: "CASH", amount: splitCashPiasters });
+      }
+      if (splitInstapayPiasters > 0) {
+        paymentRows.push({
+          method: "INSTAPAY",
+          amount: splitInstapayPiasters,
+          reference: splitInstapayRef.trim() || null,
+        });
+      }
+      if (splitVodafonePiasters > 0) {
+        paymentRows.push({
+          method: "WALLET",
+          amount: splitVodafonePiasters,
+          reference: splitVodafoneRef.trim() ? `فودافون: ${splitVodafoneRef.trim()}` : "فودافون كاش",
+        });
+      }
+      if (splitCardPiasters > 0) {
+        paymentRows.push({ method: "CARD", amount: splitCardPiasters });
+      }
+      if (splitWalletPiasters > 0) {
+        paymentRows.push({
+          method: "WALLET",
+          amount: splitWalletPiasters,
+          reference: "خصم من رصيد المحفظة الداخلية",
+        });
+      }
+    } else {
+      if (amountToPayPiasters > 0 && paymentMethod !== "WALLET") {
+        paymentRows.push({
+          method: paymentMethod as "CASH" | "INSTAPAY" | "CARD",
+          amount: amountToPayPiasters,
+          reference: paymentRef.trim() || null,
+        });
+      }
+    }
+
     const invoice = await sellApi.createInvoice({
-      memberId: member.id,
+      memberId: activeMember.id,
       items: [
         {
           kind: "SUBSCRIPTION",
@@ -149,22 +286,13 @@ export function QuickSubscribeDialog({
           },
         },
       ],
-      payments:
-        amountToPayPiasters > 0 && paymentMethod !== "WALLET"
-          ? [
-              {
-                method: paymentMethod as "CASH" | "INSTAPAY" | "CARD",
-                amount: amountToPayPiasters,
-                reference: paymentRef.trim() || null,
-              },
-            ]
-          : [],
-      useWallet: paymentMethod === "WALLET",
+      payments: paymentRows,
+      useWallet: isSplitPayment ? splitWalletPiasters > 0 : paymentMethod === "WALLET",
     });
 
     toast({
       title: "تم إصدار الاشتراك بنجاح",
-      description: `تم تفعيل باقة "${selectedPlan.name}" للعضو ${member.name}`,
+      description: `تم تفعيل باقة "${selectedPlan.name}" للعضو ${activeMember.name}`,
       variant: "success",
     });
 
@@ -175,6 +303,20 @@ export function QuickSubscribeDialog({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!currentShift || currentShift.status !== "OPEN") {
+      toast({
+        title: "الوردية مغلقة",
+        description: "يجب فتح وردية الكاشير أولاً لتفعيل وتجديد الاشتراكات",
+        variant: "warning",
+      });
+      openShiftModal();
+      return;
+    }
+
+    if (!activeMember) {
+      setError("يرجى اختيار العضو أولاً");
+      return;
+    }
     if (!selectedPlan) {
       setError("يرجى اختيار باقة اشتراك");
       return;
@@ -185,9 +327,24 @@ export function QuickSubscribeDialog({
       return;
     }
 
-    if (paymentMethod === "WALLET" && walletBalance < amountToPayPiasters) {
-      setError(`رصيد المحفظة (${formatMoney(walletBalance)}) لا يكفي لسداد ${formatMoney(amountToPayPiasters)}`);
-      return;
+    if (isSplitPayment) {
+      if (Math.abs(splitRemainingPiasters) > 10) {
+        setError(
+          `يجب استيفاء كامل المبلغ المطلوب (${formatMoney(amountToPayPiasters)}). الموزع حالياً: ${formatMoney(totalSplitPiasters)} · المتبقي: ${formatMoney(splitRemainingPiasters)}`
+        );
+        return;
+      }
+      if (splitWalletPiasters > walletBalance) {
+        setError(
+          `المبلغ المخصوم من المحفظة (${formatMoney(splitWalletPiasters)}) أكبر من الرصيد المتاح (${formatMoney(walletBalance)})`
+        );
+        return;
+      }
+    } else {
+      if (paymentMethod === "WALLET" && walletBalance < amountToPayPiasters) {
+        setError(`رصيد المحفظة (${formatMoney(walletBalance)}) لا يكفي لسداد ${formatMoney(amountToPayPiasters)}`);
+        return;
+      }
     }
 
     // Check if this is member's first subscription ever (ONLY for GYM plans!)
@@ -197,10 +354,10 @@ export function QuickSubscribeDialog({
       setIsSubmitting(true);
       setError(null);
       try {
-        let hasPriorSubs = ((member as any).subscriptions?.length ?? 0) > 0;
-        if (!hasPriorSubs && (member as any).subscriptions === undefined) {
+        let hasPriorSubs = ((activeMember as any).subscriptions?.length ?? 0) > 0;
+        if (!hasPriorSubs && (activeMember as any).subscriptions === undefined) {
           try {
-            const mData = await membersApi.getMemberById(member.id);
+            const mData = await membersApi.getMemberById(activeMember.id);
             if ((mData?.subscriptions?.length ?? 0) > 0) {
               hasPriorSubs = true;
             }
@@ -210,7 +367,7 @@ export function QuickSubscribeDialog({
         }
 
         if (!hasPriorSubs) {
-          const existingProfile = await coachOpsApi.getFitnessProfile(member.id);
+          const existingProfile = await coachOpsApi.getFitnessProfile(activeMember.id);
           if (!existingProfile || !existingProfile.id) {
             setIsIntakeModalOpen(true);
             setIsSubmitting(false);
@@ -234,8 +391,9 @@ export function QuickSubscribeDialog({
   };
 
   const handleConfirmIntakeAndSubscribe = async (intakeData: IntakeData) => {
+    if (!activeMember) return;
     // 1. Update fitness profile
-    await coachOpsApi.updateFitnessProfile(member.id, {
+    await coachOpsApi.updateFitnessProfile(activeMember.id, {
       previousGymExperience: intakeData.previousGymExperience,
       medicalConditions: intakeData.medicalConditions,
       injuries: intakeData.injuries,
@@ -250,7 +408,7 @@ export function QuickSubscribeDialog({
 
     // 3. If Manual Override chosen, assign coach
     if (intakeData.assignmentMode === "MANUAL" && intakeData.manualCoachId) {
-      const profile = await coachOpsApi.getFitnessProfile(member.id);
+      const profile = await coachOpsApi.getFitnessProfile(activeMember.id);
       if (profile?.id) {
         await coachOpsApi.assignManually(profile.id, { coachId: intakeData.manualCoachId });
         const coachObj = coaches.find((c) => c.id === intakeData.manualCoachId);
@@ -270,9 +428,68 @@ export function QuickSubscribeDialog({
       isOpen={isOpen}
       onClose={onClose}
       title="شراء وتجديد الاشتراك (شاشة سريعة)"
-      description={`تفعيل اشتراك جديد للعضو: ${member.name} (كود: ${member.code})`}
+      description={
+        activeMember
+          ? `تفعيل اشتراك جديد للعضو: ${activeMember.name} (كود: ${activeMember.code})`
+          : "اختر المتدرب لتفعيل أو تجديد باقة اشتراك جديدة له"
+      }
       className="max-w-2xl"
     >
+      {!activeMember ? (
+        <div className="space-y-4 py-4" dir="rtl">
+          <div className="bg-[#FAFBF9] border border-[#E1E5DF] rounded-2xl p-5 text-center space-y-3">
+            <div className="h-12 w-12 rounded-full bg-[#14181F] text-[#C6F24E] flex items-center justify-center mx-auto">
+              <User className="h-6 w-6" />
+            </div>
+            <div>
+              <h3 className="font-bold text-sm text-[#14181F]">اختر المتدرب للاشتراك أو التجديد</h3>
+              <p className="text-xs text-[#5B6470]">ابحث عن المتدرب بالاسم أو الكود أو رقم الهاتف للمتابعة</p>
+            </div>
+            <div className="relative max-w-md mx-auto">
+              <div className="relative flex items-center">
+                <input
+                  type="text"
+                  value={memberSearchQuery}
+                  onChange={(e) => setMemberSearchQuery(e.target.value)}
+                  placeholder="ابحث بالاسم أو كود العضوية أو الهاتف..."
+                  className="w-full text-xs px-3.5 py-2.5 pe-9 bg-white border border-[#E1E5DF] rounded-xl outline-none focus:border-[#14181F]"
+                  autoFocus
+                />
+                <Search className="h-4 w-4 text-[#5B6470] absolute end-3" />
+              </div>
+
+              {isSearchingMember && (
+                <div className="text-[11px] text-[#5B6470] mt-2">جاري البحث عن الأعضاء...</div>
+              )}
+
+              {memberSearchResults.length > 0 && (
+                <div className="mt-2 bg-white border border-[#E1E5DF] rounded-xl shadow-lg max-h-56 overflow-y-auto text-start">
+                  {memberSearchResults.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => {
+                        setLocalMember(m);
+                        setMemberSearchQuery("");
+                        setMemberSearchResults([]);
+                      }}
+                      className="w-full p-2.5 hover:bg-[#F2F4F1] flex items-center justify-between border-b border-[#F2F4F1] last:border-none transition-colors"
+                    >
+                      <div>
+                        <div className="font-bold text-xs text-[#14181F]">{m.name}</div>
+                        <div className="text-[11px] text-[#5B6470]">{m.phone}</div>
+                      </div>
+                      <span className="text-[10px] font-mono bg-[#F2F4F1] px-2 py-0.5 rounded">
+                        #{m.code}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      ) : (
       <form onSubmit={handleSubmit} className="space-y-5 pt-2" dir="rtl">
         {error && (
           <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-xl text-xs font-semibold">
@@ -287,13 +504,28 @@ export function QuickSubscribeDialog({
               <User className="h-4 w-4" />
             </div>
             <div>
-              <b className="text-sm text-[#14181F] block">{member.name}</b>
-              <span className="text-[#5B6470] font-mono">كود: {member.code} {member.phone && `· ${member.phone}`}</span>
+              <b className="text-sm text-[#14181F] block">{activeMember.name}</b>
+              <span className="text-[#5B6470] font-mono">
+                كود: {activeMember.code} {activeMember.phone && `· ${activeMember.phone}`}
+              </span>
             </div>
           </div>
-          <div className="text-end">
-            <span className="text-[#5B6470] block">رصيد المحفظة</span>
-            <b className="text-[#14181F] font-mono">{formatMoney(walletBalance)}</b>
+          <div className="flex items-center gap-3">
+            <div className="text-end">
+              <span className="text-[#5B6470] block">رصيد المحفظة</span>
+              <b className="text-[#14181F] font-mono">{formatMoney(walletBalance)}</b>
+            </div>
+            {!member && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setLocalMember(null)}
+                className="text-[11px] h-7 px-2 font-bold text-[#5B6470] hover:text-[#14181F]"
+              >
+                تغيير المتدرب
+              </Button>
+            )}
           </div>
         </div>
 
@@ -437,7 +669,8 @@ export function QuickSubscribeDialog({
             </div>
 
             {/* Payment Method & Amount Options */}
-            <div className="pt-2 border-t border-[#E1E5DF] space-y-2.5">
+            <div className="pt-2 border-t border-[#E1E5DF] space-y-3">
+              {/* Amount Option: Full vs Upfront */}
               <div className="flex items-center justify-between text-xs">
                 <span className="font-bold text-[#5B6470]">مبلغ السداد المطلوب:</span>
                 <div className="flex items-center gap-2">
@@ -466,45 +699,263 @@ export function QuickSubscribeDialog({
                 </div>
               </div>
 
-              {/* Payment Methods Tabs */}
-              <div className="grid grid-cols-4 gap-1.5 pt-1">
-                {[
-                  { id: "CASH", label: "كاش", icon: Banknote },
-                  { id: "INSTAPAY", label: "إنستاباي", icon: Smartphone },
-                  { id: "CARD", label: "بطاقة", icon: CreditCard },
-                  { id: "WALLET", label: "المحفظة", icon: WalletIcon, disabled: walletBalance < amountToPayPiasters },
-                ].map((m) => {
-                  const Icon = m.icon;
-                  const isSelected = paymentMethod === m.id;
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      disabled={m.disabled}
-                      onClick={() => setPaymentMethod(m.id as any)}
-                      className={`p-2 rounded-xl border flex flex-col items-center gap-1 text-[11px] font-bold transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
-                        isSelected
-                          ? "bg-[#14181F] text-white border-[#14181F] shadow-sm"
-                          : "bg-[#F2F4F1] text-[#5B6470] border-[#E1E5DF] hover:text-[#14181F]"
-                      }`}
-                    >
-                      <Icon className="h-4 w-4" />
-                      <span>{m.label}</span>
-                    </button>
-                  );
-                })}
+              {/* Payment Mode Selector: Single vs Split */}
+              <div className="flex items-center justify-between bg-[#F2F4F1] p-1 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => setIsSplitPayment(false)}
+                  className={`flex-1 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                    !isSplitPayment
+                      ? "bg-white text-[#14181F] shadow-sm"
+                      : "text-[#5B6470] hover:text-[#14181F]"
+                  }`}
+                >
+                  طريقة دفع واحدة
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsSplitPayment(true);
+                    if (!splitCashStr && !splitInstapayStr && !splitVodafoneStr && !splitCardStr && !splitWalletStr) {
+                      setSplitCashStr((amountToPayPiasters / 100).toFixed(2).replace(/\.00$/, ""));
+                    }
+                  }}
+                  className={`flex-1 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+                    isSplitPayment
+                      ? "bg-[#14181F] text-[#C6F24E] shadow-sm"
+                      : "text-[#5B6470] hover:text-[#14181F]"
+                  }`}
+                >
+                  <Split className="h-3.5 w-3.5" />
+                  <span>تقسيم الدفع (Payment Split)</span>
+                </button>
               </div>
 
-              {/* Reference Input for Digital Payments */}
-              {(paymentMethod === "INSTAPAY" || paymentMethod === "CARD") && (
-                <div className="pt-1">
-                  <Input
-                    label="رقم المرجع / العملية (اختياري)"
-                    placeholder="رقم مرجع التحويل أو آخر 4 أرقام من البطاقة"
-                    value={paymentRef}
-                    onChange={(e) => setPaymentRef(e.target.value)}
-                    className="text-xs"
-                  />
+              {/* Mode A: Single Payment Method */}
+              {!isSplitPayment ? (
+                <div className="space-y-2">
+                  <div className="grid grid-cols-4 gap-1.5 pt-1">
+                    {[
+                      { id: "CASH", label: "كاش", icon: Banknote },
+                      { id: "INSTAPAY", label: "إنستاباي", icon: Smartphone },
+                      { id: "CARD", label: "بطاقة", icon: CreditCard },
+                      { id: "WALLET", label: "المحفظة", icon: WalletIcon, disabled: walletBalance < amountToPayPiasters },
+                    ].map((m) => {
+                      const Icon = m.icon;
+                      const isSelected = paymentMethod === m.id;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          disabled={m.disabled}
+                          onClick={() => setPaymentMethod(m.id as any)}
+                          className={`p-2 rounded-xl border flex flex-col items-center gap-1 text-[11px] font-bold transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                            isSelected
+                              ? "bg-[#14181F] text-white border-[#14181F] shadow-sm"
+                              : "bg-[#F2F4F1] text-[#5B6470] border-[#E1E5DF] hover:text-[#14181F]"
+                          }`}
+                        >
+                          <Icon className="h-4 w-4" />
+                          <span>{m.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {(paymentMethod === "INSTAPAY" || paymentMethod === "CARD") && (
+                    <div className="pt-1">
+                      <Input
+                        label="رقم المرجع / العملية (اختياري)"
+                        placeholder="رقم مرجع التحويل أو آخر 4 أرقام من البطاقة"
+                        value={paymentRef}
+                        onChange={(e) => setPaymentRef(e.target.value)}
+                        className="text-xs"
+                      />
+                    </div>
+                  )}
+                </div>
+              ) : (
+                /* Mode B: Split Payment */
+                <div className="space-y-2.5 bg-[#FAFBF9] border border-[#E1E5DF] p-3 rounded-2xl">
+                  {/* Status Bar */}
+                  <div className="flex items-center justify-between text-xs p-2 rounded-xl bg-white border border-[#E1E5DF]">
+                    <span className="text-[#5B6470]">
+                      المطلوب: <b className="text-[#14181F]">{formatMoney(amountToPayPiasters)}</b> · تم توزيع: <b className="text-[#14181F]">{formatMoney(totalSplitPiasters)}</b>
+                    </span>
+                    {Math.abs(splitRemainingPiasters) <= 10 ? (
+                      <span className="text-emerald-700 font-bold flex items-center gap-1 bg-emerald-50 px-2 py-0.5 rounded-lg border border-emerald-200">
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        <span>مستوفى بالكامل</span>
+                      </span>
+                    ) : splitRemainingPiasters > 0 ? (
+                      <span className="text-amber-700 font-bold flex items-center gap-1 bg-amber-50 px-2 py-0.5 rounded-lg border border-amber-200">
+                        <span>متبقي: {formatMoney(splitRemainingPiasters)}</span>
+                      </span>
+                    ) : (
+                      <span className="text-red-700 font-bold flex items-center gap-1 bg-red-50 px-2 py-0.5 rounded-lg border border-red-200">
+                        <span>زيادة: {formatMoney(-splitRemainingPiasters)}</span>
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Split Inputs Grid */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                    {/* 1. Cash */}
+                    <div className="bg-white p-2 rounded-xl border border-[#E1E5DF] space-y-1">
+                      <div className="flex items-center justify-between font-bold text-[#14181F]">
+                        <span className="flex items-center gap-1">
+                          <Banknote className="h-3.5 w-3.5" />
+                          <span>كاش (ج.م)</span>
+                        </span>
+                        {splitRemainingPiasters > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => fillRemaining(setSplitCashStr, splitCashStr)}
+                            className="text-[10px] text-emerald-700 hover:underline"
+                          >
+                            + المتبقي
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        type="number"
+                        step="any"
+                        placeholder="0.00"
+                        value={splitCashStr}
+                        onChange={(e) => setSplitCashStr(e.target.value)}
+                        className="w-full px-2.5 py-1.5 bg-[#F2F4F1] border border-[#E1E5DF] rounded-lg font-mono font-bold text-xs outline-none focus:bg-white focus:border-[#14181F]"
+                      />
+                    </div>
+
+                    {/* 2. InstaPay */}
+                    <div className="bg-white p-2 rounded-xl border border-[#E1E5DF] space-y-1">
+                      <div className="flex items-center justify-between font-bold text-[#14181F]">
+                        <span className="flex items-center gap-1">
+                          <Smartphone className="h-3.5 w-3.5" />
+                          <span>إنستاباي (ج.م)</span>
+                        </span>
+                        {splitRemainingPiasters > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => fillRemaining(setSplitInstapayStr, splitInstapayStr)}
+                            className="text-[10px] text-emerald-700 hover:underline"
+                          >
+                            + المتبقي
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        type="number"
+                        step="any"
+                        placeholder="0.00"
+                        value={splitInstapayStr}
+                        onChange={(e) => setSplitInstapayStr(e.target.value)}
+                        className="w-full px-2.5 py-1.5 bg-[#F2F4F1] border border-[#E1E5DF] rounded-lg font-mono font-bold text-xs outline-none focus:bg-white focus:border-[#14181F]"
+                      />
+                      <input
+                        type="text"
+                        placeholder="مرجع إنستاباي (اختياري)..."
+                        value={splitInstapayRef}
+                        onChange={(e) => setSplitInstapayRef(e.target.value)}
+                        className="w-full px-2 py-1 bg-white border border-[#E1E5DF] rounded text-[11px] outline-none"
+                      />
+                    </div>
+
+                    {/* 3. Vodafone Cash / Electronic Wallet */}
+                    <div className="bg-white p-2 rounded-xl border border-[#E1E5DF] space-y-1">
+                      <div className="flex items-center justify-between font-bold text-[#14181F]">
+                        <span className="flex items-center gap-1">
+                          <WalletIcon className="h-3.5 w-3.5" />
+                          <span>محفظة فودافون كاش (ج.م)</span>
+                        </span>
+                        {splitRemainingPiasters > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => fillRemaining(setSplitVodafoneStr, splitVodafoneStr)}
+                            className="text-[10px] text-emerald-700 hover:underline"
+                          >
+                            + المتبقي
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        type="number"
+                        step="any"
+                        placeholder="0.00"
+                        value={splitVodafoneStr}
+                        onChange={(e) => setSplitVodafoneStr(e.target.value)}
+                        className="w-full px-2.5 py-1.5 bg-[#F2F4F1] border border-[#E1E5DF] rounded-lg font-mono font-bold text-xs outline-none focus:bg-white focus:border-[#14181F]"
+                      />
+                      <input
+                        type="text"
+                        placeholder="رقم المحفظة / المرجع (اختياري)..."
+                        value={splitVodafoneRef}
+                        onChange={(e) => setSplitVodafoneRef(e.target.value)}
+                        className="w-full px-2 py-1 bg-white border border-[#E1E5DF] rounded text-[11px] outline-none"
+                      />
+                    </div>
+
+                    {/* 4. Card / Visa */}
+                    <div className="bg-white p-2 rounded-xl border border-[#E1E5DF] space-y-1">
+                      <div className="flex items-center justify-between font-bold text-[#14181F]">
+                        <span className="flex items-center gap-1">
+                          <CreditCard className="h-3.5 w-3.5" />
+                          <span>فيزا / بطاقة (ج.م)</span>
+                        </span>
+                        {splitRemainingPiasters > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => fillRemaining(setSplitCardStr, splitCardStr)}
+                            className="text-[10px] text-emerald-700 hover:underline"
+                          >
+                            + المتبقي
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        type="number"
+                        step="any"
+                        placeholder="0.00"
+                        value={splitCardStr}
+                        onChange={(e) => setSplitCardStr(e.target.value)}
+                        className="w-full px-2.5 py-1.5 bg-[#F2F4F1] border border-[#E1E5DF] rounded-lg font-mono font-bold text-xs outline-none focus:bg-white focus:border-[#14181F]"
+                      />
+                    </div>
+
+                    {/* 5. Internal Member Wallet */}
+                    {walletBalance > 0 && (
+                      <div className="bg-white p-2 rounded-xl border border-[#E1E5DF] space-y-1 sm:col-span-2">
+                        <div className="flex items-center justify-between font-bold text-[#14181F]">
+                          <span className="flex items-center gap-1">
+                            <WalletIcon className="h-3.5 w-3.5 text-emerald-600" />
+                            <span>خصم من رصيد محفظة العضو (المتاح: {formatMoney(walletBalance)})</span>
+                          </span>
+                          {splitRemainingPiasters > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const currentPiasters = toMinor(parseFloat(splitWalletStr) || 0);
+                                const available = Math.min(walletBalance, splitRemainingPiasters + currentPiasters);
+                                setSplitWalletStr((available / 100).toFixed(2).replace(/\.00$/, ""));
+                              }}
+                              className="text-[10px] text-emerald-700 hover:underline"
+                            >
+                              + أقصى متاح
+                            </button>
+                          )}
+                        </div>
+                        <input
+                          type="number"
+                          step="any"
+                          max={walletBalance / 100}
+                          placeholder="0.00"
+                          value={splitWalletStr}
+                          onChange={(e) => setSplitWalletStr(e.target.value)}
+                          className="w-full px-2.5 py-1.5 bg-[#F2F4F1] border border-[#E1E5DF] rounded-lg font-mono font-bold text-xs outline-none focus:bg-white focus:border-[#14181F]"
+                        />
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
@@ -516,7 +967,7 @@ export function QuickSubscribeDialog({
           {onOpenPos && (
             <button
               type="button"
-              onClick={() => onOpenPos(member.id)}
+              onClick={() => onOpenPos(activeMember.id)}
               className="text-xs text-[#5B6470] hover:text-[#14181F] font-bold flex items-center gap-1 cursor-pointer"
             >
               <ExternalLink className="h-3.5 w-3.5" />
@@ -540,16 +991,19 @@ export function QuickSubscribeDialog({
           </div>
         </div>
       </form>
+      )}
 
       {/* Fitness Profile Intake Modal for First-time Subscriber */}
-      <FitnessProfileIntakeDialog
-        isOpen={isIntakeModalOpen}
-        onClose={() => setIsIntakeModalOpen(false)}
-        member={member as any}
-        planName={selectedPlan?.name}
-        coaches={coaches}
-        onConfirm={handleConfirmIntakeAndSubscribe}
-      />
+      {activeMember && (
+        <FitnessProfileIntakeDialog
+          isOpen={isIntakeModalOpen}
+          onClose={() => setIsIntakeModalOpen(false)}
+          member={activeMember as any}
+          planName={selectedPlan?.name}
+          coaches={coaches}
+          onConfirm={handleConfirmIntakeAndSubscribe}
+        />
+      )}
     </Dialog>
   );
 }

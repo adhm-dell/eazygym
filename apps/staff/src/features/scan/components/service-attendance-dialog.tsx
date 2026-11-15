@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { scanApi } from "../api";
 import { membersApi } from "../../members/api";
+import { useShift } from "../../../lib/shift-context";
 
 interface ServiceAttendanceDialogProps {
   isOpen: boolean;
@@ -47,6 +48,7 @@ export function ServiceAttendanceDialog({
   onSuccess,
 }: ServiceAttendanceDialogProps) {
   const { toast } = useToast();
+  const { shift: currentShift, openShiftModal } = useShift();
 
   const [activeTab, setActiveTab] = useState<"services" | "invitations">(initialTab);
   const [selectedMember, setSelectedMember] = useState<{
@@ -216,6 +218,15 @@ export function ServiceAttendanceDialog({
     serviceName: string,
     subscriptionId?: string | null
   ) => {
+    if (!currentShift || currentShift.status !== "OPEN") {
+      toast({
+        title: "الوردية مغلقة",
+        description: "يجب فتح وردية الكاشير أولاً لتسجيل الخدمات والدعوات",
+        variant: "warning",
+      });
+      openShiftModal();
+      return;
+    }
     if (!selectedMember) return;
     try {
       setIsSubmittingService(true);
@@ -247,6 +258,15 @@ export function ServiceAttendanceDialog({
 
   // Handle recording visitor invitation
   const handleRecordInvitation = async () => {
+    if (!currentShift || currentShift.status !== "OPEN") {
+      toast({
+        title: "الوردية مغلقة",
+        description: "يجب فتح وردية الكاشير أولاً لتسجيل الخدمات والدعوات",
+        variant: "warning",
+      });
+      openShiftModal();
+      return;
+    }
     if (!selectedMember) return;
 
     let payload: any = {

@@ -599,10 +599,11 @@ export interface CollectPaymentDto {
 export interface CreateVoucherDto {
   type: VoucherType;
   memberId?: string | null;
-  method: "CASH" | "INSTAPAY" | "CARD";
+  method: "CASH" | "INSTAPAY" | "CARD" | "WALLET";
   amount: Minor;
   reason: string;
   creditToWallet?: boolean;
+  reference?: string | null;
 }
 
 export interface InvoiceDetail extends Invoice {
