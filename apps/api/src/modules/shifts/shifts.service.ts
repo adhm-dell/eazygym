@@ -89,7 +89,6 @@ export class ShiftsService {
       status: shift.status,
       openedAt: shift.openedAt,
       closedAt: shift.closedAt,
-      openingCash: decimalToPiasters(shift.openingCash),
       staff: shift.staff,
       ...summary,
     };
@@ -156,10 +155,47 @@ export class ShiftsService {
       0
     );
 
-    // 4. Invoices count
-    const invoicesCount = await this.prisma.invoice.count({
-      where: { shiftId: shift.id },
+    // 4. Invoices and sales breakdown by kind
+    const invoices = await this.prisma.invoice.findMany({
+      where: {
+        shiftId: shift.id,
+        voidedAt: null,
+      },
+      include: {
+        items: true,
+      },
     });
+
+    const invoicesCount = invoices.length;
+    let invoicesTotal = 0;
+    let discountsTotal = 0;
+    const salesByKind = {
+      subscriptions: 0,
+      services: 0,
+      products: 0,
+    };
+
+    for (const inv of invoices) {
+      invoicesTotal += decimalToPiasters(inv.total);
+      discountsTotal += decimalToPiasters(inv.discount);
+      for (const item of inv.items) {
+        const itemAmt = decimalToPiasters(item.total);
+        if (item.kind === "SUBSCRIPTION") {
+          salesByKind.subscriptions += itemAmt;
+        } else if (item.kind === "SERVICE") {
+          salesByKind.services += itemAmt;
+        } else if (item.kind === "PRODUCT") {
+          salesByKind.products += itemAmt;
+        }
+      }
+    }
+
+    let walletCreditsCreated = 0;
+    for (const v of vouchers) {
+      if ((v as any).creditToWallet) {
+        walletCreditsCreated += decimalToPiasters(v.amount);
+      }
+    }
 
     const openingCash = decimalToPiasters(shift.openingCash);
 
@@ -175,15 +211,20 @@ export class ShiftsService {
 
     return {
       totals,
+      openingCash,
       expectedCash: expected,
       cashPayments,
       cardPayments,
       instapayPayments,
       walletPayments,
+      walletCreditsCreated,
       cashReceiptVouchers,
       cashDisbursementVouchers,
       expensesFromDrawer,
       invoicesCount,
+      invoicesTotal,
+      discountsTotal,
+      salesByKind,
     };
   }
 

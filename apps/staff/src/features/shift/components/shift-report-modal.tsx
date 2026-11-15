@@ -28,6 +28,24 @@ export function ShiftReportModal({
   const variance = report.variance ?? null;
   const isCounted = report.countedCash !== null && report.countedCash !== undefined;
 
+  const openingCash = report.openingCash ?? (report as any).totals?.openingCash ?? shift.openingCash ?? 0;
+  const cashPayments = report.cashPayments ?? 0;
+  const cashReceiptVouchers = report.cashReceiptVouchers ?? 0;
+  const expensesFromDrawer = report.expensesFromDrawer ?? 0;
+  const cashDisbursementVouchers = report.cashDisbursementVouchers ?? 0;
+  const expectedCash = report.expectedCash ?? 0;
+  const instapayPayments = report.instapayPayments ?? 0;
+  const cardPayments = report.cardPayments ?? 0;
+  const walletPayments = report.walletPayments ?? 0;
+  const invoicesCount = report.invoicesCount ?? 0;
+  const invoicesTotal = report.invoicesTotal ?? 0;
+
+  const salesByKind = report.salesByKind || {
+    subscriptions: 0,
+    services: 0,
+    products: 0,
+  };
+
   return (
     <Dialog
       isOpen={isOpen}
@@ -114,23 +132,23 @@ export function ShiftReportModal({
               <div className="font-bold text-[13px] mb-1">حركة الخزينة النقدية:</div>
               <div className="flex justify-between">
                 <span>العهدة الافتتاحية:</span>
-                <span>{formatMoney(report.openingCash)}</span>
+                <span>{formatMoney(openingCash)}</span>
               </div>
               <div className="flex justify-between text-emerald-800">
                 <span>(+) مبيعات نقدية:</span>
-                <span>+{formatMoney(report.cashPayments)}</span>
+                <span>+{formatMoney(cashPayments)}</span>
               </div>
               <div className="flex justify-between text-emerald-800">
                 <span>(+) سندات قبض نقدية:</span>
-                <span>+{formatMoney(report.cashReceiptVouchers)}</span>
+                <span>+{formatMoney(cashReceiptVouchers)}</span>
               </div>
               <div className="flex justify-between text-red-700">
                 <span>(-) مصروفات من الخزينة:</span>
-                <span>-{formatMoney(report.expensesFromDrawer)}</span>
+                <span>-{formatMoney(expensesFromDrawer)}</span>
               </div>
               <div className="flex justify-between text-red-700">
                 <span>(-) سندات صرف نقدية:</span>
-                <span>-{formatMoney(report.cashDisbursementVouchers)}</span>
+                <span>-{formatMoney(cashDisbursementVouchers)}</span>
               </div>
             </div>
 
@@ -140,7 +158,7 @@ export function ShiftReportModal({
             <div className="text-start space-y-1 text-[12px] font-bold">
               <div className="flex justify-between text-[14px]">
                 <span>الكاش المتوقع بالدرج:</span>
-                <span className="font-mono">{formatMoney(report.expectedCash)}</span>
+                <span className="font-mono">{formatMoney(expectedCash)}</span>
               </div>
               <div className="flex justify-between text-[14px]">
                 <span>الكاش الفعلي بعد الجرد:</span>
@@ -183,19 +201,19 @@ export function ShiftReportModal({
               <div className="flex justify-between">
                 <span>إنستاباي (Instapay):</span>
                 <span className="font-mono font-bold">
-                  {formatMoney(report.instapayPayments)}
+                  {formatMoney(instapayPayments)}
                 </span>
               </div>
               <div className="flex justify-between">
                 <span>بطاقات بنكية (Visa/Mastercard):</span>
                 <span className="font-mono font-bold">
-                  {formatMoney(report.cardPayments)}
+                  {formatMoney(cardPayments)}
                 </span>
               </div>
               <div className="flex justify-between">
                 <span>خصم من المحفظة:</span>
                 <span className="font-mono font-bold">
-                  {formatMoney(report.walletPayments)}
+                  {formatMoney(walletPayments)}
                 </span>
               </div>
             </div>
@@ -297,42 +315,42 @@ export function ShiftReportModal({
                     <td className="p-2.5 font-bold">العهدة الافتتاحية المسجلة</td>
                     <td className="p-2.5 text-[#5B6470]">رصيد بداية</td>
                     <td className="p-2.5 text-end font-mono font-bold">
-                      {formatMoney(report.openingCash)}
+                      {formatMoney(openingCash)}
                     </td>
                   </tr>
                   <tr>
                     <td className="p-2.5 font-bold">مبيعات الفواتير النقدية (Cash Sales)</td>
                     <td className="p-2.5 text-emerald-700">وارد نقدي (+)</td>
                     <td className="p-2.5 text-end font-mono font-bold text-emerald-800">
-                      +{formatMoney(report.cashPayments)}
+                      +{formatMoney(cashPayments)}
                     </td>
                   </tr>
                   <tr>
                     <td className="p-2.5 font-bold">سندات قبض نقدية للخزينة</td>
                     <td className="p-2.5 text-emerald-700">وارد نقدي (+)</td>
                     <td className="p-2.5 text-end font-mono font-bold text-emerald-800">
-                      +{formatMoney(report.cashReceiptVouchers)}
+                      +{formatMoney(cashReceiptVouchers)}
                     </td>
                   </tr>
                   <tr>
                     <td className="p-2.5 font-bold">مصروفات تشغيلية مدفوعة من الخزينة</td>
                     <td className="p-2.5 text-red-700">منصرف نقدي (-)</td>
                     <td className="p-2.5 text-end font-mono font-bold text-red-700">
-                      -{formatMoney(report.expensesFromDrawer)}
+                      -{formatMoney(expensesFromDrawer)}
                     </td>
                   </tr>
                   <tr>
                     <td className="p-2.5 font-bold">سندات صرف نقدية من الخزينة</td>
                     <td className="p-2.5 text-red-700">منصرف نقدي (-)</td>
                     <td className="p-2.5 text-end font-mono font-bold text-red-700">
-                      -{formatMoney(report.cashDisbursementVouchers)}
+                      -{formatMoney(cashDisbursementVouchers)}
                     </td>
                   </tr>
                   <tr className="bg-[#F2F4F1]/60 font-bold text-[13px]">
                     <td className="p-2.5">إجمالي الكاش المتوقع بالدرج (Expected Cash)</td>
                     <td className="p-2.5 text-[#14181F]">صافي الدرج</td>
                     <td className="p-2.5 text-end font-mono text-[#14181F]">
-                      {formatMoney(report.expectedCash)}
+                      {formatMoney(expectedCash)}
                     </td>
                   </tr>
                   <tr className="bg-white font-bold text-[13px]">
@@ -379,23 +397,23 @@ export function ShiftReportModal({
                 <div className="space-y-1.5 text-[12px]">
                   <div className="flex justify-between">
                     <span className="text-[#5B6470]">إنستاباي (Instapay):</span>
-                    <b className="font-mono">{formatMoney(report.instapayPayments)}</b>
+                    <b className="font-mono">{formatMoney(instapayPayments)}</b>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-[#5B6470]">بطاقات فيزا / ماستركارد:</span>
-                    <b className="font-mono">{formatMoney(report.cardPayments)}</b>
+                    <b className="font-mono">{formatMoney(cardPayments)}</b>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-[#5B6470]">استخدام رصيد المحفظة:</span>
-                    <b className="font-mono">{formatMoney(report.walletPayments)}</b>
+                    <b className="font-mono">{formatMoney(walletPayments)}</b>
                   </div>
                   <div className="flex justify-between border-t border-[#E1E5DF] pt-1">
                     <span className="font-bold">إجمالي المبيعات الإلكترونية:</span>
                     <b className="font-mono text-blue-900">
                       {formatMoney(
-                        report.instapayPayments +
-                          report.cardPayments +
-                          report.walletPayments
+                        instapayPayments +
+                          cardPayments +
+                          walletPayments
                       )}
                     </b>
                   </div>
@@ -409,20 +427,20 @@ export function ShiftReportModal({
                 <div className="space-y-1.5 text-[12px]">
                   <div className="flex justify-between">
                     <span className="text-[#5B6470]">اشتراكات الجيم والـ PT:</span>
-                    <b className="font-mono">{formatMoney(report.salesByKind.subscriptions)}</b>
+                    <b className="font-mono">{formatMoney(salesByKind.subscriptions || 0)}</b>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-[#5B6470]">الخدمات الفردية:</span>
-                    <b className="font-mono">{formatMoney(report.salesByKind.services)}</b>
+                    <b className="font-mono">{formatMoney(salesByKind.services || 0)}</b>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-[#5B6470]">منتجات البار والمشروبات:</span>
-                    <b className="font-mono">{formatMoney(report.salesByKind.products)}</b>
+                    <b className="font-mono">{formatMoney(salesByKind.products || 0)}</b>
                   </div>
                   <div className="flex justify-between border-t border-[#E1E5DF] pt-1">
                     <span className="font-bold">إجمالي الفواتير الصادرة:</span>
                     <b className="font-mono text-[#14181F]">
-                      {report.invoicesCount} فواتير · {formatMoney(report.invoicesTotal)}
+                      {invoicesCount} فواتير · {formatMoney(invoicesTotal)}
                     </b>
                   </div>
                 </div>
