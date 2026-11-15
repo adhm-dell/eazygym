@@ -30,7 +30,7 @@ export class ExpensesController {
     @CurrentUser() user: any,
     @Body(new ZodValidationPipe(CreateExpenseSchema)) body: CreateExpenseDto
   ) {
-    return this.expensesService.createExpense(user.gymId, user.sub, body);
+    return this.expensesService.createExpense(user.gymId, user.sub, user.role, body);
   }
 
   @Get()

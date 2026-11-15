@@ -350,5 +350,48 @@ describe("B06 Shifts & Expenses Acceptance Tests", () => {
     expect(foundInSettled.isSettled).toBe(true);
     expect(foundInSettled.status).toBe("CLOSED");
   });
+
+  it("8. Reception Drawer Restriction: Reception cannot record non-drawer expenses or spend more than drawer cash", async () => {
+    // Reception opens shift with 200.00 EGP (20,000 piasters)
+    await request(server)
+      .post("/api/v1/shifts/open")
+      .set("Authorization", `Bearer ${receptionToken}`)
+      .send({ openingCash: 20000 });
+
+    // Attempt 1: Reception tries to record non-drawer expense -> 403 RECEPTION_DRAWER_ONLY
+    const nonDrawerRes = await request(server)
+      .post("/api/v1/expenses")
+      .set("Authorization", `Bearer ${receptionToken}`)
+      .send({
+        category: "أخرى",
+        amount: 5000,
+        paidFromDrawer: false,
+      });
+    expect(nonDrawerRes.status).toBe(403);
+    expect(nonDrawerRes.body.code).toBe("RECEPTION_DRAWER_ONLY");
+
+    // Attempt 2: Reception tries to spend 250.00 EGP when drawer has 200.00 EGP -> 422 INSUFFICIENT_DRAWER_CASH
+    const overspendRes = await request(server)
+      .post("/api/v1/expenses")
+      .set("Authorization", `Bearer ${receptionToken}`)
+      .send({
+        category: "نظافة وضيافة",
+        amount: 25000,
+        paidFromDrawer: true,
+      });
+    expect(overspendRes.status).toBe(422);
+    expect(overspendRes.body.code).toBe("INSUFFICIENT_DRAWER_CASH");
+
+    // Attempt 3: Reception spends 50.00 EGP within drawer limit -> Success 201
+    const validExpense = await request(server)
+      .post("/api/v1/expenses")
+      .set("Authorization", `Bearer ${receptionToken}`)
+      .send({
+        category: "نظافة وضيافة",
+        amount: 5000,
+        paidFromDrawer: true,
+      });
+    expect(validExpense.status).toBe(201);
+  });
 });
 
