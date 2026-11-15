@@ -11,7 +11,6 @@ import {
   CalendarDays,
   Clock,
   DollarSign,
-  Palette,
   Sparkles,
   Dumbbell,
   ShieldAlert,
@@ -54,9 +53,6 @@ const allNavItems: NavItem[] = [
   { href: "/staff", label: "الموظفين", icon: UserCheck, roles: ["GYM_ADMIN"] },
   { href: "/settings", label: "الإعدادات", icon: Settings, roles: ["GYM_ADMIN"] },
   { href: "/platform", label: "إدارة المنصة", icon: Globe, roles: ["SUPER_ADMIN"] },
-  ...(process.env.NODE_ENV !== "production"
-    ? [{ href: "/design", label: "دليل التصميم", icon: Palette, roles: ["RECEPTION", "BAR_CASHIER", "GYM_ADMIN"] }]
-    : []),
 ];
 
 function SidebarUserFooter() {
