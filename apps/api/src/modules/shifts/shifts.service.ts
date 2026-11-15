@@ -3,6 +3,7 @@ import {
   NotFoundException,
   UnprocessableEntityException,
   ForbiddenException,
+  BadRequestException,
 } from "@nestjs/common";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
@@ -17,7 +18,46 @@ import type {
   OpenShiftDto,
   CloseShiftDto,
   CloseAllShiftsDto,
+  AdminSettleShiftsDto,
 } from "@gym/contracts";
+
+function parseShiftSettlement(note: string | null) {
+  if (!note) {
+    return {
+      isSettled: false,
+      settledAt: null,
+      settledById: null,
+      settledByName: null,
+      settledNote: null,
+    };
+  }
+
+  // Match [ADMIN_SETTLED|adminId|isoDate|adminName] or legacy [ADMIN_SETTLED:adminId:isoDate...]
+  let match = note.match(/\[ADMIN_SETTLED\|([^|]+)\|([^|]+)(?:\|([^|\]]+))?\]/);
+  if (!match) {
+    match = note.match(/\[ADMIN_SETTLED:([^:]+):(\d{4}-\d{2}-\d{2}T[^:]+:[^:]+:[^:]+Z?)(?::([^\]]+))?\]/);
+  }
+
+  if (!match) {
+    return {
+      isSettled: false,
+      settledAt: null,
+      settledById: null,
+      settledByName: null,
+      settledNote: null,
+    };
+  }
+
+  const cleanNote = note.replace(/\[ADMIN_SETTLED[|:][^\]]+\]\s*/g, "").trim();
+
+  return {
+    isSettled: true,
+    settledById: match[1],
+    settledAt: match[2],
+    settledByName: match[3] || null,
+    settledNote: cleanNote || null,
+  };
+}
 
 @Injectable()
 export class ShiftsService {
@@ -363,6 +403,7 @@ export class ShiftsService {
       staffId?: string;
       status?: string;
       hasVariance?: string;
+      settled?: string;
     }
   ) {
     const shifts = await this.prisma.shift.findMany({
@@ -374,17 +415,241 @@ export class ShiftsService {
       },
       include: {
         staff: { select: { id: true, name: true, role: true } },
+        closedBy: { select: { id: true, name: true, role: true } },
       },
       orderBy: { openedAt: "desc" },
     });
 
-    return shifts.map((s) => ({
-      ...s,
-      openingCash: decimalToPiasters(s.openingCash),
-      expectedCash: s.expectedCash !== null ? decimalToPiasters(s.expectedCash) : null,
-      countedCash: s.countedCash !== null ? decimalToPiasters(s.countedCash) : null,
-      variance: s.variance !== null ? decimalToPiasters(s.variance) : null,
-    }));
+    let mapped = shifts.map((s) => {
+      const settlement = parseShiftSettlement(s.note);
+      return {
+        ...s,
+        openingCash: decimalToPiasters(s.openingCash),
+        expectedCash: s.expectedCash !== null ? decimalToPiasters(s.expectedCash) : null,
+        countedCash: s.countedCash !== null ? decimalToPiasters(s.countedCash) : null,
+        variance: s.variance !== null ? decimalToPiasters(s.variance) : null,
+        ...settlement,
+      };
+    });
+
+    if (query.settled === "false") {
+      mapped = mapped.filter((s) => !s.isSettled);
+    } else if (query.settled === "true") {
+      mapped = mapped.filter((s) => s.isSettled);
+    }
+
+    return mapped;
+  }
+
+  async adminPreviewSettlement(gymId: string, shiftIds: string[]) {
+    if (!shiftIds || shiftIds.length === 0) {
+      return {
+        shifts: [],
+        totals: {
+          shiftsCount: 0,
+          totalOpeningCash: 0,
+          totalCashPayments: 0,
+          totalCashReceiptVouchers: 0,
+          totalExpensesFromDrawer: 0,
+          totalCashDisbursementVouchers: 0,
+          totalExpectedCash: 0,
+          totalCountedCash: 0,
+          totalVariance: 0,
+          totalInstapay: 0,
+          totalCard: 0,
+          totalWallet: 0,
+          totalElectronic: 0,
+          invoicesCount: 0,
+        },
+      };
+    }
+
+    const shifts = await this.prisma.shift.findMany({
+      where: { id: { in: shiftIds }, gymId },
+      include: {
+        staff: { select: { id: true, name: true, role: true } },
+        closedBy: { select: { id: true, name: true, role: true } },
+      },
+      orderBy: { openedAt: "asc" },
+    });
+
+    const shiftDetails = [];
+    let totalOpeningCash = 0;
+    let totalCashPayments = 0;
+    let totalCashReceiptVouchers = 0;
+    let totalExpensesFromDrawer = 0;
+    let totalCashDisbursementVouchers = 0;
+    let totalExpectedCash = 0;
+    let totalCountedCash = 0;
+    let totalInstapay = 0;
+    let totalCard = 0;
+    let totalWallet = 0;
+    let invoicesCount = 0;
+
+    for (const shift of shifts) {
+      const summary = await this.calculateShiftSummary(shift);
+      const expected = summary.expectedCash;
+      const counted = shift.countedCash !== null ? decimalToPiasters(shift.countedCash) : expected;
+      const variance = shiftVariance(expected, counted);
+
+      totalOpeningCash += summary.openingCash;
+      totalCashPayments += summary.cashPayments;
+      totalCashReceiptVouchers += summary.cashReceiptVouchers;
+      totalExpensesFromDrawer += summary.expensesFromDrawer;
+      totalCashDisbursementVouchers += summary.cashDisbursementVouchers;
+      totalExpectedCash += expected;
+      totalCountedCash += counted;
+      totalInstapay += summary.instapayPayments;
+      totalCard += summary.cardPayments;
+      totalWallet += summary.walletPayments;
+      invoicesCount += summary.invoicesCount;
+
+      const settlement = parseShiftSettlement(shift.note);
+
+      shiftDetails.push({
+        id: shift.id,
+        staff: shift.staff,
+        status: shift.status,
+        openedAt: shift.openedAt,
+        closedAt: shift.closedAt,
+        openingCash: summary.openingCash,
+        cashPayments: summary.cashPayments,
+        cashReceiptVouchers: summary.cashReceiptVouchers,
+        expensesFromDrawer: summary.expensesFromDrawer,
+        cashDisbursementVouchers: summary.cashDisbursementVouchers,
+        expectedCash: expected,
+        countedCash: counted,
+        variance,
+        instapayPayments: summary.instapayPayments,
+        cardPayments: summary.cardPayments,
+        walletPayments: summary.walletPayments,
+        invoicesCount: summary.invoicesCount,
+        note: shift.note,
+        ...settlement,
+      });
+    }
+
+    return {
+      shifts: shiftDetails,
+      totals: {
+        shiftsCount: shiftDetails.length,
+        totalOpeningCash,
+        totalCashPayments,
+        totalCashReceiptVouchers,
+        totalExpensesFromDrawer,
+        totalCashDisbursementVouchers,
+        totalExpectedCash,
+        totalCountedCash,
+        totalVariance: totalCountedCash - totalExpectedCash,
+        totalInstapay,
+        totalCard,
+        totalWallet,
+        totalElectronic: totalInstapay + totalCard + totalWallet,
+        invoicesCount,
+      },
+    };
+  }
+
+  async adminSettleShifts(gymId: string, actorId: string, dto: AdminSettleShiftsDto) {
+    if (!dto.shiftIds || dto.shiftIds.length === 0) {
+      throw new BadRequestException("يرجى اختيار وردية واحدة على الأقل للاستلام والتسوية");
+    }
+
+    const actor = await this.prisma.staff.findUnique({
+      where: { id: actorId },
+      select: { id: true, name: true, role: true },
+    });
+    const actorName = actor?.name || "الإدارة";
+    const now = new Date();
+    const nowIso = now.toISOString();
+
+    const shifts = await this.prisma.shift.findMany({
+      where: { id: { in: dto.shiftIds }, gymId },
+      include: {
+        staff: { select: { id: true, name: true } },
+      },
+    });
+
+    if (shifts.length === 0) {
+      throw new BadRequestException("لم يتم العثور على أي من الورديات المحددة");
+    }
+
+    const settledShifts = [];
+    let totalExpected = 0;
+    let totalCounted = 0;
+
+    for (const shift of shifts) {
+      const summary = await this.calculateShiftSummary(shift);
+      const expected = summary.expectedCash;
+      totalExpected += expected;
+
+      // If shift has a counted cash, respect it; otherwise expected
+      const counted = shift.countedCash !== null ? decimalToPiasters(shift.countedCash) : expected;
+      totalCounted += counted;
+      const variance = shiftVariance(expected, counted);
+
+      const settlementTag = `[ADMIN_SETTLED|${actorId}|${nowIso}|${actorName}]`;
+      const baseNote = shift.note ? shift.note.replace(/\[ADMIN_SETTLED[|:][^\]]+\]\s*/g, "").trim() : "";
+      const updatedNote = `${settlementTag} ${dto.note ? dto.note + " | " : ""}${baseNote ? "ملاحظة سابقة: " + baseNote : "تم الاستلام وتصفير الدرج بواسطة الإدارة"}`;
+
+      const updated = await this.prisma.shift.update({
+        where: { id: shift.id },
+        data: {
+          status: "CLOSED",
+          closedAt: shift.closedAt || now,
+          closedById: shift.closedById || actorId,
+          expectedCash: piastersToDecimal(expected),
+          countedCash: piastersToDecimal(counted),
+          variance: piastersToDecimal(variance),
+          note: updatedNote,
+        },
+      });
+
+      await this.auditService.log({
+        gymId,
+        actorId,
+        action: "SHIFT_ADMIN_SETTLEMENT",
+        entityType: "Shift",
+        entityId: shift.id,
+        after: {
+          settledAt: nowIso,
+          settledById: actorId,
+          settledByName: actorName,
+          note: dto.note,
+          expectedCash: expected,
+          countedCash: counted,
+          variance,
+        },
+      });
+
+      settledShifts.push({
+        id: updated.id,
+        staffName: shift.staff?.name,
+        expectedCash: expected,
+        countedCash: counted,
+        variance,
+        settledAt: nowIso,
+        settledById: actorId,
+        settledByName: actorName,
+      });
+    }
+
+    return {
+      success: true,
+      message: `تم استلام عهدة ${settledShifts.length} وردية وتصفير الدرج بنجاح`,
+      settlement: {
+        settledAt: nowIso,
+        settledById: actorId,
+        settledByName: actorName,
+        shiftsCount: settledShifts.length,
+        shifts: settledShifts,
+        totalExpected,
+        totalCounted,
+        totalVariance: totalCounted - totalExpected,
+        collectedCash: dto.collectedCash ?? totalCounted,
+        note: dto.note || "تم استلام الكاش وتصفير الدرج",
+      },
+    };
   }
 
   async getShiftReport(gymId: string, id: string) {

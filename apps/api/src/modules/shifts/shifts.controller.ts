@@ -21,6 +21,8 @@ import {
   type CloseShiftDto,
   CloseAllShiftsSchema,
   type CloseAllShiftsDto,
+  AdminSettleShiftsSchema,
+  type AdminSettleShiftsDto,
 } from "@gym/contracts";
 
 @Controller("shifts")
@@ -62,15 +64,34 @@ export class ShiftsController {
     return this.shiftsService.closeAllShifts(user.gymId, user.sub, body);
   }
 
+  @Post("admin-settle")
+  @Roles("SUPER_ADMIN", "GYM_ADMIN")
+  async adminSettleShifts(
+    @CurrentUser() user: any,
+    @Body(new ZodValidationPipe(AdminSettleShiftsSchema)) body: AdminSettleShiftsDto
+  ) {
+    return this.shiftsService.adminSettleShifts(user.gymId, user.sub, body);
+  }
+
+  @Post("admin-preview-settlement")
+  @Roles("SUPER_ADMIN", "GYM_ADMIN")
+  async adminPreviewSettlement(
+    @CurrentUser() user: any,
+    @Body() body: { shiftIds: string[] }
+  ) {
+    return this.shiftsService.adminPreviewSettlement(user.gymId, body?.shiftIds || []);
+  }
+
   @Get()
   @Roles("SUPER_ADMIN", "GYM_ADMIN")
   async listShifts(
     @CurrentUser() user: any,
     @Query("staffId") staffId?: string,
     @Query("status") status?: string,
-    @Query("hasVariance") hasVariance?: string
+    @Query("hasVariance") hasVariance?: string,
+    @Query("settled") settled?: string
   ) {
-    return this.shiftsService.listShifts(user.gymId, { staffId, status, hasVariance });
+    return this.shiftsService.listShifts(user.gymId, { staffId, status, hasVariance, settled });
   }
 
   @Get(":id/report")

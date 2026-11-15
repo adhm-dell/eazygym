@@ -3,11 +3,21 @@ import type { CreateExpenseDto, ShiftStatus } from "@gym/contracts";
 
 export const shiftApi = {
   getCurrentShift: () => http.get<any>("/shifts/current").catch(() => null),
-  listShifts: (_filters?: { staffId?: string; status?: ShiftStatus; hasVariance?: boolean }) => {
-    return http.get<any[]>("/shifts");
+  listShifts: (filters?: { staffId?: string; status?: ShiftStatus; hasVariance?: boolean; settled?: boolean }) => {
+    const params = new URLSearchParams();
+    if (filters?.staffId) params.set("staffId", filters.staffId);
+    if (filters?.status) params.set("status", filters.status);
+    if (filters?.hasVariance !== undefined) params.set("hasVariance", String(filters.hasVariance));
+    if (filters?.settled !== undefined) params.set("settled", String(filters.settled));
+    const qs = params.toString();
+    return http.get<any[]>(`/shifts${qs ? `?${qs}` : ""}`);
   },
   getShiftById: (id: string) => http.get<any>(`/shifts/${id}`),
   getShiftReport: (id: string) => http.get<any>(`/shifts/${id}/report`).catch(() => null),
+  adminPreviewSettlement: (shiftIds: string[]) =>
+    http.post<any>("/shifts/admin-preview-settlement", { shiftIds }),
+  adminSettleShifts: (dto: { shiftIds: string[]; collectedCash?: number; note?: string }) =>
+    http.post<any>("/shifts/admin-settle", dto),
   openShift: (_staffId: string, openingCash: number) =>
     http.post<any>("/shifts/open", { openingCash }),
   closeShift: (

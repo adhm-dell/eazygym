@@ -305,5 +305,50 @@ describe("B06 Shifts & Expenses Acceptance Tests", () => {
       .set("Authorization", `Bearer ${barToken}`);
     expect(live2.body.expectedCash).toBe(30000);
   });
+
+  it("7. Admin Settlement: Admin settles selected shifts, drawer is reset, and settled shifts do not appear in unsettled list", async () => {
+    // Current bar shift is open from test 6
+    const curRes = await request(server)
+      .get("/api/v1/shifts/current")
+      .set("Authorization", `Bearer ${barToken}`);
+    const shiftId = curRes.body.id;
+
+    // Check preview endpoint
+    const previewRes = await request(server)
+      .post("/api/v1/shifts/admin-preview-settlement")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ shiftIds: [shiftId] });
+    expect(previewRes.status).toBe(201);
+    expect(previewRes.body.totals.shiftsCount).toBe(1);
+    expect(previewRes.body.totals.totalExpectedCash).toBe(30000);
+
+    // Admin settles and clears drawer
+    const settleRes = await request(server)
+      .post("/api/v1/shifts/admin-settle")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        shiftIds: [shiftId],
+        note: "استلام نقدية عهدة البار وتصفير الدرج",
+      });
+
+    expect(settleRes.status).toBe(201);
+    expect(settleRes.body.success).toBe(true);
+    expect(settleRes.body.settlement.shiftsCount).toBe(1);
+
+    // Verify shift is now closed and marked settled
+    const listUnsettled = await request(server)
+      .get("/api/v1/shifts?settled=false")
+      .set("Authorization", `Bearer ${adminToken}`);
+    const foundInUnsettled = listUnsettled.body.find((s: any) => s.id === shiftId);
+    expect(foundInUnsettled).toBeUndefined(); // MUST NOT APPEAR AGAIN IN UNSETTLED LIST!
+
+    const listSettled = await request(server)
+      .get("/api/v1/shifts?settled=true")
+      .set("Authorization", `Bearer ${adminToken}`);
+    const foundInSettled = listSettled.body.find((s: any) => s.id === shiftId);
+    expect(foundInSettled).toBeDefined();
+    expect(foundInSettled.isSettled).toBe(true);
+    expect(foundInSettled.status).toBe("CLOSED");
+  });
 });
 

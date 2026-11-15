@@ -296,6 +296,13 @@ export const CloseShiftSchema = z.object({
 });
 export type CloseShiftDto = z.infer<typeof CloseShiftSchema>;
 
+export const AdminSettleShiftsSchema = z.object({
+  shiftIds: z.array(z.string()).min(1, "يرجى اختيار وردية واحدة على الأقل"),
+  collectedCash: z.number().int().min(0).optional(),
+  note: z.string().optional(),
+});
+export type AdminSettleShiftsDto = z.infer<typeof AdminSettleShiftsSchema>;
+
 export const ShiftDtoSchema = z.object({
   id: z.string(),
   gymId: z.string(),
@@ -308,6 +315,11 @@ export const ShiftDtoSchema = z.object({
   countedCash: z.number().int().nullable(),
   variance: z.number().int().nullable(),
   note: z.string().nullable(),
+  isSettled: z.boolean().optional(),
+  settledAt: z.string().nullable().optional(),
+  settledById: z.string().nullable().optional(),
+  settledByName: z.string().nullable().optional(),
+  settledNote: z.string().nullable().optional(),
 });
 export type ShiftDto = z.infer<typeof ShiftDtoSchema>;
 
@@ -1094,6 +1106,11 @@ export interface Shift {
   note: string | null;
   staff?: Staff;
   closedBy?: Staff | null;
+  isSettled?: boolean;
+  settledAt?: string | null;
+  settledById?: string | null;
+  settledByName?: string | null;
+  settledNote?: string | null;
 }
 
 export interface Expense {

@@ -13,6 +13,9 @@ import {
   Smartphone,
   Wallet as WalletIcon,
   Users,
+  Coins,
+  CheckCircle2,
+  Check,
 } from "lucide-react";
 import { useToast, Button, Dialog } from "@gym/ui";
 import { useShift } from "../../../lib/shift-context";
@@ -34,7 +37,7 @@ export default function ShiftManagementPage() {
     switchUser,
   } = useShift();
 
-  const [activeTab, setActiveTab] = useState<"current" | "branch" | "history">("current");
+  const [activeTab, setActiveTab] = useState<"current" | "branch" | "history" | "settlement">("current");
   const [report, setReport] = useState<ShiftReport | null>(null);
 
   // Modals
@@ -53,7 +56,13 @@ export default function ShiftManagementPage() {
   const [allShifts, setAllShifts] = useState<(Shift & { staff?: Staff; closedBy?: Staff | null })[]>([]);
   const [historyStaffFilter, setHistoryStaffFilter] = useState("");
   const [historyVarianceOnly, setHistoryVarianceOnly] = useState(false);
+  const [historySettlementFilter, setHistorySettlementFilter] = useState<"all" | "unsettled" | "settled">("all");
   const [allStaffList, setAllStaffList] = useState<Staff[]>([]);
+
+  // Admin Shift Settlement States
+  const [selectedShiftIds, setSelectedShiftIds] = useState<string[]>([]);
+  const [settlementNote, setSettlementNote] = useState("");
+  const [isSubmittingSettlement, setIsSubmittingSettlement] = useState(false);
 
   // Current Shift Transactions Sub-filter
   const [txFilter, setTxFilter] = useState<"all" | "payments" | "expenses" | "vouchers">("all");
@@ -143,6 +152,87 @@ export default function ShiftManagementPage() {
     return allShifts.filter((s) => s.status === "OPEN");
   }, [allShifts]);
 
+  // Pending Settlement Shifts (Unsettled shifts across branch)
+  const pendingSettlementShifts = useMemo(() => {
+    return allShifts.filter((s) => !s.isSettled);
+  }, [allShifts]);
+
+  // Selected Shifts Summary
+  const selectedShiftsSummary = useMemo(() => {
+    const selected = allShifts.filter((s) => selectedShiftIds.includes(s.id));
+    let totalOpeningCash = 0;
+    let totalExpectedCash = 0;
+    let totalCountedCash = 0;
+    let totalVariance = 0;
+
+    for (const s of selected) {
+      totalOpeningCash += s.openingCash || 0;
+      const exp = s.expectedCash ?? s.openingCash ?? 0;
+      const cnt = s.countedCash !== null ? s.countedCash : exp;
+      totalExpectedCash += exp;
+      totalCountedCash += cnt;
+      totalVariance += (s.variance ?? (cnt - exp));
+    }
+
+    return {
+      selectedShifts: selected,
+      count: selected.length,
+      totalOpeningCash,
+      totalExpectedCash,
+      totalCountedCash,
+      totalVariance,
+    };
+  }, [allShifts, selectedShiftIds]);
+
+  const toggleSelectShift = (id: string) => {
+    setSelectedShiftIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const handleToggleSelectAll = () => {
+    if (selectedShiftIds.length === pendingSettlementShifts.length) {
+      setSelectedShiftIds([]);
+    } else {
+      setSelectedShiftIds(pendingSettlementShifts.map((s) => s.id));
+    }
+  };
+
+  const handleConfirmAdminSettlement = async () => {
+    if (selectedShiftIds.length === 0) {
+      toast({
+        title: "تنبيه",
+        description: "يرجى تحديد وردية واحدة على الأقل للاستلام والمراجعة",
+        variant: "warning",
+      });
+      return;
+    }
+    setIsSubmittingSettlement(true);
+    try {
+      await shiftApi.adminSettleShifts({
+        shiftIds: selectedShiftIds,
+        note: settlementNote.trim() || undefined,
+      });
+      toast({
+        title: "تم استلام العهدة وتصفير الدرج بنجاح",
+        description: `تم إقفال وتسوية ${selectedShiftIds.length} وردية وتوريد المبلغ للخزينة الرئيسية`,
+        variant: "success",
+      });
+      setSelectedShiftIds([]);
+      setSettlementNote("");
+      await loadAllShifts();
+      await refreshShift();
+    } catch (err: any) {
+      toast({
+        title: "خطأ في التسوية",
+        description: err.message,
+        variant: "error",
+      });
+    } finally {
+      setIsSubmittingSettlement(false);
+    }
+  };
+
   // History filtered
   const filteredHistory = useMemo(() => {
     let list = allShifts.filter((s) => s.status === "CLOSED");
@@ -152,8 +242,13 @@ export default function ShiftManagementPage() {
     if (historyVarianceOnly) {
       list = list.filter((s) => s.variance !== null && s.variance !== 0);
     }
+    if (historySettlementFilter === "unsettled") {
+      list = list.filter((s) => !s.isSettled);
+    } else if (historySettlementFilter === "settled") {
+      list = list.filter((s) => s.isSettled);
+    }
     return list;
-  }, [allShifts, historyStaffFilter, historyVarianceOnly]);
+  }, [allShifts, historyStaffFilter, historyVarianceOnly, historySettlementFilter]);
 
   // Current Shift Combined Records
   const combinedRecords = useMemo(() => {
@@ -492,6 +587,26 @@ export default function ShiftManagementPage() {
           >
             سجل الورديات المقفلة
           </button>
+
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setActiveTab("settlement")}
+              className={`px-4 py-2 rounded-xl text-[14px] font-bold transition-colors relative flex items-center gap-1.5 ${
+                activeTab === "settlement"
+                  ? "bg-[#14181F] text-[#C6F24E] shadow-sm"
+                  : "bg-white text-[#14181F] hover:bg-amber-50/60 border border-amber-300"
+              }`}
+            >
+              <Coins className="h-4 w-4 text-amber-500" />
+              <span>استلام وتصفير الخزينة (الإدارة)</span>
+              {pendingSettlementShifts.length > 0 && (
+                <span className="ms-1 px-2 py-0.5 bg-amber-400 text-[#14181F] text-[11px] font-black rounded-full">
+                  {pendingSettlementShifts.length}
+                </span>
+              )}
+            </button>
+          )}
         </div>
 
         {/* TAB 1: Current Shift Records */}
@@ -761,6 +876,16 @@ export default function ShiftManagementPage() {
                   ))}
                 </select>
 
+                <select
+                  value={historySettlementFilter}
+                  onChange={(e) => setHistorySettlementFilter(e.target.value as any)}
+                  className="px-3 py-1.5 bg-[#F2F4F1] border border-[#E1E5DF] rounded-xl text-[12px] font-bold text-[#14181F]"
+                >
+                  <option value="all">كل حالات الاستلام والتسوية</option>
+                  <option value="unsettled">بانتظار استلام الإدارة</option>
+                  <option value="settled">مستلمة ومسواة من الإدارة</option>
+                </select>
+
                 <label className="flex items-center gap-2 cursor-pointer text-[12px] font-bold text-[#14181F] bg-[#F2F4F1] px-3 py-1.5 rounded-xl border border-[#E1E5DF]">
                   <input
                     type="checkbox"
@@ -789,6 +914,7 @@ export default function ShiftManagementPage() {
                       <th className="py-2.5 text-end">المتوقع بالدرج</th>
                       <th className="py-2.5 text-end">الفعلي بعد الجرد</th>
                       <th className="py-2.5 text-end">الفارق (العجز/الزيادة)</th>
+                      <th className="py-2.5 text-center">حالة استلام الإدارة</th>
                       <th className="py-2.5 text-start">أقفل بواسطة</th>
                       <th className="py-2.5 text-center">الإجراء</th>
                     </tr>
@@ -844,6 +970,20 @@ export default function ShiftManagementPage() {
                               <span className="text-[11px] text-[#5B6470]">إقفال إداري</span>
                             )}
                           </td>
+                          <td className="py-3 text-center">
+                            {s.isSettled ? (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-bold">
+                                <CheckCircle2 className="h-3 w-3 text-emerald-700" />
+                                <span>مستلمة ومسواة</span>
+                                {s.settledByName && <span className="opacity-75 font-normal">({s.settledByName})</span>}
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-bold">
+                                <Clock className="h-3 w-3 text-amber-700" />
+                                <span>بانتظار الإدارة</span>
+                              </span>
+                            )}
+                          </td>
                           <td className="py-3 text-[12px] text-[#5B6470]">
                             {s.closedBy?.name || "نفس المشغل"}
                           </td>
@@ -863,6 +1003,267 @@ export default function ShiftManagementPage() {
                     })}
                   </tbody>
                 </table>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 4: Admin Settlement & Drawer Clearance */}
+        {activeTab === "settlement" && isAdmin && (
+          <div className="space-y-6">
+            <div className="bg-white rounded-2xl border border-[#E1E5DF] p-6 shadow-subtle space-y-4">
+              <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3 border-b border-[#E1E5DF] pb-4">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <div className="h-8 w-8 rounded-lg bg-amber-100 text-amber-800 flex items-center justify-center font-bold">
+                      <Coins className="h-4 w-4" />
+                    </div>
+                    <h3 className="text-[17px] font-bold text-[#14181F]">
+                      استلام الإدارة ومراجعة عهدة الورديات وتصفير الدرج
+                    </h3>
+                  </div>
+                  <p className="text-[12px] text-[#5B6470] mt-1">
+                    حدد الورديات التي ترغب بمراجعة حساباتها واستلام نقدية عهدتها للخزينة الرئيسية. الورديات المستلمة تختفي تلقائياً بعد التصفير.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {pendingSettlementShifts.length > 0 && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={handleToggleSelectAll}
+                      className="text-[12px] font-bold"
+                    >
+                      {selectedShiftIds.length === pendingSettlementShifts.length
+                        ? "إلغاء تحديد الكل"
+                        : "تحديد جميع الورديات المعلقة"}
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              {pendingSettlementShifts.length === 0 ? (
+                <div className="py-12 text-center space-y-2">
+                  <div className="h-12 w-12 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto">
+                    <CheckCircle2 className="h-6 w-6" />
+                  </div>
+                  <h4 className="font-bold text-[15px] text-[#14181F]">
+                    خزائن الورديات مصفرة ومستلمة بالكامل!
+                  </h4>
+                  <p className="text-[12px] text-[#5B6470] max-w-md mx-auto">
+                    تم استلام وتسوية جميع الورديات وتوريد نقدية العهد للخزينة بواسطة الإدارة. لا توجد أي ورديات معلقة حالياً بانتظار الاستلام.
+                  </p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-start text-[13px] border-collapse">
+                    <thead>
+                      <tr className="border-b border-[#E1E5DF] text-[#5B6470] text-[12px]">
+                        <th className="py-2.5 px-2 text-start w-10">
+                          <input
+                            type="checkbox"
+                            checked={
+                              pendingSettlementShifts.length > 0 &&
+                              selectedShiftIds.length === pendingSettlementShifts.length
+                            }
+                            onChange={handleToggleSelectAll}
+                            className="rounded border-[#E1E5DF] text-[#14181F] focus:ring-[#C6F24E]"
+                          />
+                        </th>
+                        <th className="py-2.5 text-start">الموظف / المشغل</th>
+                        <th className="py-2.5 text-start">الحالة</th>
+                        <th className="py-2.5 text-start">تاريخ ووقت الوردية</th>
+                        <th className="py-2.5 text-end">المتوقع بالدرج</th>
+                        <th className="py-2.5 text-end">الفعلي المسجل</th>
+                        <th className="py-2.5 text-end">الفارق (العجز/الزيادة)</th>
+                        <th className="py-2.5 text-center">معاينة التقرير</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E1E5DF]">
+                      {pendingSettlementShifts.map((s) => {
+                        const isSelected = selectedShiftIds.includes(s.id);
+                        const exp = s.expectedCash ?? s.openingCash ?? 0;
+                        const cnt = s.countedCash !== null ? s.countedCash : exp;
+                        const variance = s.variance !== null ? s.variance : (cnt - exp);
+
+                        return (
+                          <tr
+                            key={s.id}
+                            onClick={() => toggleSelectShift(s.id)}
+                            className={`cursor-pointer transition-colors ${
+                              isSelected ? "bg-amber-50/70 font-semibold" : "hover:bg-[#F2F4F1]/50"
+                            }`}
+                          >
+                            <td className="py-3 px-2 text-start" onClick={(e) => e.stopPropagation()}>
+                              <input
+                                type="checkbox"
+                                checked={isSelected}
+                                onChange={() => toggleSelectShift(s.id)}
+                                className="rounded border-[#E1E5DF] text-[#14181F] focus:ring-[#C6F24E]"
+                              />
+                            </td>
+                            <td className="py-3 text-[#14181F]">
+                              <div className="font-bold">{s.staff?.name || s.staffId}</div>
+                              <div className="text-[11px] text-[#5B6470] font-mono">#{s.id.slice(0, 8)}</div>
+                            </td>
+                            <td className="py-3">
+                              <span
+                                className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-black ${
+                                  s.status === "OPEN"
+                                    ? "bg-amber-100 text-amber-800"
+                                    : "bg-blue-100 text-blue-800"
+                                }`}
+                              >
+                                {s.status === "OPEN" ? "مفتوحة بالفرع" : "مقفلة بانتظار الإدارة"}
+                              </span>
+                            </td>
+                            <td className="py-3 text-[11px] text-[#5B6470] font-mono">
+                              <div>{new Date(s.openedAt).toLocaleDateString("ar-EG")}</div>
+                              <div className="opacity-75">
+                                {new Date(s.openedAt).toLocaleTimeString("ar-EG", { hour: "2-digit", minute: "2-digit" })}
+                                {s.closedAt && ` - ${new Date(s.closedAt).toLocaleTimeString("ar-EG", { hour: "2-digit", minute: "2-digit" })}`}
+                              </div>
+                            </td>
+                            <td className="py-3 text-end font-mono font-bold text-[#14181F]">
+                              {formatMoney(exp)}
+                            </td>
+                            <td className="py-3 text-end font-mono font-bold">
+                              {s.countedCash !== null ? formatMoney(s.countedCash) : "مطابق للمتوقع"}
+                            </td>
+                            <td className="py-3 text-end font-mono">
+                              <span
+                                className={`inline-block px-2 py-0.5 rounded-lg text-[11px] font-black ${
+                                  variance < 0
+                                    ? "bg-red-100 text-red-800"
+                                    : variance > 0
+                                    ? "bg-emerald-100 text-emerald-800"
+                                    : "bg-emerald-50 text-emerald-700"
+                                }`}
+                              >
+                                {variance > 0 && "+"}
+                                {formatMoney(variance)}
+                              </span>
+                            </td>
+                            <td className="py-3 text-center" onClick={(e) => e.stopPropagation()}>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => handleViewShiftReport(s.id)}
+                                className="text-[11px] font-bold"
+                              >
+                                <Printer className="h-3.5 w-3.5 me-1" />
+                                تقرير
+                              </Button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            {/* Reconciliation & Confirmation Panel */}
+            {selectedShiftIds.length > 0 && (
+              <div className="bg-[#14181F] text-white rounded-2xl p-6 shadow-xl space-y-5 animate-in fade-in slide-in-from-bottom-2 duration-200">
+                <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-b border-white/10 pb-4">
+                  <div>
+                    <span className="text-[11px] text-[#C6F24E] font-black tracking-wide uppercase">
+                      ملخص مراجعة وتصفير الورديات المحددة
+                    </span>
+                    <h3 className="text-[18px] font-bold mt-0.5">
+                      تم تحديد {selectedShiftsSummary.count} ورديات للمراجعة والاستلام
+                    </h3>
+                  </div>
+
+                  <span className="text-[12px] bg-white/10 px-3 py-1 rounded-xl text-white font-mono">
+                    {selectedShiftsSummary.count} من أصل {pendingSettlementShifts.length} ورديات
+                  </span>
+                </div>
+
+                {/* 4 Summary Cards */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div className="bg-white/5 border border-white/10 p-3.5 rounded-xl">
+                    <span className="text-[11px] text-white/60 block mb-1">
+                      إجمالي النقدية المتوقعة بالدرج
+                    </span>
+                    <b className="text-[20px] font-mono text-white">
+                      {formatMoney(selectedShiftsSummary.totalExpectedCash)}
+                    </b>
+                  </div>
+
+                  <div className="bg-white/5 border border-white/10 p-3.5 rounded-xl">
+                    <span className="text-[11px] text-white/60 block mb-1">
+                      إجمالي النقدية المفرزة / الفعلية
+                    </span>
+                    <b className="text-[20px] font-mono text-[#C6F24E]">
+                      {formatMoney(selectedShiftsSummary.totalCountedCash)}
+                    </b>
+                  </div>
+
+                  <div className="bg-white/5 border border-white/10 p-3.5 rounded-xl">
+                    <span className="text-[11px] text-white/60 block mb-1">
+                      صافي فارق الجرد الكلي
+                    </span>
+                    <b
+                      className={`text-[20px] font-mono ${
+                        selectedShiftsSummary.totalVariance < 0
+                          ? "text-red-400"
+                          : selectedShiftsSummary.totalVariance > 0
+                          ? "text-emerald-400"
+                          : "text-emerald-300"
+                      }`}
+                    >
+                      {selectedShiftsSummary.totalVariance > 0 && "+"}
+                      {formatMoney(selectedShiftsSummary.totalVariance)}
+                    </b>
+                    <span className="text-[10px] text-white/50 block mt-0.5">
+                      {selectedShiftsSummary.totalVariance === 0
+                        ? "مطابقة تامة ومضبوطة"
+                        : selectedShiftsSummary.totalVariance < 0
+                        ? "يوجد عجز نقدي إجمالي"
+                        : "يوجد زيادة نقدية إجمالية"}
+                    </span>
+                  </div>
+
+                  <div className="bg-white/5 border border-white/10 p-3.5 rounded-xl">
+                    <span className="text-[11px] text-white/60 block mb-1">
+                      المبلغ المورد للخزينة الرئيسية
+                    </span>
+                    <b className="text-[20px] font-mono text-[#C6F24E]">
+                      {formatMoney(selectedShiftsSummary.totalCountedCash)}
+                    </b>
+                    <span className="text-[10px] text-white/50 block mt-0.5">
+                      سيتم تصفير أدراج هذه الورديات
+                    </span>
+                  </div>
+                </div>
+
+                {/* Optional Note & Action */}
+                <div className="pt-2 flex flex-col md:flex-row items-center gap-3">
+                  <input
+                    type="text"
+                    value={settlementNote}
+                    onChange={(e) => setSettlementNote(e.target.value)}
+                    placeholder="ملاحظة الإدارة على الاستلام والتسوية (مثال: تم الجرد والمطابقة وتوريد المبلغ للخزينة الرئيسية)..."
+                    className="flex-1 h-11 px-3.5 rounded-xl bg-white/10 border border-white/15 text-white placeholder:text-white/40 text-[13px] focus:outline-none focus:border-[#C6F24E]"
+                  />
+
+                  <Button
+                    onClick={handleConfirmAdminSettlement}
+                    disabled={isSubmittingSettlement}
+                    className="h-11 px-6 bg-[#C6F24E] text-[#14181F] hover:bg-[#b5e042] font-black text-[13px] rounded-xl shrink-0 flex items-center gap-2"
+                  >
+                    <CheckCircle2 className="h-4 w-4" />
+                    <span>
+                      {isSubmittingSettlement
+                        ? "جاري التصفير والاستلام..."
+                        : `تأكيد الاستلام وتصفير الدرج (${selectedShiftIds.length} ورديات)`}
+                    </span>
+                  </Button>
+                </div>
               </div>
             )}
           </div>
