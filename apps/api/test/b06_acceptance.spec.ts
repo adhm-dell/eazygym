@@ -321,6 +321,8 @@ describe("B06 Shifts & Expenses Acceptance Tests", () => {
     expect(previewRes.status).toBe(201);
     expect(previewRes.body.totals.shiftsCount).toBe(1);
     expect(previewRes.body.totals.totalExpectedCash).toBe(30000);
+    expect(Array.isArray(previewRes.body.expenses)).toBe(true);
+    expect(Array.isArray(previewRes.body.vouchers)).toBe(true);
 
     // Admin settles and clears drawer
     const settleRes = await request(server)

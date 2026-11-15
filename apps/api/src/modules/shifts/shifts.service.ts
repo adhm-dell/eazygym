@@ -461,6 +461,8 @@ export class ShiftsService {
           totalElectronic: 0,
           invoicesCount: 0,
         },
+        expenses: [],
+        vouchers: [],
       };
     }
 
@@ -529,6 +531,42 @@ export class ShiftsService {
       });
     }
 
+    const expenses = await this.prisma.expense.findMany({
+      where: {
+        shiftId: { in: shiftIds },
+        gymId,
+        voidedAt: null,
+      },
+      include: {
+        createdBy: { select: { id: true, name: true, role: true } },
+        shift: {
+          select: {
+            id: true,
+            staff: { select: { id: true, name: true } },
+          },
+        },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+
+    const vouchers = await this.prisma.cashVoucher.findMany({
+      where: {
+        shiftId: { in: shiftIds },
+        gymId,
+      },
+      include: {
+        createdBy: { select: { id: true, name: true, role: true } },
+        member: { select: { id: true, name: true, phone: true } },
+        shift: {
+          select: {
+            id: true,
+            staff: { select: { id: true, name: true } },
+          },
+        },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+
     return {
       shifts: shiftDetails,
       totals: {
@@ -547,6 +585,30 @@ export class ShiftsService {
         totalElectronic: totalInstapay + totalCard + totalWallet,
         invoicesCount,
       },
+      expenses: expenses.map((e) => ({
+        id: e.id,
+        shiftId: e.shiftId,
+        staffName: e.createdBy?.name || e.shift?.staff?.name || "غير محدد",
+        category: e.category,
+        amount: decimalToPiasters(e.amount),
+        description: e.description,
+        paidFromDrawer: e.paidFromDrawer,
+        createdAt: e.createdAt,
+        createdBy: e.createdBy,
+        shift: e.shift,
+      })),
+      vouchers: vouchers.map((v) => ({
+        id: v.id,
+        shiftId: v.shiftId,
+        type: v.type,
+        method: v.method,
+        amount: decimalToPiasters(v.amount),
+        reason: v.reason,
+        createdAt: v.createdAt,
+        createdBy: v.createdBy,
+        member: v.member,
+        staffName: v.createdBy?.name || v.shift?.staff?.name || "غير محدد",
+      })),
     };
   }
 

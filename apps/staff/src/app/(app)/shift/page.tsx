@@ -14,6 +14,7 @@ import {
   Wallet as WalletIcon,
   Users,
   Coins,
+  Receipt,
   CheckCircle2,
   Check,
 } from "lucide-react";
@@ -62,6 +63,13 @@ export default function ShiftManagementPage() {
   const [selectedShiftIds, setSelectedShiftIds] = useState<string[]>([]);
   const [settlementNote, setSettlementNote] = useState("");
   const [isSubmittingSettlement, setIsSubmittingSettlement] = useState(false);
+  const [settlementPreview, setSettlementPreview] = useState<{
+    shifts: any[];
+    totals: any;
+    expenses: any[];
+    vouchers: any[];
+  } | null>(null);
+  const [isLoadingPreview, setIsLoadingPreview] = useState(false);
 
   // Current Shift Transactions Sub-filter
   const [txFilter, setTxFilter] = useState<"all" | "payments" | "expenses" | "vouchers">("all");
@@ -100,6 +108,36 @@ export default function ShiftManagementPage() {
     loadReport();
     loadAllShifts();
   }, [currentShift?.id, isShiftOpen]);
+
+  // Fetch admin preview settlement breakdown (totals, expenses, vouchers)
+  useEffect(() => {
+    if (selectedShiftIds.length === 0) {
+      setSettlementPreview(null);
+      return;
+    }
+    let isCancelled = false;
+    setIsLoadingPreview(true);
+    shiftApi
+      .adminPreviewSettlement(selectedShiftIds)
+      .then((data) => {
+        if (!isCancelled) {
+          setSettlementPreview(data);
+        }
+      })
+      .catch((err) => {
+        if (!isCancelled) {
+          console.error("Failed to load settlement preview", err);
+        }
+      })
+      .finally(() => {
+        if (!isCancelled) {
+          setIsLoadingPreview(false);
+        }
+      });
+    return () => {
+      isCancelled = true;
+    };
+  }, [selectedShiftIds]);
 
   // Handle Admin Close All
   const handleConfirmCloseAll = async () => {
@@ -1171,15 +1209,30 @@ export default function ShiftManagementPage() {
                   </span>
                 </div>
 
-                {/* 4 Summary Cards */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                {/* 5 Summary Cards */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
                   <div className="bg-white/5 border border-white/10 p-3.5 rounded-xl">
                     <span className="text-[11px] text-white/60 block mb-1">
                       إجمالي النقدية المتوقعة بالدرج
                     </span>
                     <b className="text-[20px] font-mono text-white">
-                      {formatMoney(selectedShiftsSummary.totalExpectedCash)}
+                      {formatMoney(settlementPreview?.totals?.totalExpectedCash ?? selectedShiftsSummary.totalExpectedCash)}
                     </b>
+                    <span className="text-[10px] text-white/50 block mt-0.5">
+                      رصيد الأدراج الدفتري
+                    </span>
+                  </div>
+
+                  <div className="bg-white/5 border border-white/10 p-3.5 rounded-xl">
+                    <span className="text-[11px] text-white/60 block mb-1">
+                      إجمالي مصروفات الأدراج
+                    </span>
+                    <b className="text-[20px] font-mono text-rose-400">
+                      - {formatMoney((settlementPreview?.totals?.totalExpensesFromDrawer ?? 0) + (settlementPreview?.totals?.totalCashDisbursementVouchers ?? 0))}
+                    </b>
+                    <span className="text-[10px] text-rose-300/70 block mt-0.5 font-bold">
+                      {(settlementPreview?.expenses?.length ?? 0) + (settlementPreview?.vouchers?.filter((v: any) => v.type === "DISBURSEMENT")?.length ?? 0)} بنود منصرفة من الكاش
+                    </span>
                   </div>
 
                   <div className="bg-white/5 border border-white/10 p-3.5 rounded-xl">
@@ -1187,8 +1240,11 @@ export default function ShiftManagementPage() {
                       إجمالي النقدية المفرزة / الفعلية
                     </span>
                     <b className="text-[20px] font-mono text-[#C6F24E]">
-                      {formatMoney(selectedShiftsSummary.totalCountedCash)}
+                      {formatMoney(settlementPreview?.totals?.totalCountedCash ?? selectedShiftsSummary.totalCountedCash)}
                     </b>
+                    <span className="text-[10px] text-white/50 block mt-0.5">
+                      الجرد الفعلي المستلم
+                    </span>
                   </div>
 
                   <div className="bg-white/5 border border-white/10 p-3.5 rounded-xl">
@@ -1197,20 +1253,20 @@ export default function ShiftManagementPage() {
                     </span>
                     <b
                       className={`text-[20px] font-mono ${
-                        selectedShiftsSummary.totalVariance < 0
+                        (settlementPreview?.totals?.totalVariance ?? selectedShiftsSummary.totalVariance) < 0
                           ? "text-red-400"
-                          : selectedShiftsSummary.totalVariance > 0
+                          : (settlementPreview?.totals?.totalVariance ?? selectedShiftsSummary.totalVariance) > 0
                           ? "text-emerald-400"
                           : "text-emerald-300"
                       }`}
                     >
-                      {selectedShiftsSummary.totalVariance > 0 && "+"}
-                      {formatMoney(selectedShiftsSummary.totalVariance)}
+                      {(settlementPreview?.totals?.totalVariance ?? selectedShiftsSummary.totalVariance) > 0 && "+"}
+                      {formatMoney(settlementPreview?.totals?.totalVariance ?? selectedShiftsSummary.totalVariance)}
                     </b>
                     <span className="text-[10px] text-white/50 block mt-0.5">
-                      {selectedShiftsSummary.totalVariance === 0
+                      {(settlementPreview?.totals?.totalVariance ?? selectedShiftsSummary.totalVariance) === 0
                         ? "مطابقة تامة ومضبوطة"
-                        : selectedShiftsSummary.totalVariance < 0
+                        : (settlementPreview?.totals?.totalVariance ?? selectedShiftsSummary.totalVariance) < 0
                         ? "يوجد عجز نقدي إجمالي"
                         : "يوجد زيادة نقدية إجمالية"}
                     </span>
@@ -1221,12 +1277,161 @@ export default function ShiftManagementPage() {
                       المبلغ المورد للخزينة الرئيسية
                     </span>
                     <b className="text-[20px] font-mono text-[#C6F24E]">
-                      {formatMoney(selectedShiftsSummary.totalCountedCash)}
+                      {formatMoney(settlementPreview?.totals?.totalCountedCash ?? selectedShiftsSummary.totalCountedCash)}
                     </b>
                     <span className="text-[10px] text-white/50 block mt-0.5">
                       سيتم تصفير أدراج هذه الورديات
                     </span>
                   </div>
+                </div>
+
+                {/* تفاصيل المصروفات اليومية على الورديات المحددة */}
+                <div className="bg-white/[0.04] border border-white/10 rounded-2xl p-5 space-y-4">
+                  <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-b border-white/10 pb-3">
+                    <div className="flex items-center gap-3">
+                      <div className="p-2.5 bg-rose-500/10 border border-rose-500/20 text-rose-400 rounded-xl">
+                        <Receipt className="h-5 w-5" />
+                      </div>
+                      <div>
+                        <h4 className="text-[16px] font-bold text-white flex items-center gap-2">
+                          <span>المصروفات اليومية وتفاصيلها</span>
+                          <span className="text-[11px] font-normal text-[#C6F24E] bg-[#C6F24E]/10 px-2 py-0.5 rounded-full border border-[#C6F24E]/20">
+                            على الورديات المحددة
+                          </span>
+                        </h4>
+                        <p className="text-[12px] text-white/60 mt-0.5">
+                          بيان تفصيلي بجميع بنود الصرف المسجلة على هذه الورديات والمخصومة من كاش الأدراج
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <span className="text-[12px] px-3 py-1 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 font-mono font-bold">
+                        {settlementPreview?.expenses?.length ?? 0} بنود مصروفات
+                      </span>
+                      <span className="text-[12px] px-3 py-1 rounded-xl bg-white/10 border border-white/10 text-white font-mono font-bold">
+                        إجمالي المنصرف: {formatMoney(settlementPreview?.totals?.totalExpensesFromDrawer ?? 0)}
+                      </span>
+                    </div>
+                  </div>
+
+                  {isLoadingPreview ? (
+                    <div className="py-8 text-center text-white/50 text-[13px] flex items-center justify-center gap-2">
+                      <div className="animate-spin h-4 w-4 border-2 border-white/20 border-t-[#C6F24E] rounded-full" />
+                      <span>جاري تحميل تفاصيل المصروفات اليومية...</span>
+                    </div>
+                  ) : !settlementPreview?.expenses || settlementPreview.expenses.length === 0 ? (
+                    <div className="py-6 px-4 bg-white/[0.02] border border-white/5 rounded-xl text-center">
+                      <p className="text-[13px] text-white/60 font-medium">
+                        لا توجد أي مصروفات تشغيلية مسجلة على هذه الورديات (لم يتم خصم أي نقدية لمصروفات من الدرج).
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto rounded-xl border border-white/10">
+                      <table className="w-full text-start text-[12px] border-collapse">
+                        <thead className="bg-white/5 text-white/70 text-[11px]">
+                          <tr>
+                            <th className="py-2.5 px-3.5 text-start font-bold">التاريخ والوقت</th>
+                            <th className="py-2.5 px-3.5 text-start font-bold">الموظف / الوردية</th>
+                            <th className="py-2.5 px-3.5 text-start font-bold">التصنيف</th>
+                            <th className="py-2.5 px-3.5 text-start font-bold">البيان والتفاصيل</th>
+                            <th className="py-2.5 px-3.5 text-start font-bold">جهة الصرف</th>
+                            <th className="py-2.5 px-3.5 text-end font-bold">المبلغ</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-white/10">
+                          {settlementPreview.expenses.map((exp: any) => (
+                            <tr key={exp.id} className="hover:bg-white/5 transition-colors">
+                              <td className="py-2.5 px-3.5 text-white/70 font-mono text-[11px] whitespace-nowrap">
+                                <div>{new Date(exp.createdAt).toLocaleDateString("ar-EG")}</div>
+                                <div className="text-[10px] text-white/40">
+                                  {new Date(exp.createdAt).toLocaleTimeString("ar-EG", {
+                                    hour: "2-digit",
+                                    minute: "2-digit",
+                                  })}
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-3.5 text-white font-medium whitespace-nowrap">
+                                {exp.staffName || exp.createdBy?.name || "موظف الوردية"}
+                              </td>
+                              <td className="py-2.5 px-3.5 whitespace-nowrap">
+                                <span className="inline-block px-2.5 py-0.5 rounded-lg bg-white/10 text-white/90 text-[11px] font-bold">
+                                  {exp.category}
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-3.5 text-white/80 max-w-xs break-words">
+                                {exp.description || "بدون بيان تفصيلي"}
+                              </td>
+                              <td className="py-2.5 px-3.5 whitespace-nowrap">
+                                {exp.paidFromDrawer ? (
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                                    نقدية من الدرج
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/20 text-blue-300 border border-blue-500/30">
+                                    خارج الدرج / بنكي
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-3.5 text-end font-mono font-bold text-rose-400 whitespace-nowrap">
+                                - {formatMoney(exp.amount)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+
+                  {/* Cash Disbursement Vouchers if any */}
+                  {settlementPreview?.vouchers &&
+                    settlementPreview.vouchers.filter((v: any) => v.type === "DISBURSEMENT").length > 0 && (
+                      <div className="pt-3 border-t border-white/10 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[13px] font-bold text-amber-300">
+                            سندات صرف نقدية من الدرج (استردادات / مدفوعات نقدية):
+                          </span>
+                          <span className="text-[11px] text-white/50 font-mono">
+                            {formatMoney(settlementPreview.totals.totalCashDisbursementVouchers || 0)}
+                          </span>
+                        </div>
+                        <div className="overflow-x-auto rounded-xl border border-white/10">
+                          <table className="w-full text-start text-[12px] border-collapse">
+                            <thead className="bg-white/5 text-white/70 text-[11px]">
+                              <tr>
+                                <th className="py-2 px-3 text-start">التاريخ والوقت</th>
+                                <th className="py-2 px-3 text-start">الموظف</th>
+                                <th className="py-2 px-3 text-start">المستفيد / العضو</th>
+                                <th className="py-2 px-3 text-start">سبب الصرف</th>
+                                <th className="py-2 px-3 text-end">المبلغ</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-white/10">
+                              {settlementPreview.vouchers
+                                .filter((v: any) => v.type === "DISBURSEMENT")
+                                .map((v: any) => (
+                                  <tr key={v.id} className="hover:bg-white/5">
+                                    <td className="py-2 px-3 text-white/70 font-mono text-[11px]">
+                                      {new Date(v.createdAt).toLocaleTimeString("ar-EG", {
+                                        hour: "2-digit",
+                                        minute: "2-digit",
+                                      })}
+                                    </td>
+                                    <td className="py-2 px-3 text-white">{v.staffName}</td>
+                                    <td className="py-2 px-3 text-white/80">
+                                      {v.member?.name || "عام / غير محدد"}
+                                    </td>
+                                    <td className="py-2 px-3 text-white/80">{v.reason}</td>
+                                    <td className="py-2 px-3 text-end font-mono font-bold text-rose-400">
+                                      - {formatMoney(v.amount)}
+                                    </td>
+                                  </tr>
+                                ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
                 </div>
 
                 {/* Optional Note & Action */}
