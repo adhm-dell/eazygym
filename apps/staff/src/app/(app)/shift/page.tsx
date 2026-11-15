@@ -34,7 +34,6 @@ export default function ShiftManagementPage() {
     openShiftModal,
     refreshShift,
     currentUser,
-    switchUser,
   } = useShift();
 
   const [activeTab, setActiveTab] = useState<"current" | "branch" | "history" | "settlement">("current");
@@ -101,16 +100,6 @@ export default function ShiftManagementPage() {
     loadReport();
     loadAllShifts();
   }, [currentShift?.id, isShiftOpen]);
-
-  // Handle Switch Staff
-  const handleSwitchStaff = async (staffId: string) => {
-    try {
-      await switchUser(staffId);
-      await loadAllShifts();
-    } catch {
-      // handled
-    }
-  };
 
   // Handle Admin Close All
   const handleConfirmCloseAll = async () => {
@@ -348,24 +337,23 @@ export default function ShiftManagementPage() {
           </div>
         </div>
 
-        {/* User Switcher & Main Action Buttons */}
+        {/* User Profile & Main Action Buttons */}
         <div className="flex flex-wrap items-center gap-2.5 w-full md:w-auto">
-          {/* User Profile / Simulator Switcher */}
-          <div className="flex items-center gap-2 bg-[#F2F4F1] px-3 py-1.5 rounded-xl border border-[#E1E5DF]">
-            <Users className="h-4 w-4 text-[#5B6470]" />
-            <div className="text-[12px]">
+          {/* Logged in User Profile Info (Display Only) */}
+          <div className="flex items-center gap-2.5 bg-[#F2F4F1] px-3.5 py-1.5 rounded-xl border border-[#E1E5DF]">
+            <div className="h-7 w-7 rounded-lg bg-[#14181F] text-[#C6F24E] flex items-center justify-center font-bold text-xs shrink-0">
+              <Users className="h-3.5 w-3.5" />
+            </div>
+            <div className="text-[12px] text-start">
               <span className="text-[#5B6470] block text-[10px]">المستخدم الحالي:</span>
-              <select
-                value={currentUser?.id || "staff_reception"}
-                onChange={(e) => handleSwitchStaff(e.target.value)}
-                className="bg-transparent font-bold text-[#14181F] focus:outline-none cursor-pointer"
-              >
-                {allStaffList.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name} ({s.role})
-                  </option>
-                ))}
-              </select>
+              <span className="font-bold text-[#14181F]">
+                {currentUser?.name || "—"}
+                {currentUser?.role && (
+                  <span className="ms-1.5 text-[10px] text-[#5B6470] font-normal">
+                    ({currentUser.role})
+                  </span>
+                )}
+              </span>
             </div>
           </div>
 
