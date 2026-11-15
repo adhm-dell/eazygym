@@ -55,4 +55,22 @@ export class ReportsController {
   ) {
     return this.reportsService.getCoachPerformance(user.gymId, month);
   }
+
+  @Get("comprehensive-statement")
+  @Roles("GYM_ADMIN", "SUPER_ADMIN")
+  @ApiOperation({ summary: "Comprehensive financial statement with state cards, itemized subscriptions, and expenses" })
+  async getComprehensiveStatement(
+    @CurrentUser() user: any,
+    @Query("period") period?: string,
+    @Query("from") from?: string,
+    @Query("to") to?: string,
+    @Query("date") date?: string
+  ) {
+    return this.reportsService.getComprehensiveStatement(user.gymId, {
+      period,
+      from,
+      to,
+      date,
+    });
+  }
 }

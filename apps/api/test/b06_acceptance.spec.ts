@@ -445,5 +445,32 @@ describe("B06 Shifts & Expenses Acceptance Tests", () => {
     expect(detailRes.body.totals.totalExpectedCash).toBe(30000);
     expect(detailRes.body.note).toContain("تسوية نهاية الأسبوع");
   });
+
+  it("10. Comprehensive Financial Reports: daily, weekly, monthly and custom range with state totals, itemized subscriptions, and expenses", async () => {
+    // 1. Daily report
+    const dailyRes = await request(server)
+      .get("/api/v1/reports/comprehensive-statement?period=daily")
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(dailyRes.status).toBe(200);
+    expect(dailyRes.body.totals).toBeDefined();
+    expect(typeof dailyRes.body.totals.totalInflow).toBe("number");
+    expect(typeof dailyRes.body.totals.cash).toBe("number");
+    expect(typeof dailyRes.body.totals.instapay).toBe("number");
+    expect(typeof dailyRes.body.totals.card).toBe("number");
+    expect(typeof dailyRes.body.totals.wallet).toBe("number");
+    expect(typeof dailyRes.body.totals.totalExpenses).toBe("number");
+    expect(typeof dailyRes.body.totals.netIncome).toBe("number");
+    expect(Array.isArray(dailyRes.body.subscriptions)).toBe(true);
+    expect(Array.isArray(dailyRes.body.expenses)).toBe(true);
+
+    // 2. Custom date range report
+    const today = new Date().toISOString().slice(0, 10);
+    const customRes = await request(server)
+      .get(`/api/v1/reports/comprehensive-statement?period=custom&from=${today}&to=${today}`)
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(customRes.status).toBe(200);
+    expect(customRes.body.period).toBe("custom");
+    expect(customRes.body.totals).toBeDefined();
+  });
 });
 

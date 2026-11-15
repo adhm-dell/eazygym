@@ -220,4 +220,257 @@ export class ReportsService {
 
     return performance;
   }
+
+  /**
+   * Comprehensive financial statement with state cards, itemized subscriptions, and expenses
+   */
+  async getComprehensiveStatement(
+    gymId: string,
+    query: { period?: string; from?: string; to?: string; date?: string }
+  ) {
+    const now = new Date();
+    let startDate: Date;
+    let endDate: Date;
+
+    const period = query.period || (query.from && query.to ? "custom" : "daily");
+
+    if (period === "custom" && query.from && query.to) {
+      const [fy, fm, fd] = query.from.split("-").map(Number);
+      const [ty, tm, td] = query.to.split("-").map(Number);
+      startDate = new Date(fy || now.getFullYear(), (fm ? fm - 1 : now.getMonth()), fd || 1, 0, 0, 0, 0);
+      endDate = new Date(ty || now.getFullYear(), (tm ? tm - 1 : now.getMonth()), td || 1, 23, 59, 59, 999);
+    } else if (period === "weekly") {
+      endDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+      startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6, 0, 0, 0, 0);
+    } else if (period === "monthly") {
+      endDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+      startDate = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
+    } else {
+      // daily
+      const target = query.date ? new Date(query.date) : now;
+      startDate = new Date(target.getFullYear(), target.getMonth(), target.getDate(), 0, 0, 0, 0);
+      endDate = new Date(target.getFullYear(), target.getMonth(), target.getDate(), 23, 59, 59, 999);
+    }
+
+    if (isNaN(startDate.getTime())) {
+      startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+    }
+    if (isNaN(endDate.getTime())) {
+      endDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+    }
+
+    // 1. Payments
+    const payments = await this.prisma.payment.findMany({
+      where: {
+        gymId,
+        createdAt: { gte: startDate, lte: endDate },
+      },
+      include: {
+        receivedBy: { select: { id: true, name: true } },
+      },
+    });
+
+    let cashPayments = 0;
+    let cardPayments = 0;
+    let instapayPayments = 0;
+    let walletPayments = 0;
+    let bankTransferPayments = 0;
+
+    for (const p of payments) {
+      const piasters = decimalToPiasters(p.amount);
+      if (p.method === "CASH") cashPayments += piasters;
+      else if (p.method === "CARD") cardPayments += piasters;
+      else if (p.method === "INSTAPAY") instapayPayments += piasters;
+      else if (p.method === "WALLET") walletPayments += piasters;
+      else if (p.method === "BANK_TRANSFER") bankTransferPayments += piasters;
+    }
+
+    // 2. Vouchers
+    const vouchers = await this.prisma.cashVoucher.findMany({
+      where: {
+        gymId,
+        createdAt: { gte: startDate, lte: endDate },
+      },
+    });
+
+    let cashReceiptVouchers = 0;
+    let cashDisbursementVouchers = 0;
+
+    for (const v of vouchers) {
+      const piasters = decimalToPiasters(v.amount);
+      if (v.type === "RECEIPT") {
+        cashReceiptVouchers += piasters;
+      } else if (v.type === "DISBURSEMENT") {
+        cashDisbursementVouchers += piasters;
+      }
+    }
+
+    const totalInflow =
+      cashPayments +
+      cashReceiptVouchers +
+      cardPayments +
+      instapayPayments +
+      walletPayments +
+      bankTransferPayments;
+
+    // 3. Expenses
+    const expenses = await this.prisma.expense.findMany({
+      where: {
+        gymId,
+        createdAt: { gte: startDate, lte: endDate },
+        voidedAt: null,
+      },
+      include: {
+        createdBy: { select: { id: true, name: true, role: true } },
+        shift: {
+          include: {
+            staff: { select: { id: true, name: true } },
+          },
+        },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+
+    let totalDrawerExpenses = 0;
+    let totalNonDrawerExpenses = 0;
+
+    for (const exp of expenses) {
+      const piasters = decimalToPiasters(exp.amount);
+      if (exp.paidFromDrawer) {
+        totalDrawerExpenses += piasters;
+      } else {
+        totalNonDrawerExpenses += piasters;
+      }
+    }
+
+    const totalExpenses = totalDrawerExpenses + totalNonDrawerExpenses + cashDisbursementVouchers;
+    const netIncome = totalInflow - totalExpenses;
+
+    // 4. Subscriptions & Staff Map
+    const staffMembers = await this.prisma.staff.findMany({
+      where: { gymId },
+      select: { id: true, name: true, role: true },
+    });
+    const staffMap = new Map<string, string>(staffMembers.map((st) => [st.id, st.name]));
+
+    const subscriptions = await this.prisma.subscription.findMany({
+      where: {
+        gymId,
+        createdAt: { gte: startDate, lte: endDate },
+      },
+      include: {
+        member: { select: { id: true, name: true, phone: true, code: true } },
+        plan: { select: { id: true, name: true, kind: true, durationDays: true, price: true } },
+        assignments: {
+          include: {
+            coach: { select: { id: true, name: true } },
+          },
+        },
+        invoiceItem: {
+          include: {
+            allocations: true,
+            invoice: {
+              include: {
+                payments: true,
+                items: true,
+              },
+            },
+          },
+        },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+
+    const mappedSubscriptions = subscriptions.map((s) => {
+      const subPrice = decimalToPiasters(s.price);
+      let collected = (s.invoiceItem?.allocations || []).reduce(
+        (sum: number, a: any) => sum + decimalToPiasters(a.amount),
+        0
+      );
+
+      if (collected === 0 && s.invoiceItem?.invoice?.payments?.length) {
+        const invPayments = s.invoiceItem.invoice.payments.reduce(
+          (sum: number, p: any) => sum + decimalToPiasters(p.amount),
+          0
+        );
+        const invItems = s.invoiceItem.invoice.items || [];
+        if (invItems.length <= 1) {
+          collected = Math.min(subPrice, invPayments);
+        } else {
+          const invTotal = s.invoiceItem.invoice.total ? decimalToPiasters(s.invoiceItem.invoice.total) : 1;
+          collected = Math.min(subPrice, Math.round((subPrice / invTotal) * invPayments));
+        }
+      }
+
+      const remaining = Math.max(0, subPrice - collected);
+      const paymentMethods = Array.from(
+        new Set((s.invoiceItem?.invoice?.payments || []).map((p: any) => p.method))
+      );
+
+      const coachName = s.assignments && s.assignments.length > 0 ? s.assignments[0]?.coach?.name || null : null;
+
+      return {
+        id: s.id,
+        createdAt: s.createdAt.toISOString(),
+        memberId: s.memberId,
+        memberName: s.member.name,
+        memberPhone: s.member.phone,
+        memberCode: s.member.code,
+        planId: s.planId,
+        planName: s.plan.name,
+        planKind: s.plan.kind,
+        durationDays: s.durationDays,
+        startDate: s.startDate.toISOString(),
+        endDate: s.endDate.toISOString(),
+        price: subPrice,
+        collected,
+        remaining,
+        paymentMethods,
+        coachName,
+        status: s.status,
+        createdByName: staffMap.get(s.createdById) || "الموظف",
+      };
+    });
+
+    const mappedExpenses = expenses.map((exp) => ({
+      id: exp.id,
+      createdAt: exp.createdAt.toISOString(),
+      category: exp.category,
+      description: exp.description || "",
+      amount: decimalToPiasters(exp.amount),
+      paidFromDrawer: exp.paidFromDrawer,
+      shiftId: exp.shiftId,
+      createdByName: exp.createdBy?.name || exp.shift?.staff?.name || "الموظف",
+    }));
+
+    const subscriptionsTotalValue = mappedSubscriptions.reduce((sum, s) => sum + s.price, 0);
+    const subscriptionsTotalCollected = mappedSubscriptions.reduce((sum, s) => sum + s.collected, 0);
+
+    return {
+      period,
+      startDate: startDate.toISOString(),
+      endDate: endDate.toISOString(),
+      totals: {
+        totalInflow,
+        cash: cashPayments + cashReceiptVouchers,
+        instapay: instapayPayments,
+        card: cardPayments,
+        wallet: walletPayments,
+        bankTransfer: bankTransferPayments,
+        cashReceiptVouchers,
+        cashDisbursementVouchers,
+        totalExpenses,
+        drawerExpenses: totalDrawerExpenses,
+        nonDrawerExpenses: totalNonDrawerExpenses,
+        netIncome,
+        subscriptionsCount: mappedSubscriptions.length,
+        subscriptionsTotalValue,
+        subscriptionsTotalCollected,
+        expensesCount: mappedExpenses.length,
+        paymentsCount: payments.length,
+      },
+      subscriptions: mappedSubscriptions,
+      expenses: mappedExpenses,
+    };
+  }
 }

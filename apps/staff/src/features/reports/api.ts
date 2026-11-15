@@ -1,5 +1,77 @@
 import { http } from "../../lib/api";
 
+export interface ComprehensiveReportResponse {
+  period: string;
+  startDate: string;
+  endDate: string;
+  totals: {
+    totalInflow: number;
+    cash: number;
+    instapay: number;
+    card: number;
+    wallet: number;
+    bankTransfer: number;
+    cashReceiptVouchers: number;
+    cashDisbursementVouchers: number;
+    totalExpenses: number;
+    drawerExpenses: number;
+    nonDrawerExpenses: number;
+    netIncome: number;
+    subscriptionsCount: number;
+    subscriptionsTotalValue: number;
+    subscriptionsTotalCollected: number;
+    expensesCount: number;
+    paymentsCount: number;
+  };
+  subscriptions: Array<{
+    id: string;
+    createdAt: string;
+    memberId: string;
+    memberName: string;
+    memberPhone: string;
+    memberCode: string;
+    planId: string;
+    planName: string;
+    planKind: string;
+    durationDays: number;
+    startDate: string;
+    endDate: string;
+    price: number;
+    collected: number;
+    remaining: number;
+    paymentMethods: string[];
+    coachName: string | null;
+    status: string;
+    createdByName: string;
+  }>;
+  expenses: Array<{
+    id: string;
+    createdAt: string;
+    category: string;
+    description: string;
+    amount: number;
+    paidFromDrawer: boolean;
+    shiftId: string;
+    createdByName: string;
+  }>;
+}
+
+export async function fetchComprehensiveStatement(params: {
+  period?: "daily" | "weekly" | "monthly" | "custom";
+  from?: string;
+  to?: string;
+  date?: string;
+}): Promise<ComprehensiveReportResponse> {
+  const searchParams = new URLSearchParams();
+  if (params.period) searchParams.set("period", params.period);
+  if (params.from) searchParams.set("from", params.from);
+  if (params.to) searchParams.set("to", params.to);
+  if (params.date) searchParams.set("date", params.date);
+
+  const query = searchParams.toString() ? `?${searchParams.toString()}` : "";
+  return http.get<ComprehensiveReportResponse>(`/reports/comprehensive-statement${query}`);
+}
+
 export async function fetchDailyRevenue(date?: string): Promise<any> {
   const query = date ? `?date=${date}` : "";
   return http.get<any>(`/reports/daily-revenue${query}`);
