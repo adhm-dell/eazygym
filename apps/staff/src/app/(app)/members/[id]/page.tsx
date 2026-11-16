@@ -129,6 +129,17 @@ export default function MemberProfilePage() {
           >
             <ArrowRight className="h-4 w-4" />
           </Link>
+          {member.photoUrl ? (
+            <img
+              src={member.photoUrl}
+              alt={member.name}
+              className="h-12 w-12 rounded-2xl object-cover border border-[#E1E5DF] shadow-xs shrink-0"
+            />
+          ) : (
+            <div className="h-12 w-12 rounded-2xl bg-gray-100 border border-[#E1E5DF] flex items-center justify-center text-gray-400 shrink-0">
+              <User className="h-6 w-6" />
+            </div>
+          )}
           <div>
             <div className="flex items-center gap-2">
               <h1 className="text-2xl font-black text-[#14181F] tracking-tight">{member.name}</h1>

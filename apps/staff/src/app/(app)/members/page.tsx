@@ -435,9 +435,17 @@ export default function MembersListPage() {
                       {/* Member Info */}
                       <td className="p-4">
                         <div className="flex items-center gap-3">
-                          <div className="h-10 w-10 rounded-xl bg-gray-100 text-gray-700 font-bold flex items-center justify-center shrink-0 border border-gray-200">
-                            {member.name.slice(0, 2)}
-                          </div>
+                          {member.photoUrl ? (
+                            <img
+                              src={member.photoUrl}
+                              alt={member.name}
+                              className="h-10 w-10 rounded-xl object-cover border border-gray-200 shadow-xs shrink-0"
+                            />
+                          ) : (
+                            <div className="h-10 w-10 rounded-xl bg-gray-100 text-gray-700 font-bold flex items-center justify-center shrink-0 border border-gray-200">
+                              {member.name.slice(0, 2)}
+                            </div>
+                          )}
                           <div>
                             <Link
                               href={`/members/${member.id}`}
