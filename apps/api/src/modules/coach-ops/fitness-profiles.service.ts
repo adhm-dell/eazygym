@@ -576,7 +576,31 @@ export class FitnessProfilesService {
     const settings = await this.getGymSettings(gymId);
     const now = new Date();
 
-    const [queue, allShifts, activeBreaks] = await Promise.all([
+    // 1. Ensure all active coaches are in the queue
+    const activeCoaches = await this.prisma.staff.findMany({
+      where: { gymId, role: "COACH", isActive: true },
+      select: { id: true },
+    });
+
+    const existingQueue = await this.prisma.coachRotationQueue.findMany({
+      where: { gymId },
+      select: { coachId: true, position: true },
+    });
+    const existingIds = new Set(existingQueue.map((q) => q.coachId));
+    let maxPos = existingQueue.reduce((max, q) => Math.max(max, q.position), 0);
+
+    for (const c of activeCoaches) {
+      if (!existingIds.has(c.id)) {
+        maxPos += 1;
+        await this.prisma.coachRotationQueue.upsert({
+          where: { gymId_coachId: { gymId, coachId: c.id } },
+          create: { gymId, coachId: c.id, position: maxPos },
+          update: {},
+        });
+      }
+    }
+
+    const [queue, allShifts, activeBreaks, traineeCounts] = await Promise.all([
       this.prisma.coachRotationQueue.findMany({
         where: { gymId },
         orderBy: { position: "asc" },
@@ -590,9 +614,15 @@ export class FitnessProfilesService {
       this.prisma.coachBreak.findMany({
         where: { gymId, status: "ACTIVE" },
       }),
+      this.prisma.coachTrainee.groupBy({
+        by: ["coachId"],
+        where: { gymId, isActive: true },
+        _count: { id: true },
+      }),
     ]);
 
     const activeBreakCoachIds = new Set(activeBreaks.map((b) => b.coachId));
+    const traineeMap = new Map<string, number>(traineeCounts.map((t) => [t.coachId, t._count.id]));
 
     return queue.map((item: any) => {
       const coachShifts: CoachShiftRow[] = allShifts
@@ -607,13 +637,163 @@ export class FitnessProfilesService {
 
       const onShift = isOnShift(coachShifts, now, settings.timezone);
       const onBreak = activeBreakCoachIds.has(item.coachId);
+      const activeTraineesCount = traineeMap.get(item.coachId) ?? 0;
 
       return {
         ...item,
         onShift,
         onBreak,
+        activeTraineesCount,
       };
     });
+  }
+
+  /**
+   * Suggests the fairest coach for a Private Training (PT) subscription using rotation rules:
+   * 1. Active coaches on-shift and not on break.
+   * 2. Lowest active trainees count (least loaded) gets top priority.
+   * 3. Rotation queue position is used as tie-breaker.
+   * 4. Fallback to least loaded active coach if none currently on-shift.
+   */
+  async suggestCoachForPt(gymId: string, memberId?: string, tx?: any) {
+    const prismaClient = tx || this.prisma;
+    const settings = await this.getGymSettings(gymId, prismaClient);
+    const now = new Date();
+
+    // 1. Get all active coaches for this gym
+    const coaches = await prismaClient.staff.findMany({
+      where: { gymId, role: "COACH", isActive: true },
+      select: { id: true, name: true, email: true, role: true, isActive: true },
+    });
+
+    if (coaches.length === 0) {
+      return { recommendedCoach: null, candidates: [], reason: "NO_ACTIVE_COACHES" };
+    }
+
+    // 2. Ensure all active coaches exist in coachRotationQueue
+    const existingQueue = await prismaClient.coachRotationQueue.findMany({
+      where: { gymId },
+      orderBy: { position: "asc" },
+    });
+    const existingCoachIds = new Set(existingQueue.map((q: any) => q.coachId));
+    let maxPos = existingQueue.reduce((max: number, q: any) => Math.max(max, q.position), 0);
+
+    for (const coach of coaches) {
+      if (!existingCoachIds.has(coach.id)) {
+        maxPos += 1;
+        await prismaClient.coachRotationQueue.upsert({
+          where: { gymId_coachId: { gymId, coachId: coach.id } },
+          create: { gymId, coachId: coach.id, position: maxPos },
+          update: {},
+        });
+      }
+    }
+
+    // 3. Fetch shifts, breaks, queue, and active trainees
+    const [allShifts, activeBreaks, queueEntries, activeTraineeCounts] = await Promise.all([
+      prismaClient.coachShift.findMany({
+        where: { gymId, isActive: true },
+      }),
+      prismaClient.coachBreak.findMany({
+        where: { gymId, status: "ACTIVE" },
+      }),
+      prismaClient.coachRotationQueue.findMany({
+        where: { gymId },
+        orderBy: { position: "asc" },
+      }),
+      prismaClient.coachTrainee.groupBy({
+        by: ["coachId"],
+        where: { gymId, isActive: true },
+        _count: { id: true },
+      }),
+    ]);
+
+    const activeBreakCoachIds = new Set(activeBreaks.map((b: any) => b.coachId));
+    const traineeCountMap = new Map<string, number>(
+      activeTraineeCounts.map((t: any) => [t.coachId, t._count.id])
+    );
+
+    const rotationCoaches: RotationCoach[] = coaches.map((c: any) => {
+      const coachShifts: CoachShiftRow[] = allShifts
+        .filter((s: any) => s.coachId === c.id)
+        .map((s: any) => ({
+          coachId: s.coachId,
+          dayOfWeek: s.dayOfWeek,
+          startTime: s.startTime,
+          endTime: s.endTime,
+          isActive: s.isActive,
+        }));
+
+      const onShift = isOnShift(coachShifts, now, settings.timezone);
+      const onBreak = activeBreakCoachIds.has(c.id);
+
+      return {
+        id: c.id,
+        isActive: c.isActive,
+        onShift,
+        onBreak,
+        assignmentsCount: traineeCountMap.get(c.id) ?? 0,
+      };
+    });
+
+    const queue: QueueEntry[] = queueEntries.map((q: any) => ({
+      coachId: q.coachId,
+      position: q.position,
+    }));
+
+    // Domain recommendation
+    const recommendation = recommendCoach({
+      coaches: rotationCoaches,
+      queue,
+      rejectedCoachIds: [],
+    });
+
+    let targetCoachId = recommendation.coachId;
+    let reason = recommendation.reason;
+
+    // Fallback if no coach is on-shift right now (e.g., subscription created before morning shift)
+    if (!targetCoachId) {
+      const activeCandidates = rotationCoaches.filter((c) => c.isActive && !c.onBreak);
+      const list = activeCandidates.length > 0 ? activeCandidates : rotationCoaches.filter((c) => c.isActive);
+      if (list.length > 0) {
+        const posMap = new Map(queue.map((q) => [q.coachId, q.position]));
+        list.sort((a, b) => {
+          const countDiff = (a.assignmentsCount ?? 0) - (b.assignmentsCount ?? 0);
+          if (countDiff !== 0) return countDiff;
+          return (posMap.get(a.id) ?? 999) - (posMap.get(b.id) ?? 999);
+        });
+        targetCoachId = list[0]?.id || null;
+        reason = "FALLBACK_OFF_SHIFT" as any;
+      }
+    }
+
+    const posMap = new Map(queue.map((q) => [q.coachId, q.position]));
+    const candidates = coaches.map((c: any) => {
+      const rc = rotationCoaches.find((r) => r.id === c.id);
+      return {
+        id: c.id,
+        name: c.name,
+        email: c.email,
+        isOnShift: Boolean(rc?.onShift),
+        onBreak: Boolean(rc?.onBreak),
+        activeTraineesCount: rc?.assignmentsCount ?? 0,
+        queuePosition: posMap.get(c.id) ?? 999,
+        isRecommended: c.id === targetCoachId,
+      };
+    }).sort((a: any, b: any) => {
+      if (a.isRecommended) return -1;
+      if (b.isRecommended) return 1;
+      if (a.isOnShift !== b.isOnShift) return a.isOnShift ? -1 : 1;
+      if (a.activeTraineesCount !== b.activeTraineesCount) return a.activeTraineesCount - b.activeTraineesCount;
+      return a.queuePosition - b.queuePosition;
+    });
+
+    const recCandidate = candidates.find((c: any) => c.id === targetCoachId) || null;
+
+    return {
+      recommendedCoach: recCandidate ? { ...recCandidate, reason } : null,
+      candidates,
+    };
   }
 
   async updateRotationQueue(gymId: string, dto: UpdateRotationQueueDto) {

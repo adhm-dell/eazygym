@@ -48,6 +48,7 @@ export interface CoachQueueItem {
   position: number;
   onShift?: boolean;
   onBreak?: boolean;
+  activeTraineesCount?: number;
   coach: {
     id: string;
     name: string;
@@ -184,6 +185,32 @@ export const coachOpsApi = {
   // Rotation & Assignments
   getRotationQueue: () => {
     return http.get<CoachQueueItem[]>("/coach-rotation-queue");
+  },
+
+  suggestPtCoach: (memberId?: string) => {
+    const params = memberId ? `?memberId=${memberId}` : "";
+    return http.get<{
+      recommendedCoach: {
+        id: string;
+        name: string;
+        email?: string;
+        isOnShift: boolean;
+        onBreak: boolean;
+        activeTraineesCount: number;
+        queuePosition: number;
+        reason?: string;
+      } | null;
+      candidates: Array<{
+        id: string;
+        name: string;
+        email?: string;
+        isOnShift: boolean;
+        onBreak: boolean;
+        activeTraineesCount: number;
+        queuePosition: number;
+        isRecommended: boolean;
+      }>;
+    }>(`/coach-rotation/suggest-pt${params}`);
   },
 
   getAssignments: (status?: string) => {

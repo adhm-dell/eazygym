@@ -18,6 +18,7 @@ import {
   endDateAfterFreeze,
   splitOnTransfer,
   buildMilestones,
+  moveToBack,
   toMinor,
   type HeldMilestone,
   type AccessSubscription,
@@ -168,48 +169,101 @@ export class SubscriptionsService {
       },
     });
 
-    // PT Coach assignment
-    if (params.plan.kind === "PT" && params.options?.coachId) {
-      await tx.coachAssignment.create({
-        data: {
-          subscriptionId: sub.id,
-          coachId: params.options.coachId,
-          fromDate: requestedStart,
-          toDate: null,
-        },
-      });
+    // PT Coach assignment (Manual or Auto-Rotation)
+    if (params.plan.kind === "PT") {
+      let targetCoachId = params.options?.coachId;
+      let assignedViaRotation = false;
 
-      await tx.coachTrainee.upsert({
-        where: {
-          gymId_coachId_memberId: {
-            gymId: params.gymId,
-            coachId: params.options.coachId,
-            memberId: params.memberId,
+      // If no coach specified or explicitly set to AUTO / ROTATION, resolve via rotation
+      if (!targetCoachId || targetCoachId === "AUTO" || targetCoachId === "ROTATION") {
+        const suggestion = await this.fitnessProfilesService.suggestCoachForPt(
+          params.gymId,
+          params.memberId,
+          tx
+        );
+        if (suggestion?.recommendedCoach?.id) {
+          targetCoachId = suggestion.recommendedCoach.id;
+          assignedViaRotation = true;
+        }
+      }
+
+      if (targetCoachId) {
+        await tx.coachAssignment.create({
+          data: {
+            subscriptionId: sub.id,
+            coachId: targetCoachId,
+            fromDate: requestedStart,
+            toDate: null,
+            reason: assignedViaRotation ? "AUTO_ROTATION" : "MANUAL_ASSIGNMENT",
           },
-        },
-        update: { isActive: true },
-        create: {
-          gymId: params.gymId,
-          coachId: params.options.coachId,
-          memberId: params.memberId,
-          isActive: true,
-          freeSessionsGranted: params.plan.freePtSessions || 0,
-        },
-      });
+        });
 
-      // Generate commission milestones
-      await this.commissionsService.generateMilestones(
-        tx,
-        params.gymId,
-        {
-          id: sub.id,
-          price: sub.price,
-          commissionMilestones: sub.commissionMilestones || 1,
-          startDate: sub.startDate,
-          durationDays: sub.durationDays,
-        },
-        params.options.coachId
-      );
+        await tx.coachTrainee.upsert({
+          where: {
+            gymId_coachId_memberId: {
+              gymId: params.gymId,
+              coachId: targetCoachId,
+              memberId: params.memberId,
+            },
+          },
+          update: { isActive: true },
+          create: {
+            gymId: params.gymId,
+            coachId: targetCoachId,
+            memberId: params.memberId,
+            isActive: true,
+            freeSessionsGranted: params.plan.freePtSessions || 0,
+          },
+        });
+
+        // Generate commission milestones
+        await this.commissionsService.generateMilestones(
+          tx,
+          params.gymId,
+          {
+            id: sub.id,
+            price: sub.price,
+            commissionMilestones: sub.commissionMilestones || 1,
+            startDate: sub.startDate,
+            durationDays: sub.durationDays,
+          },
+          targetCoachId
+        );
+
+        // If assigned via rotation, move the coach to the back of the queue!
+        if (assignedViaRotation) {
+          const queueEntries = await tx.coachRotationQueue.findMany({
+            where: { gymId: params.gymId },
+            orderBy: { position: "asc" },
+          });
+          const queue = queueEntries.map((q: any) => ({ coachId: q.coachId, position: q.position }));
+          const updatedQueue = moveToBack(queue, targetCoachId);
+          for (const q of updatedQueue) {
+            await tx.coachRotationQueue.upsert({
+              where: { gymId_coachId: { gymId: params.gymId, coachId: q.coachId } },
+              create: { gymId: params.gymId, coachId: q.coachId, position: q.position },
+              update: { position: q.position },
+            });
+          }
+
+          // Send notification to the coach about the PT assignment
+          const member = await tx.member.findUnique({
+            where: { id: params.memberId },
+            select: { name: true },
+          });
+          await tx.notification.create({
+            data: {
+              gymId: params.gymId,
+              recipientType: "STAFF",
+              recipientId: targetCoachId,
+              type: "NEW_MEMBER_ASSIGNMENT",
+              title: "مشترك خاص جديد (PT) بالدور",
+              body: `تم إسناد العضو ${member?.name || ""} لك في اشتراك تدريب خاص (${params.plan.name}) بنظام الروتيشن العادل.`,
+              dedupeKey: `pt-assign:${sub.id}:${targetCoachId}`,
+            },
+          });
+        }
+      }
     }
 
     // CLASS Slots assignment

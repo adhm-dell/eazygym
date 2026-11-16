@@ -114,6 +114,15 @@ export class FitnessProfilesController {
     return this.fitnessService.getRotationQueue(user.gymId);
   }
 
+  @Get("coach-rotation/suggest-pt")
+  @Roles("SUPER_ADMIN", "GYM_ADMIN", "RECEPTION")
+  async suggestCoachForPt(
+    @CurrentUser() user: any,
+    @Query("memberId") memberId?: string
+  ) {
+    return this.fitnessService.suggestCoachForPt(user.gymId, memberId);
+  }
+
   @Put("coach-rotation-queue")
   @Roles("SUPER_ADMIN", "GYM_ADMIN")
   async updateRotationQueue(

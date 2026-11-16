@@ -20,6 +20,8 @@ import {
   Banknote,
   Smartphone,
   RotateCcw,
+  UserCheck,
+  Sparkles,
   Barcode,
   UserPlus,
   X,
@@ -134,6 +136,11 @@ export default function PosSellPage() {
   const [planStartDate, setPlanStartDate] = useState("2026-11-04");
   const [planCoachId, setPlanCoachId] = useState<string>("");
   const [planClassSlotId, setPlanClassSlotId] = useState<string>("");
+
+  // PT Rotation Assignment
+  const [ptAssignMode, setPtAssignMode] = useState<"ROTATION" | "MANUAL">("ROTATION");
+  const [suggestedPtCoach, setSuggestedPtCoach] = useState<any | null>(null);
+  const [isLoadingPtSuggestion, setIsLoadingPtSuggestion] = useState(false);
 
   // Discounts
   const [promoCodeInput, setPromoCodeInput] = useState("");
@@ -538,17 +545,50 @@ export default function PosSellPage() {
       ? plan.classScheduleId
       : classSchedules[0]?.id || "";
     setPlanClassSlotId(defaultSlot);
+
+    // If PT plan, fetch fair rotation recommendation
+    if (plan.kind === "PT") {
+      setPtAssignMode("ROTATION");
+      setIsLoadingPtSuggestion(true);
+      coachOpsApi
+        .suggestPtCoach(selectedMember?.id)
+        .then((res) => {
+          if (res?.recommendedCoach) {
+            setSuggestedPtCoach(res.recommendedCoach);
+            setPlanCoachId(res.recommendedCoach.id);
+          } else {
+            setSuggestedPtCoach(null);
+            setPlanCoachId(coaches[0]?.id || "");
+          }
+        })
+        .catch(() => {
+          setSuggestedPtCoach(null);
+          setPlanCoachId(coaches[0]?.id || "");
+        })
+        .finally(() => {
+          setIsLoadingPtSuggestion(false);
+        });
+    }
   };
 
   // Confirm plan addition to cart
   const handleConfirmAddPlan = () => {
     if (!configuringPlan) return;
-    const coach = coaches.find((c) => c.id === planCoachId);
+    const isPtRotation = configuringPlan.kind === "PT" && ptAssignMode === "ROTATION";
+    const resolvedCoachId = isPtRotation
+      ? suggestedPtCoach?.id || "AUTO"
+      : planCoachId;
+
+    const coach = coaches.find((c) => c.id === resolvedCoachId) || (suggestedPtCoach?.id === resolvedCoachId ? suggestedPtCoach : null);
     const cls = classSchedules.find((cs) => cs.id === planClassSlotId);
+
+    const coachDisplayName = isPtRotation
+      ? `${coach?.name || "ترشيح ذكي"} (بالدور 🎯)`
+      : coach?.name || "بدون مدرب";
 
     const title =
       configuringPlan.kind === "PT"
-        ? `${configuringPlan.name} · ${coach ? coach.name : "بدون مدرب"}`
+        ? `${configuringPlan.name} · ${coachDisplayName}`
         : configuringPlan.kind === "CLASS"
         ? `${configuringPlan.name} · ${cls ? cls.name : "حصة محددة"}`
         : configuringPlan.name;
@@ -563,8 +603,8 @@ export default function PosSellPage() {
         unitPrice: configuringPlan.price,
         quantity: 1,
         startDate: planStartDate,
-        coachId: configuringPlan.kind === "PT" ? planCoachId : undefined,
-        coachName: configuringPlan.kind === "PT" ? coach?.name : undefined,
+        coachId: configuringPlan.kind === "PT" ? resolvedCoachId : undefined,
+        coachName: configuringPlan.kind === "PT" ? (isPtRotation ? `${coach?.name || "كابتن"} (بالدور)` : coach?.name) : undefined,
         classSlotId: configuringPlan.kind === "CLASS" ? planClassSlotId : undefined,
         className: configuringPlan.kind === "CLASS" ? cls?.name : undefined,
         freezeMaxCount: configuringPlan.freezeMaxCount,
@@ -2176,19 +2216,122 @@ export default function PosSellPage() {
           </div>
 
           {configuringPlan?.kind === "PT" && (
-            <div>
-              <label className="font-bold block mb-1">المدرب الشخصي المسؤول (Coach):</label>
-              <select
-                value={planCoachId}
-                onChange={(e) => setPlanCoachId(e.target.value)}
-                className="w-full px-3 py-2 bg-[#F2F4F1] border border-[#E1E5DF] rounded-xl text-[14px] font-bold"
-              >
-                {coaches.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
+            <div className="space-y-3 bg-[#F2F4F1] p-3.5 rounded-2xl border border-[#E1E5DF]">
+              <div className="flex items-center justify-between">
+                <label className="font-bold text-xs text-[#14181F] flex items-center gap-1.5">
+                  <RotateCcw className="h-4 w-4 text-[#14181F]" />
+                  <span>تحديد الكابتن المسؤول (PT Coach):</span>
+                </label>
+                <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
+                  نظام الروتيشن العادل
+                </span>
+              </div>
+
+              {/* Mode Selector Tabs */}
+              <div className="grid grid-cols-2 gap-2 p-1 bg-white rounded-xl border border-[#E1E5DF]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPtAssignMode("ROTATION");
+                    if (suggestedPtCoach) setPlanCoachId(suggestedPtCoach.id);
+                  }}
+                  className={`py-2 px-3 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                    ptAssignMode === "ROTATION"
+                      ? "bg-[#14181F] text-[#C6F24E] shadow-sm"
+                      : "text-[#5B6470] hover:text-[#14181F]"
+                  }`}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>ترشيح تلقائي بالدور (Rotation)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setPtAssignMode("MANUAL")}
+                  className={`py-2 px-3 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                    ptAssignMode === "MANUAL"
+                      ? "bg-[#14181F] text-[#C6F24E] shadow-sm"
+                      : "text-[#5B6470] hover:text-[#14181F]"
+                  }`}
+                >
+                  <UserCheck className="h-3.5 w-3.5" />
+                  <span>اختيار يدوي لكابتن محدد</span>
+                </button>
+              </div>
+
+              {/* Rotation Mode Preview Card */}
+              {ptAssignMode === "ROTATION" && (
+                <div className="p-3.5 bg-white rounded-xl border border-[#E1E5DF] space-y-2.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold text-[#5B6470]">الكابتن المقترح بالدور الآن:</span>
+                    {isLoadingPtSuggestion ? (
+                      <span className="text-xs text-[#5B6470] flex items-center gap-1">
+                        <Loader2 className="h-3 w-3 animate-spin" /> جاري فحص الورديات وطابور الدور...
+                      </span>
+                    ) : suggestedPtCoach ? (
+                      <span className="font-bold text-sm text-[#14181F] flex items-center gap-1.5">
+                        كابتن {suggestedPtCoach.name}
+                        {suggestedPtCoach.isOnShift ? (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                            على الوردية الآن
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+                            خارج الوردية (الأقل حملاً)
+                          </span>
+                        )}
+                      </span>
+                    ) : (
+                      <span className="text-xs text-amber-700 font-bold">سيتم التعيين لأول مدرب متاح</span>
+                    )}
+                  </div>
+
+                  {suggestedPtCoach && (
+                    <div className="flex items-center gap-2 pt-1 border-t border-[#E1E5DF]/70 text-[11px] text-[#5B6470]">
+                      <span className="bg-[#F2F4F1] px-2 py-0.5 rounded-md font-medium">
+                        👥 المتدربين النشطين لديه: <b>{suggestedPtCoach.activeTraineesCount ?? 0}</b> (الأقل ضغطاً)
+                      </span>
+                      <span className="bg-[#F2F4F1] px-2 py-0.5 rounded-md font-medium">
+                        🎯 ترتيبه في الدور: رقم <b>{suggestedPtCoach.queuePosition ?? 1}</b>
+                      </span>
+                    </div>
+                  )}
+
+                  <p className="text-[11px] text-[#5B6470] pt-0.5">
+                    💡 يضمن نظام الروتيشن توزيع المشتركين بعدالة بناءً على أولوية الأقل متدربين وترتيب الدور، ويقوم بنقل المدرب لآخر الطابور فور إتمام الاشتراك.
+                  </p>
+                </div>
+              )}
+
+              {/* Manual Mode Dropdown with Auto-Suggest quick button */}
+              {ptAssignMode === "MANUAL" && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-[#5B6470]">حدد الكابتن الذي طلبه العضو:</span>
+                    {suggestedPtCoach && (
+                      <button
+                        type="button"
+                        onClick={() => setPlanCoachId(suggestedPtCoach.id)}
+                        className="text-[11px] font-bold text-blue-600 hover:text-blue-800 flex items-center gap-1 cursor-pointer"
+                      >
+                        <Sparkles className="h-3 w-3" />
+                        <span>اقتراح كابتن الدور ({suggestedPtCoach.name})</span>
+                      </button>
+                    )}
+                  </div>
+                  <select
+                    value={planCoachId}
+                    onChange={(e) => setPlanCoachId(e.target.value)}
+                    className="w-full px-3 py-2 bg-white border border-[#14181F] rounded-xl text-[13px] font-bold focus:outline-none focus:ring-2 focus:ring-[#C6F24E]"
+                  >
+                    {coaches.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        كابتن {c.name} {suggestedPtCoach?.id === c.id ? "⭐ (المستحق في الدور)" : ""}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
           )}
 

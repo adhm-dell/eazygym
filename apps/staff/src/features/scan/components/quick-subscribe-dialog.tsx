@@ -23,6 +23,7 @@ import {
   X,
   Split,
   CheckCircle2,
+  Loader2,
 } from "lucide-react";
 import { sellApi } from "../../sell/api";
 import { membersApi } from "../../members/api";
@@ -111,6 +112,10 @@ export function QuickSubscribeDialog({
   const [selectedCoachId, setSelectedCoachId] = useState<string>("");
   const [selectedClassSlotId, setSelectedClassSlotId] = useState<string>("");
 
+  // PT Rotation State
+  const [suggestedPtCoach, setSuggestedPtCoach] = useState<any | null>(null);
+  const [isLoadingPtSuggestion, setIsLoadingPtSuggestion] = useState<boolean>(false);
+
   // Payment State
   const [paymentMethod, setPaymentMethod] = useState<"CASH" | "INSTAPAY" | "CARD" | "WALLET">("CASH");
   const [paymentRef, setPaymentRef] = useState<string>("");
@@ -185,6 +190,24 @@ export function QuickSubscribeDialog({
   }, [isOpen, activeMember?.id]);
 
   const selectedPlan = plans.find((p) => p.id === selectedPlanId);
+
+  // PT Rotation Suggestion
+  useEffect(() => {
+    if (isOpen && selectedPlan?.kind === "PT") {
+      setIsLoadingPtSuggestion(true);
+      coachOpsApi
+        .suggestPtCoach(activeMember?.id)
+        .then((res) => {
+          if (res?.recommendedCoach) {
+            setSuggestedPtCoach(res.recommendedCoach);
+          } else {
+            setSuggestedPtCoach(null);
+          }
+        })
+        .catch(() => setSuggestedPtCoach(null))
+        .finally(() => setIsLoadingPtSuggestion(false));
+    }
+  }, [isOpen, selectedPlan?.kind, activeMember?.id]);
 
   // Pre-select linked class slot if plan has one
   useEffect(() => {
@@ -281,7 +304,7 @@ export function QuickSubscribeDialog({
           unitPrice: selectedPlan.price,
           subscription: {
             startDate: startDate ? new Date(startDate).toISOString() : new Date().toISOString(),
-            coachId: selectedCoachId || undefined,
+            coachId: selectedPlan.kind === "PT" ? (selectedCoachId || "AUTO") : undefined,
             classSlotIds: selectedClassSlotId ? [selectedClassSlotId] : undefined,
           },
         },
@@ -627,22 +650,62 @@ export function QuickSubscribeDialog({
 
               {/* Coach selector for PT */}
               {selectedPlan.kind === "PT" && (
-                <div>
-                  <label className="text-[11px] font-bold text-[#5B6470] block mb-1">
-                    المدرب المسند
-                  </label>
+                <div className="space-y-2 bg-[#F2F4F1] p-3 rounded-xl border border-[#E1E5DF]">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[11px] font-bold text-[#14181F] block">
+                      المدرب المسند (PT Coach):
+                    </label>
+                    <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
+                      نظام الروتيشن العادل
+                    </span>
+                  </div>
+
                   <select
                     value={selectedCoachId}
                     onChange={(e) => setSelectedCoachId(e.target.value)}
-                    className="w-full bg-[#F2F4F1] border border-[#E1E5DF] rounded-xl px-3 py-2 text-xs font-bold"
+                    className="w-full bg-white border border-[#14181F] rounded-xl px-3 py-2 text-xs font-bold"
                   >
-                    <option value="">ترشيح تلقائي عبر الروتيشن (Rotation)</option>
+                    <option value="">🎯 ترشيح تلقائي عبر الروتيشن (Auto-Rotation)</option>
                     {coaches.map((c) => (
                       <option key={c.id} value={c.id}>
-                        الكابتن: {c.name}
+                        الكابتن: {c.name} {suggestedPtCoach?.id === c.id ? "⭐ (المستحق في الدور)" : ""}
                       </option>
                     ))}
                   </select>
+
+                  {!selectedCoachId && (
+                    <div className="p-2.5 bg-white rounded-lg border border-[#E1E5DF] text-[11px] space-y-1">
+                      <div className="flex items-center justify-between font-bold">
+                        <span className="text-[#5B6470]">الكابتن المقترح بالدور الآن:</span>
+                        {isLoadingPtSuggestion ? (
+                          <span className="text-[#5B6470] flex items-center gap-1">
+                            <Loader2 className="h-3 w-3 animate-spin" /> جاري الفحص...
+                          </span>
+                        ) : suggestedPtCoach ? (
+                          <span className="text-[#14181F] flex items-center gap-1">
+                            كابتن {suggestedPtCoach.name}
+                            {suggestedPtCoach.isOnShift ? (
+                              <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                                على الوردية
+                              </span>
+                            ) : (
+                              <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
+                                خارج الوردية
+                              </span>
+                            )}
+                          </span>
+                        ) : (
+                          <span className="text-amber-700">سيتم التعيين لأول مدرب متاح</span>
+                        )}
+                      </div>
+                      {suggestedPtCoach && (
+                        <div className="text-[10px] text-[#5B6470] flex items-center gap-2 pt-0.5">
+                          <span>👥 المشتركين النشطين لديه: <b>{suggestedPtCoach.activeTraineesCount ?? 0}</b></span>
+                          <span>🎯 ترتيب الدور: رقم <b>{suggestedPtCoach.queuePosition ?? 1}</b></span>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
