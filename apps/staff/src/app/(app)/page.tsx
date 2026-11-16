@@ -177,6 +177,7 @@ export default function ReceptionScanPage() {
 
   // Full Screen / Interactive Result Overlay state
   const [activeResult, setActiveResult] = useState<ScanResult | null>(null);
+  const [zoomedPhoto, setZoomedPhoto] = useState<string | null>(null);
   const autoDismissTimerRef = useRef<NodeJS.Timeout | null>(null);
 
   // Multi-subscription disambiguation modal
@@ -897,27 +898,35 @@ export default function ReceptionScanPage() {
                 </h2>
               </div>
 
-              <div className="flex items-center gap-3 sm:flex-row-reverse sm:text-end">
+              <div className="flex items-center gap-4 sm:flex-row-reverse sm:text-end">
                 {activeResult.member?.photoUrl ? (
-                  <img
-                    src={activeResult.member.photoUrl}
-                    alt={activeResult.member.name}
-                    className="h-16 w-16 sm:h-20 sm:w-20 rounded-2xl object-cover border-2 border-white/40 shadow-md shrink-0 bg-white/10"
-                  />
+                  <div className="relative group shrink-0">
+                    <img
+                      src={activeResult.member.photoUrl}
+                      alt={activeResult.member.name}
+                      onClick={() => setZoomedPhoto(activeResult.member?.photoUrl || null)}
+                      className="h-28 w-28 sm:h-36 sm:w-36 md:h-40 md:w-40 rounded-3xl object-cover border-4 border-white/60 shadow-2xl bg-white/10 ring-4 ring-black/15 cursor-pointer hover:scale-105 transition-all"
+                      title="انقر لتكبير صورة العضو"
+                    />
+                    <div className="absolute -bottom-2 inset-x-0 mx-auto w-fit px-2.5 py-0.5 rounded-full bg-black/80 backdrop-blur-xs text-[10px] sm:text-[11px] text-[#C6F24E] font-black border border-white/30 whitespace-nowrap pointer-events-none shadow-md">
+                      مطابقة الوجه
+                    </div>
+                  </div>
                 ) : (
-                  <div className="h-16 w-16 sm:h-20 sm:w-20 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center text-white/50 shrink-0">
-                    <User className="h-8 w-8 text-white/70" />
+                  <div className="h-28 w-28 sm:h-36 sm:w-36 md:h-40 md:w-40 rounded-3xl bg-white/15 border-4 border-white/25 flex flex-col items-center justify-center text-white/60 shrink-0">
+                    <User className="h-12 w-12 sm:h-14 sm:w-14 text-white/70" />
+                    <span className="text-[10px] text-white/70 mt-1 font-bold">بدون صورة</span>
                   </div>
                 )}
-                <div>
-                  <p className="text-[24px] sm:text-[26px] font-bold">
+                <div className="flex-1 min-w-0">
+                  <p className="text-[26px] sm:text-[32px] md:text-[36px] font-black leading-tight">
                     {activeResult.member?.name || "عضو غير مسجل"}
                   </p>
-                  <p className="text-sm opacity-90 font-mono">
+                  <p className="text-base sm:text-lg opacity-95 font-mono font-bold mt-1">
                     كود {activeResult.member?.code || "---"}
                   </p>
                   {activeResult.member?.phone && (
-                    <p className="text-xs opacity-75 dir-ltr sm:text-end font-mono">
+                    <p className="text-xs sm:text-sm opacity-80 dir-ltr sm:text-end font-mono mt-0.5">
                       {activeResult.member.phone}
                     </p>
                   )}
@@ -2139,6 +2148,40 @@ export default function ReceptionScanPage() {
           await loadData();
         }}
       />
+
+      {/* Zoomed Member Photo Modal for Reception Face ID Check */}
+      {zoomedPhoto && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-sm animate-in fade-in duration-150"
+          onClick={() => setZoomedPhoto(null)}
+          dir="rtl"
+        >
+          <div
+            className="relative max-w-md w-full bg-white rounded-3xl p-4 shadow-2xl overflow-hidden flex flex-col items-center"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-full flex items-center justify-between pb-3 border-b border-gray-100 mb-3">
+              <span className="text-sm font-bold text-gray-900 flex items-center gap-2">
+                <span>📸 مطابقة وجه العضو (التحقق الأمني)</span>
+              </span>
+              <button
+                onClick={() => setZoomedPhoto(null)}
+                className="text-gray-400 hover:text-black p-1.5 rounded-full hover:bg-gray-100 transition-colors"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <img
+              src={zoomedPhoto}
+              alt="صورة العضو مكبرة"
+              className="w-full max-h-[70vh] object-cover rounded-2xl border border-gray-200 shadow-md"
+            />
+            <p className="mt-3 text-xs text-gray-500 font-medium text-center">
+              تأكد من مطابقة ملامح المشترك الحاضر أمامك مع الصورة المسجلة بالنظام قبل السماح بالدخول.
+            </p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
