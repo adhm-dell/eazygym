@@ -32,13 +32,14 @@ describe("B08 Commissions & Payroll Acceptance Tests", () => {
     server = app.getHttpServer();
     prisma = app.get(PrismaService);
 
-    // Clean up payroll runs and commission entries for clean test
-    await prisma.payrollLine.deleteMany();
-    await prisma.commissionEntry.deleteMany();
-    await prisma.payrollRun.deleteMany();
-    await prisma.commissionTier.deleteMany();
+    // Clean up payroll runs and commission entries for clean test (scoped to test gym)
+    const testGymId = "gym_cairo_01";
+    await prisma.payrollLine.deleteMany({ where: { run: { gymId: testGymId } } });
+    await prisma.commissionEntry.deleteMany({ where: { gymId: testGymId } });
+    await prisma.payrollRun.deleteMany({ where: { gymId: testGymId } });
+    await prisma.commissionTier.deleteMany({ where: { gymId: testGymId } });
     await prisma.paymentAllocation.deleteMany({
-      where: { coachId: { not: null } },
+      where: { coachId: { not: null }, invoice: { gymId: testGymId } },
     });
 
     // Login Admin

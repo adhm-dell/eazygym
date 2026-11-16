@@ -131,18 +131,18 @@ describe("Stage 1: Coach Rotation & First Subscription Flow Acceptance Tests", (
   };
 
   beforeEach(async () => {
-    // Clean break, assignments, profiles, queues before each test
-    await prisma.sessionParticipant.deleteMany();
-    await prisma.coachSession.deleteMany();
+    // Clean break, assignments, profiles, queues before each test for test gym
+    await prisma.sessionParticipant.deleteMany({ where: { session: { gymId } } });
+    await prisma.coachSession.deleteMany({ where: { gymId } });
     await prisma.coachTrainee.deleteMany({
-      where: { memberId: { not: "mem_mock_main" } },
+      where: { gymId, memberId: { not: "mem_mock_main" } },
     });
-    await prisma.fitnessProfileAssignment.deleteMany();
-    await prisma.fitnessProfile.deleteMany();
-    await prisma.coachBreak.deleteMany();
-    await prisma.coachShift.deleteMany();
-    await prisma.coachRotationQueue.deleteMany();
-    await prisma.notification.deleteMany();
+    await prisma.fitnessProfileAssignment.deleteMany({ where: { profile: { gymId } } });
+    await prisma.fitnessProfile.deleteMany({ where: { gymId } });
+    await prisma.coachBreak.deleteMany({ where: { gymId } });
+    await prisma.coachShift.deleteMany({ where: { gymId } });
+    await prisma.coachRotationQueue.deleteMany({ where: { gymId } });
+    await prisma.notification.deleteMany({ where: { gymId } });
 
     // Ensure Coaches A, B, C are active; Coach D is active
     await prisma.staff.updateMany({

@@ -35,11 +35,12 @@ describe("B07 Coach Operations Acceptance Tests", () => {
     server = app.getHttpServer();
     prisma = app.get(PrismaService);
 
-    // Clean up test shifts & breaks & extra test coaches
-    await prisma.sessionParticipant.deleteMany();
-    await prisma.coachSession.deleteMany();
+    // Clean up test shifts & breaks & extra test coaches for test gym
+    const testGymId = "gym_cairo_01";
+    await prisma.sessionParticipant.deleteMany({ where: { session: { gymId: testGymId } } });
+    await prisma.coachSession.deleteMany({ where: { gymId: testGymId } });
     await prisma.coachTrainee.deleteMany({
-      where: { memberId: { not: "mem_mock_main" } },
+      where: { gymId: testGymId, memberId: { not: "mem_mock_main" } },
     });
     // Ensure seeded coach trainee exists for B01 test
     await prisma.coachTrainee.upsert({
@@ -58,11 +59,11 @@ describe("B07 Coach Operations Acceptance Tests", () => {
       },
       update: { isActive: true },
     });
-    await prisma.fitnessProfileAssignment.deleteMany();
-    await prisma.fitnessProfile.deleteMany();
-    await prisma.coachBreak.deleteMany();
-    await prisma.coachShift.deleteMany();
-    await prisma.coachRotationQueue.deleteMany();
+    await prisma.fitnessProfileAssignment.deleteMany({ where: { profile: { gymId: testGymId } } });
+    await prisma.fitnessProfile.deleteMany({ where: { gymId: testGymId } });
+    await prisma.coachBreak.deleteMany({ where: { gymId: testGymId } });
+    await prisma.coachShift.deleteMany({ where: { gymId: testGymId } });
+    await prisma.coachRotationQueue.deleteMany({ where: { gymId: testGymId } });
 
     // Login Admin
     const adminLogin = await request(server)
