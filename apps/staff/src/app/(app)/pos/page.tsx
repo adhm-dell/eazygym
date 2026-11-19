@@ -26,6 +26,7 @@ import {
   UserPlus,
   X,
   Loader2,
+  Lock,
 } from "lucide-react";
 import {
   useToast,
@@ -548,22 +549,24 @@ export default function PosSellPage() {
 
     // If PT plan, fetch fair rotation recommendation
     if (plan.kind === "PT") {
-      setPtAssignMode("ROTATION");
       setIsLoadingPtSuggestion(true);
       coachOpsApi
         .suggestPtCoach(selectedMember?.id)
         .then((res) => {
-          if (res?.recommendedCoach) {
+          if (res?.recommendedCoach?.isOnShift) {
             setSuggestedPtCoach(res.recommendedCoach);
             setPlanCoachId(res.recommendedCoach.id);
+            setPtAssignMode("ROTATION");
           } else {
             setSuggestedPtCoach(null);
             setPlanCoachId(coaches[0]?.id || "");
+            setPtAssignMode("MANUAL"); // Lock rotation and switch to manual when off-shift
           }
         })
         .catch(() => {
           setSuggestedPtCoach(null);
           setPlanCoachId(coaches[0]?.id || "");
+          setPtAssignMode("MANUAL");
         })
         .finally(() => {
           setIsLoadingPtSuggestion(false);
@@ -574,6 +577,25 @@ export default function PosSellPage() {
   // Confirm plan addition to cart
   const handleConfirmAddPlan = () => {
     if (!configuringPlan) return;
+
+    if (configuringPlan.kind === "PT" && ptAssignMode === "ROTATION" && !suggestedPtCoach?.isOnShift) {
+      toast({
+        title: "الروتيشن مغلق",
+        description: "لا يوجد مدربون على الوردية حالياً لتطبيق الروتيشن التلقائي. يرجى اختيار كابتن يدوياً.",
+        variant: "warning",
+      });
+      return;
+    }
+
+    if (configuringPlan.kind === "PT" && ptAssignMode === "MANUAL" && !planCoachId) {
+      toast({
+        title: "يرجى اختيار الكابتن",
+        description: "يرجى تحديد الكابتن المسؤول عن تدريب المتدرب من القائمة.",
+        variant: "warning",
+      });
+      return;
+    }
+
     const isPtRotation = configuringPlan.kind === "PT" && ptAssignMode === "ROTATION";
     const resolvedCoachId = isPtRotation
       ? suggestedPtCoach?.id || "AUTO"
@@ -2235,27 +2257,64 @@ export default function PosSellPage() {
                   <RotateCcw className="h-4 w-4 text-[#14181F]" />
                   <span>تحديد الكابتن المسؤول (PT Coach):</span>
                 </label>
-                <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                  نظام الروتيشن العادل
+                <span
+                  className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${
+                    suggestedPtCoach?.isOnShift
+                      ? "text-emerald-700 bg-emerald-50 border-emerald-200"
+                      : "text-amber-800 bg-amber-50 border-amber-300"
+                  }`}
+                >
+                  {suggestedPtCoach?.isOnShift ? "نظام الروتيشن العادل" : "الروتيشن مغلق (لا يوجد مدرب على الوردية)"}
                 </span>
               </div>
+
+              {/* Shift Warning if no coach on shift */}
+              {!isLoadingPtSuggestion && !suggestedPtCoach?.isOnShift && (
+                <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl text-xs text-amber-900 flex items-start gap-2">
+                  <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-bold flex items-center gap-1.5">
+                      <span>⚠️ نظام الروتيشن التلقائي مغلق حالياً</span>
+                      <span className="text-[10px] bg-amber-200 text-amber-900 px-1.5 py-0.2 rounded font-mono">
+                        الورديات فارغة
+                      </span>
+                    </p>
+                    <p className="text-[11px] text-amber-800 mt-1 leading-relaxed">
+                      لا يوجد أي مدرب مسجل على الوردية الآن (أو جميعهم في استراحة). تم قفل الترشيح التلقائي لتجنب تعيين مدرب غائب. يرجى اختيار كابتن يدوياً بالاسم أدناه.
+                    </p>
+                  </div>
+                </div>
+              )}
 
               {/* Mode Selector Tabs */}
               <div className="grid grid-cols-2 gap-2 p-1 bg-white rounded-xl border border-[#E1E5DF]">
                 <button
                   type="button"
+                  disabled={!suggestedPtCoach?.isOnShift}
                   onClick={() => {
+                    if (!suggestedPtCoach?.isOnShift) return;
                     setPtAssignMode("ROTATION");
                     if (suggestedPtCoach) setPlanCoachId(suggestedPtCoach.id);
                   }}
-                  className={`py-2 px-3 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
-                    ptAssignMode === "ROTATION"
-                      ? "bg-[#14181F] text-[#C6F24E] shadow-sm"
-                      : "text-[#5B6470] hover:text-[#14181F]"
+                  className={`py-2 px-3 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+                    !suggestedPtCoach?.isOnShift
+                      ? "opacity-50 cursor-not-allowed bg-gray-100 text-[#5B6470]"
+                      : ptAssignMode === "ROTATION"
+                      ? "bg-[#14181F] text-[#C6F24E] shadow-sm cursor-pointer"
+                      : "text-[#5B6470] hover:text-[#14181F] cursor-pointer"
                   }`}
                 >
-                  <RotateCcw className="h-3.5 w-3.5" />
+                  {!suggestedPtCoach?.isOnShift ? (
+                    <Lock className="h-3.5 w-3.5 text-amber-700" />
+                  ) : (
+                    <RotateCcw className="h-3.5 w-3.5" />
+                  )}
                   <span>ترشيح تلقائي بالدور (Rotation)</span>
+                  {!suggestedPtCoach?.isOnShift && (
+                    <span className="text-[9px] bg-amber-200 text-amber-900 px-1 py-0.2 rounded font-bold">
+                      مغلق
+                    </span>
+                  )}
                 </button>
 
                 <button
@@ -2281,25 +2340,21 @@ export default function PosSellPage() {
                       <span className="text-xs text-[#5B6470] flex items-center gap-1">
                         <Loader2 className="h-3 w-3 animate-spin" /> جاري فحص الورديات وطابور الدور...
                       </span>
-                    ) : suggestedPtCoach ? (
+                    ) : suggestedPtCoach && suggestedPtCoach.isOnShift ? (
                       <span className="font-bold text-sm text-[#14181F] flex items-center gap-1.5">
                         كابتن {suggestedPtCoach.name}
-                        {suggestedPtCoach.isOnShift ? (
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
-                            على الوردية الآن
-                          </span>
-                        ) : (
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
-                            خارج الوردية (الأقل حملاً)
-                          </span>
-                        )}
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                          على الوردية الآن
+                        </span>
                       </span>
                     ) : (
-                      <span className="text-xs text-amber-700 font-bold">سيتم التعيين لأول مدرب متاح</span>
+                      <span className="text-xs text-amber-800 font-bold flex items-center gap-1">
+                        <Lock className="h-3 w-3 text-amber-700 shrink-0" /> الروتيشن مقفل: لا يوجد كابتن على الوردية
+                      </span>
                     )}
                   </div>
 
-                  {suggestedPtCoach && (
+                  {suggestedPtCoach && suggestedPtCoach.isOnShift && (
                     <div className="flex items-center gap-2 pt-1 border-t border-[#E1E5DF]/70 text-[11px] text-[#5B6470]">
                       <span className="bg-[#F2F4F1] px-2 py-0.5 rounded-md font-medium">
                         👥 المتدربين النشطين لديه: <b>{suggestedPtCoach.activeTraineesCount ?? 0}</b> (الأقل ضغطاً)

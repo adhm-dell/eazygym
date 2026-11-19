@@ -1026,12 +1026,11 @@ export class SubscriptionsService {
     const effectiveAt = dto.effectiveAt ? new Date(dto.effectiveAt) : new Date();
 
     await this.prisma.runInTransaction(async (tx) => {
-      if (currentAssignment) {
-        await tx.coachAssignment.update({
-          where: { id: currentAssignment.id },
-          data: { toDate: effectiveAt },
-        });
-      }
+      // Close all existing active assignments for this subscription
+      await tx.coachAssignment.updateMany({
+        where: { subscriptionId: sub.id, toDate: null },
+        data: { toDate: effectiveAt },
+      });
 
       await tx.coachAssignment.create({
         data: {

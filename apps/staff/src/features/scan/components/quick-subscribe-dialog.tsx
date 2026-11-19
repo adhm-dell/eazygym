@@ -24,6 +24,8 @@ import {
   Split,
   CheckCircle2,
   Loader2,
+  Lock,
+  AlertTriangle,
 } from "lucide-react";
 import { sellApi } from "../../sell/api";
 import { membersApi } from "../../members/api";
@@ -373,6 +375,11 @@ export function QuickSubscribeDialog({
       return;
     }
 
+    if (selectedPlan.kind === "PT" && !selectedCoachId && !suggestedPtCoach?.isOnShift) {
+      setError("الروتيشن التلقائي مغلق لعدم توفر مدربين على الوردية حالياً. يرجى اختيار كابتن يدوياً بالاسم لإتمام اشتراك الـ PT.");
+      return;
+    }
+
     if (isSplitPayment) {
       if (Math.abs(splitRemainingPiasters) > 10) {
         setError(
@@ -691,8 +698,14 @@ export function QuickSubscribeDialog({
                     <label className="text-[11px] font-bold text-[#14181F] block">
                       المدرب المسند (PT Coach):
                     </label>
-                    <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                      نظام الروتيشن العادل
+                    <span
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                        suggestedPtCoach?.isOnShift
+                          ? "text-emerald-700 bg-emerald-50 border-emerald-200"
+                          : "text-amber-800 bg-amber-50 border-amber-300"
+                      }`}
+                    >
+                      {suggestedPtCoach?.isOnShift ? "نظام الروتيشن العادل" : "الروتيشن مغلق (لا يوجد مدرب على الوردية)"}
                     </span>
                   </div>
 
@@ -701,7 +714,13 @@ export function QuickSubscribeDialog({
                     onChange={(e) => setSelectedCoachId(e.target.value)}
                     className="w-full bg-white border border-[#14181F] rounded-xl px-3 py-2 text-xs font-bold"
                   >
-                    <option value="">🎯 ترشيح تلقائي عبر الروتيشن (Auto-Rotation)</option>
+                    {suggestedPtCoach?.isOnShift ? (
+                      <option value="">🎯 ترشيح تلقائي عبر الروتيشن (Auto-Rotation)</option>
+                    ) : (
+                      <option value="" disabled>
+                        🔒 الروتيشن مغلق (لا يوجد كابتن على الوردية حالياً)
+                      </option>
+                    )}
                     {coaches.map((c) => (
                       <option key={c.id} value={c.id}>
                         الكابتن: {c.name} {suggestedPtCoach?.id === c.id ? "⭐ (المستحق في الدور)" : ""}
@@ -723,28 +742,30 @@ export function QuickSubscribeDialog({
                           <span className="text-[#5B6470] flex items-center gap-1">
                             <Loader2 className="h-3 w-3 animate-spin" /> جاري الفحص...
                           </span>
-                        ) : suggestedPtCoach ? (
+                        ) : suggestedPtCoach && suggestedPtCoach.isOnShift ? (
                           <span className="text-[#14181F] flex items-center gap-1">
                             كابتن {suggestedPtCoach.name}
-                            {suggestedPtCoach.isOnShift ? (
-                              <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
-                                على الوردية
-                              </span>
-                            ) : (
-                              <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
-                                خارج الوردية
-                              </span>
-                            )}
+                            <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                              على الوردية
+                            </span>
                           </span>
                         ) : (
-                          <span className="text-amber-700">سيتم التعيين لأول مدرب متاح</span>
+                          <span className="text-amber-800 font-bold flex items-center gap-1">
+                            <Lock className="h-3 w-3 text-amber-700 shrink-0" /> الروتيشن مغلق (لا يوجد مدرب على الوردية)
+                          </span>
                         )}
                       </div>
-                      {suggestedPtCoach && (
+                      {suggestedPtCoach && suggestedPtCoach.isOnShift && (
                         <div className="text-[10px] text-[#5B6470] flex items-center gap-2 pt-0.5">
                           <span>👥 المشتركين النشطين لديه: <b>{suggestedPtCoach.activeTraineesCount ?? 0}</b></span>
                           <span>🎯 ترتيب الدور: رقم <b>{suggestedPtCoach.queuePosition ?? 1}</b></span>
                         </div>
+                      )}
+                      {(!suggestedPtCoach || !suggestedPtCoach.isOnShift) && (
+                        <p className="text-[10px] text-amber-800 pt-0.5 font-medium flex items-center gap-1">
+                          <AlertTriangle className="h-3 w-3 text-amber-600 shrink-0" />
+                          <span>تم قفل الترشيح التلقائي لعدم توفر مدربين على الوردية. يرجى اختيار كابتن محدد يدوياً من القائمة أعلاه.</span>
+                        </p>
                       )}
                     </div>
                   )}

@@ -17,6 +17,8 @@ import {
   X,
   Sparkles,
   Info,
+  Lock,
+  AlertTriangle,
 } from "lucide-react";
 import { Button, Badge, Dialog } from "@gym/ui";
 import { coachOpsApi } from "../api";
@@ -66,6 +68,7 @@ export function FitnessProfileIntakeDialog({
 
   // Next coach in queue preview
   const [nextCoachInQueue, setNextCoachInQueue] = useState<{ id: string; name: string; isOnShift?: boolean } | null>(null);
+  const [hasOnShiftCoach, setHasOnShiftCoach] = useState<boolean>(true);
   const [isLoadingQueue, setIsLoadingQueue] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
@@ -80,16 +83,26 @@ export function FitnessProfileIntakeDialog({
       .getRotationQueue()
       .then((queue) => {
         if (Array.isArray(queue) && queue.length > 0) {
-          // Find first coach on shift or first in queue
+          // Find first coach on shift and NOT on break
           const onShiftCoach = queue.find((q: any) => q.onShift && !q.onBreak);
-          const topCoach = onShiftCoach || queue[0];
-          if (topCoach?.coach) {
+          const hasActive = Boolean(onShiftCoach);
+          setHasOnShiftCoach(hasActive);
+
+          if (onShiftCoach?.coach) {
             setNextCoachInQueue({
-              id: topCoach.coach.id,
-              name: topCoach.coach.name,
-              isOnShift: Boolean(topCoach.onShift && !topCoach.onBreak),
+              id: onShiftCoach.coach.id,
+              name: onShiftCoach.coach.name,
+              isOnShift: true,
             });
+          } else {
+            setNextCoachInQueue(null);
+            // No coach on shift -> AUTO is locked, switch to MANUAL (or NONE)
+            setAssignmentMode((prev) => (prev === "AUTO" ? (coaches.length > 0 ? "MANUAL" : "NONE") : prev));
           }
+        } else {
+          setHasOnShiftCoach(false);
+          setNextCoachInQueue(null);
+          setAssignmentMode((prev) => (prev === "AUTO" ? "NONE" : prev));
         }
       })
       .catch(() => {
@@ -110,6 +123,11 @@ export function FitnessProfileIntakeDialog({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+
+    if (assignmentMode === "AUTO" && !hasOnShiftCoach) {
+      setError("نظام الروتيشن التلقائي مغلق حالياً لعدم توفر مدربين على الوردية. يرجى اختيار كابتن يدوياً أو اختيار (لا يرغب في كابتن).");
+      return;
+    }
 
     if (assignmentMode === "MANUAL" && !manualCoachId) {
       setError("يرجى اختيار الكابتن المسؤول من القائمة");
@@ -368,31 +386,75 @@ export function FitnessProfileIntakeDialog({
               </span>
             </div>
 
+            {/* Shift Availability Alert */}
+            {!isLoadingQueue && !hasOnShiftCoach && (
+              <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl text-xs text-amber-900 flex items-start gap-2.5">
+                <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold flex items-center gap-1.5">
+                    <span>⚠️ تنبيه: نظام الروتيشن مغلق حالياً</span>
+                    <span className="text-[10px] bg-amber-200/90 text-amber-900 px-1.5 py-0.5 rounded font-mono">
+                      لا يوجد مدربون على الوردية
+                    </span>
+                  </p>
+                  <p className="text-[11px] text-amber-800 mt-1 leading-relaxed">
+                    لا يوجد أي مدرب مسجل على الوردية حالياً (الورديات فارغة أو جميع المدربين في استراحة). تم قفل الترشيح التلقائي لتجنب تعيين مدرب غائب. يرجى اختيار كابتن يدوياً بالاسم أو اختيار <b>(لا يرغب في كابتن)</b>.
+                  </p>
+                </div>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               {/* Option 1: Auto Rotation */}
               <div
-                onClick={() => setAssignmentMode("AUTO")}
-                className={`p-3 rounded-xl border-2 transition-all cursor-pointer flex flex-col justify-between ${
-                  assignmentMode === "AUTO"
-                    ? "border-[#14181F] bg-white shadow-sm ring-1 ring-[#14181F]"
-                    : "border-transparent bg-white/60 hover:bg-white"
+                onClick={() => {
+                  if (!hasOnShiftCoach) return;
+                  setAssignmentMode("AUTO");
+                }}
+                className={`p-3 rounded-xl border-2 transition-all flex flex-col justify-between ${
+                  !hasOnShiftCoach
+                    ? "border-amber-200/80 bg-amber-50/50 opacity-60 cursor-not-allowed select-none"
+                    : assignmentMode === "AUTO"
+                    ? "border-[#14181F] bg-white shadow-sm ring-1 ring-[#14181F] cursor-pointer"
+                    : "border-transparent bg-white/60 hover:bg-white cursor-pointer"
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <div
                       className={`h-4 w-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
-                        assignmentMode === "AUTO" ? "border-[#14181F] bg-[#14181F]" : "border-[#5B6470]"
+                        !hasOnShiftCoach
+                          ? "border-amber-400 bg-amber-100"
+                          : assignmentMode === "AUTO"
+                          ? "border-[#14181F] bg-[#14181F]"
+                          : "border-[#5B6470]"
                       }`}
                     >
-                      {assignmentMode === "AUTO" && <div className="h-1.5 w-1.5 rounded-full bg-[#C6F24E]" />}
+                      {!hasOnShiftCoach ? (
+                        <Lock className="h-2.5 w-2.5 text-amber-700" />
+                      ) : (
+                        assignmentMode === "AUTO" && <div className="h-1.5 w-1.5 rounded-full bg-[#C6F24E]" />
+                      )}
                     </div>
                     <div>
-                      <b className="text-xs font-black text-[#14181F] block">ترشيح تلقائي بنظام الدور (Auto-Rotation)</b>
-                      <span className="text-[11px] text-[#5B6470]">ترشيح المدرب المستحق في الدور تلقائياً</span>
+                      <div className="flex items-center gap-1.5">
+                        <b className="text-xs font-black text-[#14181F] block">ترشيح تلقائي بنظام الدور (Auto-Rotation)</b>
+                        {!hasOnShiftCoach && (
+                          <span className="text-[9px] font-bold bg-amber-200 text-amber-900 px-1 py-0.2 rounded">
+                            مغلق
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[11px] text-[#5B6470]">
+                        {!hasOnShiftCoach ? "مغلق لعدم توفر مدربين على الوردية" : "ترشيح المدرب المستحق في الدور تلقائياً"}
+                      </span>
                     </div>
                   </div>
-                  <RotateCcw className="h-4 w-4 text-[#5B6470] shrink-0" />
+                  {hasOnShiftCoach ? (
+                    <RotateCcw className="h-4 w-4 text-[#5B6470] shrink-0" />
+                  ) : (
+                    <Lock className="h-4 w-4 text-amber-600 shrink-0" />
+                  )}
                 </div>
 
                 <div className="mt-3 pt-2 border-t border-[#E1E5DF] text-[11px]">
@@ -405,15 +467,13 @@ export function FitnessProfileIntakeDialog({
                       <span className="text-[#5B6470]">الكابتن القادم في الدور:</span>
                       <span className="font-bold text-[#14181F] flex items-center gap-1">
                         {nextCoachInQueue.name}
-                        {nextCoachInQueue.isOnShift ? (
-                          <span className="h-2 w-2 rounded-full bg-emerald-500" title="على الوردية حالياً" />
-                        ) : (
-                          <span className="text-[10px] text-amber-600">(خارج الوردية)</span>
-                        )}
+                        <span className="h-2 w-2 rounded-full bg-emerald-500" title="على الوردية حالياً" />
                       </span>
                     </div>
                   ) : (
-                    <span className="text-amber-700 font-medium">سيتم ترشيح أول مدرب متاح على الوردية</span>
+                    <span className="text-amber-800 font-bold flex items-center gap-1">
+                      <Lock className="h-3 w-3 text-amber-700 shrink-0" /> الروتيشن مقفل: لا يوجد كابتن على الوردية
+                    </span>
                   )}
                 </div>
               </div>

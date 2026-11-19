@@ -763,24 +763,8 @@ export class FitnessProfilesService {
       rejectedCoachIds: [],
     });
 
-    let targetCoachId = recommendation.coachId;
-    let reason = recommendation.reason;
-
-    // Fallback if no coach is on-shift right now (e.g., subscription created before morning shift)
-    if (!targetCoachId) {
-      const activeCandidates = rotationCoaches.filter((c) => c.isActive && !c.onBreak);
-      const list = activeCandidates.length > 0 ? activeCandidates : rotationCoaches.filter((c) => c.isActive);
-      if (list.length > 0) {
-        const posMap = new Map(queue.map((q) => [q.coachId, q.position]));
-        list.sort((a, b) => {
-          const countDiff = (a.assignmentsCount ?? 0) - (b.assignmentsCount ?? 0);
-          if (countDiff !== 0) return countDiff;
-          return (posMap.get(a.id) ?? 999) - (posMap.get(b.id) ?? 999);
-        });
-        targetCoachId = list[0]?.id || null;
-        reason = "FALLBACK_OFF_SHIFT" as any;
-      }
-    }
+    const targetCoachId = recommendation.coachId;
+    const reason = recommendation.reason;
 
     const posMap = new Map(queue.map((q) => [q.coachId, q.position]));
     const candidates = coaches.map((c: any) => {
