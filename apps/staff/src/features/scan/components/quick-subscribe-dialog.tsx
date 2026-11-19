@@ -673,6 +673,12 @@ export function QuickSubscribeDialog({
                     ))}
                   </select>
 
+                  {selectedCoachId && (
+                    <p className="text-[10px] text-[#5B6470] pt-1">
+                      📌 التعيين اليدوي لمدرب بناءً على رغبة العضو لا يُحسب كدور في الروتيشن، ويبقى ترتيب المدرب في الطابور كما هو دون تغيير.
+                    </p>
+                  )}
+
                   {!selectedCoachId && (
                     <div className="p-2.5 bg-white rounded-lg border border-[#E1E5DF] text-[11px] space-y-1">
                       <div className="flex items-center justify-between font-bold">

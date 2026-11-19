@@ -118,11 +118,13 @@ export class FitnessProfilesService {
     const activeBreakCoachIds = new Set(activeBreaks.map((b: any) => b.coachId));
 
     // 2b. Assignment counts per coach (PENDING, ACCEPTED, or REJECTED) for fair least-loaded distribution
-    // NOTE: REJECTED assignments count as a received distribution so rejecting consumes the coach's turn
+    // NOTE: Only assignments distributed via ROTATION count toward rotation turns!
+    // Manual assignments by member preference do NOT consume or count as a rotation turn.
     const assignmentCounts = await client.fitnessProfileAssignment.groupBy({
       by: ["coachId"],
       where: {
         gymId,
+        source: "ROTATION",
         status: { in: ["PENDING", "ACCEPTED", "REJECTED"] },
       },
       _count: { id: true },
@@ -498,25 +500,8 @@ export class FitnessProfilesService {
         },
       });
 
-      // Move coach to back of queue
-      const queueEntries = await tx.coachRotationQueue.findMany({
-        where: { gymId },
-        orderBy: { position: "asc" },
-      });
-      const queue: QueueEntry[] = queueEntries.map((q) => ({
-        coachId: q.coachId,
-        position: q.position,
-      }));
-      const updatedQueue = moveToBack(queue, dto.coachId);
-
-      for (const q of updatedQueue) {
-        await tx.coachRotationQueue.upsert({
-          where: { gymId_coachId: { gymId, coachId: q.coachId } },
-          create: { gymId, coachId: q.coachId, position: q.position },
-          update: { position: q.position },
-        });
-      }
-
+      // NOTE: Manual assignment is based on member/staff choice and does NOT count as a turn in rotation.
+      // Therefore, the coach's position in coachRotationQueue is NOT moved to the back!
       return assignment;
     });
   }
@@ -689,8 +674,8 @@ export class FitnessProfilesService {
       }
     }
 
-    // 3. Fetch shifts, breaks, queue, and active trainees
-    const [allShifts, activeBreaks, queueEntries, activeTraineeCounts] = await Promise.all([
+    // 3. Fetch shifts, breaks, queue, active trainees, and active PT rotation assignments
+    const [allShifts, activeBreaks, queueEntries, activeTraineeCounts, ptRotationCounts] = await Promise.all([
       prismaClient.coachShift.findMany({
         where: { gymId, isActive: true },
       }),
@@ -706,11 +691,23 @@ export class FitnessProfilesService {
         where: { gymId, isActive: true },
         _count: { id: true },
       }),
+      prismaClient.coachAssignment.groupBy({
+        by: ["coachId"],
+        where: {
+          subscription: { gymId, status: "ACTIVE" },
+          toDate: null,
+          reason: "AUTO_ROTATION",
+        },
+        _count: { id: true },
+      }),
     ]);
 
     const activeBreakCoachIds = new Set(activeBreaks.map((b: any) => b.coachId));
     const traineeCountMap = new Map<string, number>(
       activeTraineeCounts.map((t: any) => [t.coachId, t._count.id])
+    );
+    const ptRotationCountMap = new Map<string, number>(
+      ptRotationCounts.map((t: any) => [t.coachId, t._count.id])
     );
 
     const rotationCoaches: RotationCoach[] = coaches.map((c: any) => {
@@ -732,7 +729,9 @@ export class FitnessProfilesService {
         isActive: c.isActive,
         onShift,
         onBreak,
-        assignmentsCount: traineeCountMap.get(c.id) ?? 0,
+        // Fairness: only PT subscriptions assigned via ROTATION count toward rotation turns!
+        // Manual assignments requested by members do not consume or count as rotation turns.
+        assignmentsCount: ptRotationCountMap.get(c.id) ?? 0,
       };
     });
 
@@ -776,7 +775,8 @@ export class FitnessProfilesService {
         email: c.email,
         isOnShift: Boolean(rc?.onShift),
         onBreak: Boolean(rc?.onBreak),
-        activeTraineesCount: rc?.assignmentsCount ?? 0,
+        activeTraineesCount: traineeCountMap.get(c.id) ?? 0,
+        ptRotationCount: ptRotationCountMap.get(c.id) ?? 0,
         queuePosition: posMap.get(c.id) ?? 999,
         isRecommended: c.id === targetCoachId,
       };
@@ -784,7 +784,7 @@ export class FitnessProfilesService {
       if (a.isRecommended) return -1;
       if (b.isRecommended) return 1;
       if (a.isOnShift !== b.isOnShift) return a.isOnShift ? -1 : 1;
-      if (a.activeTraineesCount !== b.activeTraineesCount) return a.activeTraineesCount - b.activeTraineesCount;
+      if (a.ptRotationCount !== b.ptRotationCount) return a.ptRotationCount - b.ptRotationCount;
       return a.queuePosition - b.queuePosition;
     });
 

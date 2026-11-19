@@ -197,6 +197,7 @@ export const coachOpsApi = {
         isOnShift: boolean;
         onBreak: boolean;
         activeTraineesCount: number;
+        ptRotationCount?: number;
         queuePosition: number;
         reason?: string;
       } | null;
@@ -207,6 +208,7 @@ export const coachOpsApi = {
         isOnShift: boolean;
         onBreak: boolean;
         activeTraineesCount: number;
+        ptRotationCount?: number;
         queuePosition: number;
         isRecommended: boolean;
       }>;

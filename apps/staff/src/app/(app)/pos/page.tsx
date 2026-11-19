@@ -2330,6 +2330,9 @@ export default function PosSellPage() {
                       </option>
                     ))}
                   </select>
+                  <p className="text-[11px] text-[#5B6470] pt-1">
+                    📌 ملاحظة: اختيار المدرب يدوياً (بناءً على رغبة العضو) لا يُحسب كدور في الروتيشن، ويبقى ترتيب المدرب في الطابور كما هو دون تغيير.
+                  </p>
                 </div>
               )}
             </div>

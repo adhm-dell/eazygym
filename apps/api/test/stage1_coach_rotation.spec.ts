@@ -653,4 +653,71 @@ describe("Stage 1: Coach Rotation & First Subscription Flow Acceptance Tests", (
     expect(sale2.status).toBe(201);
     expect(sale2.body.rotation.coachId).toBe(coachAId);
   });
+
+  it("Test 8: Manual assignment does NOT count as a rotation turn and does NOT push coach to back of queue", async () => {
+    // Put Coach A and Coach B on shift
+    await setCoachShift(coachAId, true);
+    await setCoachShift(coachBId, true);
+
+    // Reset queue: Coach A at 1, Coach B at 2
+    await prisma.coachRotationQueue.deleteMany({ where: { gymId } });
+    await prisma.coachRotationQueue.createMany({
+      data: [
+        { gymId, coachId: coachAId, position: 1 },
+        { gymId, coachId: coachBId, position: 2 },
+      ],
+    });
+
+    // 1. Manually assign a fitness profile to Coach A
+    const manualMember = await createTestMember("manual-member");
+    const manualProfile = await prisma.fitnessProfile.create({
+      data: { gymId, memberId: manualMember.id },
+    });
+
+    const manualAssignRes = await request(server)
+      .post(`/api/v1/fitness-profiles/${manualProfile.id}/assign`)
+      .set("Authorization", `Bearer ${receptionToken}`)
+      .send({ coachId: coachAId });
+
+    expect(manualAssignRes.status).toBe(201);
+    expect(manualAssignRes.body.source).toBe("MANUAL");
+
+    // Verify Coach A's position in queue has NOT moved to back! (Still position 1)
+    const queueAfterManual = await prisma.coachRotationQueue.findMany({
+      where: { gymId },
+      orderBy: { position: "asc" },
+    });
+    expect(queueAfterManual[0]?.coachId).toBe(coachAId);
+    expect(queueAfterManual[0]?.position).toBe(1);
+
+    // 2. New member arrives with auto-rotation:
+    // Coach A has 0 ROTATION assignments (manual does not count)
+    // Coach B has 0 ROTATION assignments
+    // Coach A is #1 in queue -> Coach A MUST be recommended by rotation!
+    const autoMember = await createTestMember("auto-member");
+    const autoSale = await request(server)
+      .post("/api/v1/invoices")
+      .set("Authorization", `Bearer ${receptionToken}`)
+      .send({
+        memberId: autoMember.id,
+        items: [{ kind: "SUBSCRIPTION", planId: "plan_gym_1m", quantity: 1 }],
+        payments: [{ method: "CASH", amount: 150000 }],
+      });
+
+    expect(autoSale.status).toBe(201);
+    expect(autoSale.body.rotation.coachId).toBe(coachAId);
+
+    const rotationAssignment = await prisma.fitnessProfileAssignment.findUnique({
+      where: { id: autoSale.body.rotation.assignmentId },
+    });
+    expect(rotationAssignment?.source).toBe("ROTATION");
+
+    // NOW that Coach A was assigned via ROTATION, Coach A moves to back of queue!
+    const queueAfterRotation = await prisma.coachRotationQueue.findMany({
+      where: { gymId },
+      orderBy: { position: "asc" },
+    });
+    expect(queueAfterRotation[0]?.coachId).toBe(coachBId);
+    expect(queueAfterRotation[1]?.coachId).toBe(coachAId);
+  });
 });

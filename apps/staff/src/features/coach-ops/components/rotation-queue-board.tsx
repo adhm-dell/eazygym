@@ -398,6 +398,9 @@ export function RotationQueueBoard() {
                       );
                     })}
                   </select>
+                  <p className="text-[11px] text-[#5B6470] mt-1.5">
+                    💡 التعيين اليدوي لمدرب لا يُحسب كدور في الروتيشن، ويحتفظ المدرب بترتيبه في الطابور دون نقله للآخر.
+                  </p>
                 </div>
               </div>
 
