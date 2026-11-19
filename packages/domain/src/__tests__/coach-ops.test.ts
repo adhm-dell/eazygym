@@ -83,20 +83,30 @@ describe("rotation queue", () => {
     });
     expect(r).toEqual({ coachId: "b", reason: "OK" });
   });
-  it("skips coaches on break, off shift, inactive and ones who rejected this profile", () => {
+  it("does NOT skip coaches on break (coach on break is still in gym), but skips off-shift, inactive and rejected coaches", () => {
+    // Coach A is on break and on shift: he CAN receive rotation!
+    const rWithBreak = recommendCoach({
+      coaches: [c("a", { onBreak: true }), c("b", { onShift: false }), c("c", { isActive: false }), c("d")],
+      queue: q("a", "b", "c", "d"),
+      rejectedCoachIds: [],
+    });
+    expect(rWithBreak).toEqual({ coachId: "a", reason: "OK" });
+
+    // When Coach A has also rejected, skips to eligible Coach e
     const r = recommendCoach({
       coaches: [c("a", { onBreak: true }), c("b", { onShift: false }), c("c", { isActive: false }), c("d"), c("e")],
-      queue: q("a", "b", "c", "d", "e"), rejectedCoachIds: ["d"],
+      queue: q("a", "b", "c", "d", "e"),
+      rejectedCoachIds: ["a", "d"],
     });
     expect(r).toEqual({ coachId: "e", reason: "OK" });
   });
   it("a coach missing from the queue goes first", () => {
     expect(recommendCoach({ coaches: [c("a"), c("new")], queue: q("a"), rejectedCoachIds: [] })).toEqual({ coachId: "new", reason: "OK" });
   });
-  it("returns NO_COACH_ON_SHIFT when nobody is on shift, and NO_ELIGIBLE_COACH when all on-shift coaches are unavailable", () => {
+  it("returns NO_COACH_ON_SHIFT when nobody is on shift, and NO_ELIGIBLE_COACH when all on-shift coaches rejected", () => {
     const rNoShift = recommendCoach({ coaches: [c("a", { onShift: false }), c("b", { onShift: false })], queue: q("b", "a"), rejectedCoachIds: [] });
     expect(rNoShift).toEqual({ coachId: null, reason: "NO_COACH_ON_SHIFT" });
-    const rNoEligible = recommendCoach({ coaches: [c("a", { onBreak: true })], queue: [], rejectedCoachIds: [] });
+    const rNoEligible = recommendCoach({ coaches: [c("a", { onShift: true })], queue: [], rejectedCoachIds: ["a"] });
     expect(rNoEligible).toEqual({ coachId: null, reason: "NO_ELIGIBLE_COACH" });
   });
   it("moveToBack pushes the coach behind everyone", () => {

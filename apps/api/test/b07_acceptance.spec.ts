@@ -333,13 +333,13 @@ describe("B07 Coach Operations Acceptance Tests", () => {
       expect(rejRes.status).toBe(201);
       expect(rejRes.body.status).toBe("REJECTED");
 
-      // Automatic re-rotation should now pick Coach 3 (Coach 1 rejected, Coach 2 is on break)
+      // Automatic re-rotation should now pick Coach 2 (break does not disqualify coach on shift)
       const rot2 = await request(server)
         .get("/api/v1/fitness-assignments?status=PENDING")
         .set("Authorization", `Bearer ${adminToken}`);
       const nextAssignment = rot2.body.find((a: any) => a.profileId === profile.id);
       expect(nextAssignment).toBeDefined();
-      expect(nextAssignment.coachId).toBe(coach3Id);
+      expect(nextAssignment.coachId).toBe(coach2Id);
 
       // Reception assigns Coach 1 manually -> supersedes pending assignment and creates request
       const manualRes = await request(server)

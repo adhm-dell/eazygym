@@ -2280,7 +2280,7 @@ export default function PosSellPage() {
                       </span>
                     </p>
                     <p className="text-[11px] text-amber-800 mt-1 leading-relaxed">
-                      لا يوجد أي مدرب مسجل على الوردية الآن (أو جميعهم في استراحة). تم قفل الترشيح التلقائي لتجنب تعيين مدرب غائب. يرجى اختيار كابتن يدوياً بالاسم أدناه.
+                      لا يوجد أي مدرب مسجل على الوردية الآن (الورديات فارغة). تم قفل الترشيح التلقائي لتجنب تعيين مدرب غائب. يرجى اختيار كابتن يدوياً بالاسم أدناه.
                     </p>
                   </div>
                 </div>
@@ -2346,6 +2346,11 @@ export default function PosSellPage() {
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
                           على الوردية الآن
                         </span>
+                        {suggestedPtCoach.onBreak && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800" title="في استراحة مؤقتة داخل الجيم">
+                            ☕ في استراحة
+                          </span>
+                        )}
                       </span>
                     ) : (
                       <span className="text-xs text-amber-800 font-bold flex items-center gap-1">

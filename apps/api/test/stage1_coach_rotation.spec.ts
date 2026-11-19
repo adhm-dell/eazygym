@@ -248,7 +248,7 @@ describe("Stage 1: Coach Rotation & First Subscription Flow Acceptance Tests", (
     expect(profiles[0]!.assignments.length).toBe(1);
   });
 
-  it("Test 2: Three coaches on shift (A, B, C), B on break: Sale 1 -> A; A rejects -> C; C accepts -> trainee + free session; queue order is B, A, C", async () => {
+  it("Test 2: Three coaches on shift (A, B, C), B on break: Sale 1 -> A; A rejects -> B (break does NOT disqualify); B accepts -> trainee + free session", async () => {
     await setCoachShift(coachAId, true);
     await setCoachShift(coachBId, true);
     await setCoachShift(coachCId, true);
@@ -275,7 +275,7 @@ describe("Stage 1: Coach Rotation & First Subscription Flow Acceptance Tests", (
 
     const member = await createTestMember("test2");
 
-    // Sale 1: B is on break, so A (pos 1) gets recommended
+    // Sale 1: A (pos 1) gets recommended
     const invoiceRes = await request(server)
       .post("/api/v1/invoices")
       .set("Authorization", `Bearer ${receptionToken}`)
@@ -305,7 +305,7 @@ describe("Stage 1: Coach Rotation & First Subscription Flow Acceptance Tests", (
     expect(rejectRes.status).toBe(201);
     expect(rejectRes.body.status).toBe("REJECTED");
 
-    // Auto-rotation must have immediately picked C (since B is on break, A already rejected)
+    // Auto-rotation immediately picks B (break does not disqualify coach on shift!)
     const assignments = await prisma.fitnessProfileAssignment.findMany({
       where: { profileId: invoiceRes.body.rotation.profileId },
       orderBy: { createdAt: "asc" },
@@ -313,28 +313,28 @@ describe("Stage 1: Coach Rotation & First Subscription Flow Acceptance Tests", (
     expect(assignments.length).toBe(2);
     expect(assignments[0]!.coachId).toBe(coachAId);
     expect(assignments[0]!.status).toBe("REJECTED");
-    expect(assignments[1]!.coachId).toBe(coachCId);
+    expect(assignments[1]!.coachId).toBe(coachBId);
     expect(assignments[1]!.status).toBe("PENDING");
 
-    // Queue order after C took turn: B (1), A (2), C (3)
+    // Queue order after B took turn: C (1), A (2), B (3)
     q = await prisma.coachRotationQueue.findMany({
       where: { gymId },
       orderBy: { position: "asc" },
     });
-    expect(q.map((x) => x.coachId)).toEqual([coachBId, coachAId, coachCId]);
+    expect(q.map((x) => x.coachId)).toEqual([coachCId, coachAId, coachBId]);
 
-    // Coach C accepts the assignment
+    // Coach B accepts the assignment
     const acceptRes = await request(server)
       .post(`/api/v1/fitness-assignments/${assignments[1]!.id}/accept`)
-      .set("Authorization", `Bearer ${coachCToken}`)
+      .set("Authorization", `Bearer ${coachBToken}`)
       .send({});
 
     expect(acceptRes.status).toBe(201);
     expect(acceptRes.body.status).toBe("ACCEPTED");
 
-    // CoachTrainee created for C + member with 1 free session
+    // CoachTrainee created for B + member with 1 free session
     const trainee = await prisma.coachTrainee.findFirst({
-      where: { coachId: coachCId, memberId: member.id },
+      where: { coachId: coachBId, memberId: member.id },
     });
     expect(trainee).toBeTruthy();
     expect(trainee!.freeSessionsGranted).toBe(1);

@@ -67,7 +67,7 @@ export function FitnessProfileIntakeDialog({
   const [manualCoachId, setManualCoachId] = useState<string>("");
 
   // Next coach in queue preview
-  const [nextCoachInQueue, setNextCoachInQueue] = useState<{ id: string; name: string; isOnShift?: boolean } | null>(null);
+  const [nextCoachInQueue, setNextCoachInQueue] = useState<{ id: string; name: string; isOnShift?: boolean; onBreak?: boolean } | null>(null);
   const [hasOnShiftCoach, setHasOnShiftCoach] = useState<boolean>(true);
   const [isLoadingQueue, setIsLoadingQueue] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
@@ -83,8 +83,8 @@ export function FitnessProfileIntakeDialog({
       .getRotationQueue()
       .then((queue) => {
         if (Array.isArray(queue) && queue.length > 0) {
-          // Find first coach on shift and NOT on break
-          const onShiftCoach = queue.find((q: any) => q.onShift && !q.onBreak);
+          // Find first coach on shift (break does NOT prevent rotation: coach is still in the gym)
+          const onShiftCoach = queue.find((q: any) => q.onShift);
           const hasActive = Boolean(onShiftCoach);
           setHasOnShiftCoach(hasActive);
 
@@ -93,6 +93,7 @@ export function FitnessProfileIntakeDialog({
               id: onShiftCoach.coach.id,
               name: onShiftCoach.coach.name,
               isOnShift: true,
+              onBreak: Boolean(onShiftCoach.onBreak),
             });
           } else {
             setNextCoachInQueue(null);
@@ -398,7 +399,7 @@ export function FitnessProfileIntakeDialog({
                     </span>
                   </p>
                   <p className="text-[11px] text-amber-800 mt-1 leading-relaxed">
-                    لا يوجد أي مدرب مسجل على الوردية حالياً (الورديات فارغة أو جميع المدربين في استراحة). تم قفل الترشيح التلقائي لتجنب تعيين مدرب غائب. يرجى اختيار كابتن يدوياً بالاسم أو اختيار <b>(لا يرغب في كابتن)</b>.
+                    لا يوجد أي مدرب مسجل على الوردية حالياً (الورديات فارغة). تم قفل الترشيح التلقائي لتجنب تعيين مدرب غائب. يرجى اختيار كابتن يدوياً بالاسم أو اختيار <b>(لا يرغب في كابتن)</b>.
                   </p>
                 </div>
               </div>
@@ -465,9 +466,14 @@ export function FitnessProfileIntakeDialog({
                   ) : nextCoachInQueue ? (
                     <div className="flex items-center justify-between text-xs">
                       <span className="text-[#5B6470]">الكابتن القادم في الدور:</span>
-                      <span className="font-bold text-[#14181F] flex items-center gap-1">
+                      <span className="font-bold text-[#14181F] flex items-center gap-1.5">
                         {nextCoachInQueue.name}
                         <span className="h-2 w-2 rounded-full bg-emerald-500" title="على الوردية حالياً" />
+                        {nextCoachInQueue.onBreak && (
+                          <span className="text-[10px] font-medium bg-amber-100 text-amber-800 px-1.5 py-0.2 rounded" title="في استراحة مؤقتة داخل الجيم">
+                            ☕ استراحة
+                          </span>
+                        )}
                       </span>
                     </div>
                   ) : (

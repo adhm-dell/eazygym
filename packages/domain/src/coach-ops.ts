@@ -109,7 +109,8 @@ export function recommendCoach(input: {
 }): { coachId: string | null; reason: RotationReason } {
   const onShift = input.coaches.filter((c) => c.isActive && c.onShift);
   if (onShift.length === 0) return { coachId: null, reason: "NO_COACH_ON_SHIFT" };
-  const eligible = onShift.filter((c) => !c.onBreak && !input.rejectedCoachIds.includes(c.id));
+  // Break does NOT prevent rotation: coach is still on shift and present in the gym
+  const eligible = onShift.filter((c) => !input.rejectedCoachIds.includes(c.id));
   if (eligible.length === 0) return { coachId: null, reason: "NO_ELIGIBLE_COACH" };
   const pos = new Map(input.queue.map((q) => [q.coachId, q.position]));
 

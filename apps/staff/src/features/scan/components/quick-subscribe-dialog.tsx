@@ -748,6 +748,11 @@ export function QuickSubscribeDialog({
                             <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
                               على الوردية
                             </span>
+                            {suggestedPtCoach.onBreak && (
+                              <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800" title="في استراحة مؤقتة داخل الجيم">
+                                ☕ في استراحة
+                              </span>
+                            )}
                           </span>
                         ) : (
                           <span className="text-amber-800 font-bold flex items-center gap-1">

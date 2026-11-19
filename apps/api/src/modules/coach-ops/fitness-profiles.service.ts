@@ -200,7 +200,7 @@ export class FitnessProfilesService {
       const reasonText =
         recommendation.reason === "NO_COACH_ON_SHIFT"
           ? "لا يوجد أي مدرب على الوردية حالياً"
-          : "جميع المدربين على الوردية في استراحة أو اعتذروا عن تدريب هذا العضو";
+          : "جميع المدربين على الوردية اعتذروا عن تدريب هذا العضو";
 
       await client.notification.create({
         data: {
