@@ -415,15 +415,22 @@ export function QuickSubscribeDialog({
 
   const handleConfirmIntakeAndSubscribe = async (intakeData: IntakeData) => {
     if (!activeMember) return;
+    const isNoCoach = intakeData.assignmentMode === "NONE";
+    const finalNotes = [
+      intakeData.jobNature ? `طبيعة العمل: ${intakeData.jobNature}` : "",
+      isNoCoach ? "[NO_COACH] العضو لا يرغب في تعيين كابتن (تخطي جلسة التعارف والتقييم)" : "",
+      intakeData.notes,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+
     // 1. Update fitness profile
     await coachOpsApi.updateFitnessProfile(activeMember.id, {
       previousGymExperience: intakeData.previousGymExperience,
       medicalConditions: intakeData.medicalConditions,
       injuries: intakeData.injuries,
       goals: intakeData.goals,
-      notes: [intakeData.jobNature ? `طبيعة العمل: ${intakeData.jobNature}` : "", intakeData.notes]
-        .filter(Boolean)
-        .join(" · "),
+      notes: finalNotes,
     });
 
     // 2. Execute subscription checkout
@@ -441,6 +448,12 @@ export function QuickSubscribeDialog({
           variant: "success",
         });
       }
+    } else if (isNoCoach) {
+      toast({
+        title: "تم تفعيل الاشتراك بدون كابتن",
+        description: "تم حفظ الملف البدني وتخطي تعيين المدرب بناءً على رغبة العضو",
+        variant: "success",
+      });
     }
 
     setIsIntakeModalOpen(false);

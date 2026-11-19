@@ -82,6 +82,22 @@ export class FitnessProfilesService {
         member: { select: { id: true, name: true, phone: true } },
       },
     });
+
+    if (!profile) return { profileId, status: "NO_COACH_AVAILABLE" as const, reason: "PROFILE_NOT_FOUND" };
+
+    // If member explicitly declined a coach or requested no coach, skip rotation!
+    if (
+      profile.notes?.includes("[NO_COACH]") ||
+      profile.notes?.includes("لا يرغب في كابتن") ||
+      profile.notes?.includes("لا يرغب في مدرب")
+    ) {
+      return {
+        profileId,
+        status: "DECLINED_BY_MEMBER" as const,
+        reason: "MEMBER_DECLINED_COACH",
+      };
+    }
+
     const memberName = meta?.memberName || profile?.member?.name || "عضو جديد";
     const planName = meta?.planName;
 

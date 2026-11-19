@@ -299,7 +299,21 @@ export class SubscriptionsService {
         where: { memberId: params.memberId },
       });
 
-      if (!existingProfile && priorSubsCount === 0) {
+      const memberDeclinedCoach =
+        Boolean(existingProfile?.notes?.includes("[NO_COACH]")) ||
+        Boolean(existingProfile?.notes?.includes("لا يرغب في كابتن")) ||
+        Boolean(existingProfile?.notes?.includes("لا يرغب في مدرب"));
+
+      if (memberDeclinedCoach) {
+        // Member explicitly declined/skipped coach assignment. Do not trigger rotation!
+        if (existingProfile && !existingProfile.createdBySubscriptionId) {
+          existingProfile = await tx.fitnessProfile.update({
+            where: { id: existingProfile.id },
+            data: { createdBySubscriptionId: sub.id },
+          });
+        }
+        rotationResult = null;
+      } else if (!existingProfile && priorSubsCount === 0) {
         const member = await tx.member.findUnique({
           where: { id: params.memberId },
           select: { name: true },

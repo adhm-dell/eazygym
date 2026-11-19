@@ -1087,15 +1087,22 @@ export default function PosSellPage() {
   const handleConfirmIntakeAndCheckout = async (intakeData: IntakeData) => {
     if (!selectedMember) return;
     try {
+      const isNoCoach = intakeData.assignmentMode === "NONE";
+      const finalNotes = [
+        intakeData.jobNature ? `طبيعة العمل: ${intakeData.jobNature}` : "",
+        isNoCoach ? "[NO_COACH] العضو لا يرغب في تعيين كابتن (تخطي جلسة التعارف والتقييم)" : "",
+        intakeData.notes,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+
       // 1. Save fitness profile intake info
       await coachOpsApi.updateFitnessProfile(selectedMember.id, {
         previousGymExperience: intakeData.previousGymExperience,
         medicalConditions: intakeData.medicalConditions,
         injuries: intakeData.injuries,
         goals: intakeData.goals,
-        notes: [intakeData.jobNature ? `طبيعة العمل: ${intakeData.jobNature}` : "", intakeData.notes]
-          .filter(Boolean)
-          .join(" · "),
+        notes: finalNotes,
       });
 
       // 2. Execute Checkout
@@ -1113,6 +1120,12 @@ export default function PosSellPage() {
             variant: "success",
           });
         }
+      } else if (isNoCoach) {
+        toast({
+          title: "تم حفظ الملف البدني وتفعيل الاشتراك",
+          description: "تم تخطي ترشيح الكابتن بناءً على رغبة العضو",
+          variant: "success",
+        });
       }
 
       setIsIntakeModalOpen(false);

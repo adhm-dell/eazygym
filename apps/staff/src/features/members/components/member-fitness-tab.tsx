@@ -185,6 +185,10 @@ export function MemberFitnessTab({ memberId }: MemberFitnessTabProps) {
             <span className="text-xs text-amber-800 bg-amber-100 px-3 py-1 rounded-full font-bold">
               بانتظار موافقة: {pendingAssignment.coach?.name}
             </span>
+          ) : profile?.notes?.includes("[NO_COACH]") || profile?.notes?.includes("لا يرغب في كابتن") ? (
+            <span className="text-xs text-slate-700 bg-slate-100 px-2.5 py-1 rounded-full font-bold">
+              العضو لا يرغب في مدرب (تخطي جلسة التعارف)
+            </span>
           ) : (
             <span className="text-xs text-gray-600 bg-gray-100 px-2.5 py-1 rounded-full font-medium">
               لا يوجد مدرب معين حالياً

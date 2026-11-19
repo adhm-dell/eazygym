@@ -4,6 +4,7 @@ import React, { useState, useEffect } from "react";
 import {
   HeartPulse,
   UserCheck,
+  UserX,
   RotateCcw,
   AlertCircle,
   Check,
@@ -28,7 +29,7 @@ export interface IntakeData {
   goals: string;
   jobNature: string;
   notes: string;
-  assignmentMode: "AUTO" | "MANUAL";
+  assignmentMode: "AUTO" | "MANUAL" | "NONE";
   manualCoachId?: string;
 }
 
@@ -60,7 +61,7 @@ export function FitnessProfileIntakeDialog({
   const [notes, setNotes] = useState<string>("");
 
   // Coach Assignment Mode
-  const [assignmentMode, setAssignmentMode] = useState<"AUTO" | "MANUAL">("AUTO");
+  const [assignmentMode, setAssignmentMode] = useState<"AUTO" | "MANUAL" | "NONE">("AUTO");
   const [manualCoachId, setManualCoachId] = useState<string>("");
 
   // Next coach in queue preview
@@ -144,7 +145,7 @@ export function FitnessProfileIntakeDialog({
       isOpen={isOpen}
       onClose={isSubmitting ? () => {} : onClose}
       title=""
-      className="max-w-2xl"
+      className="max-w-4xl"
     >
       <div className="flex flex-col gap-5 max-h-[85vh] overflow-y-auto px-1 py-1">
         {/* Header */}
@@ -367,20 +368,20 @@ export function FitnessProfileIntakeDialog({
               </span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               {/* Option 1: Auto Rotation */}
               <div
                 onClick={() => setAssignmentMode("AUTO")}
                 className={`p-3 rounded-xl border-2 transition-all cursor-pointer flex flex-col justify-between ${
                   assignmentMode === "AUTO"
-                    ? "border-[#14181F] bg-white shadow-sm"
+                    ? "border-[#14181F] bg-white shadow-sm ring-1 ring-[#14181F]"
                     : "border-transparent bg-white/60 hover:bg-white"
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <div
-                      className={`h-4 w-4 rounded-full border-2 flex items-center justify-center ${
+                      className={`h-4 w-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
                         assignmentMode === "AUTO" ? "border-[#14181F] bg-[#14181F]" : "border-[#5B6470]"
                       }`}
                     >
@@ -391,7 +392,7 @@ export function FitnessProfileIntakeDialog({
                       <span className="text-[11px] text-[#5B6470]">ترشيح المدرب المستحق في الدور تلقائياً</span>
                     </div>
                   </div>
-                  <RotateCcw className="h-4 w-4 text-[#5B6470]" />
+                  <RotateCcw className="h-4 w-4 text-[#5B6470] shrink-0" />
                 </div>
 
                 <div className="mt-3 pt-2 border-t border-[#E1E5DF] text-[11px]">
@@ -422,14 +423,14 @@ export function FitnessProfileIntakeDialog({
                 onClick={() => setAssignmentMode("MANUAL")}
                 className={`p-3 rounded-xl border-2 transition-all cursor-pointer flex flex-col justify-between ${
                   assignmentMode === "MANUAL"
-                    ? "border-[#14181F] bg-white shadow-sm"
+                    ? "border-[#14181F] bg-white shadow-sm ring-1 ring-[#14181F]"
                     : "border-transparent bg-white/60 hover:bg-white"
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <div
-                      className={`h-4 w-4 rounded-full border-2 flex items-center justify-center ${
+                      className={`h-4 w-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
                         assignmentMode === "MANUAL" ? "border-[#14181F] bg-[#14181F]" : "border-[#5B6470]"
                       }`}
                     >
@@ -440,7 +441,7 @@ export function FitnessProfileIntakeDialog({
                       <span className="text-[11px] text-[#5B6470]">تجاوز الدور واختيار كابتن معين بالاسم</span>
                     </div>
                   </div>
-                  <UserCheck className="h-4 w-4 text-[#14181F]" />
+                  <UserCheck className="h-4 w-4 text-[#14181F] shrink-0" />
                 </div>
 
                 <div className="mt-3 pt-2 border-t border-[#E1E5DF]">
@@ -459,6 +460,43 @@ export function FitnessProfileIntakeDialog({
                     </select>
                   ) : (
                     <span className="text-[11px] text-[#5B6470]">اضغط هنا لتحديد مدرب معين بالاسم للعضو</span>
+                  )}
+                </div>
+              </div>
+
+              {/* Option 3: No Coach (لا يرغب في كابتن) */}
+              <div
+                onClick={() => setAssignmentMode("NONE")}
+                className={`p-3 rounded-xl border-2 transition-all cursor-pointer flex flex-col justify-between ${
+                  assignmentMode === "NONE"
+                    ? "border-[#14181F] bg-white shadow-sm ring-1 ring-[#14181F]"
+                    : "border-transparent bg-white/60 hover:bg-white"
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <div
+                      className={`h-4 w-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                        assignmentMode === "NONE" ? "border-[#14181F] bg-[#14181F]" : "border-[#5B6470]"
+                      }`}
+                    >
+                      {assignmentMode === "NONE" && <div className="h-1.5 w-1.5 rounded-full bg-[#C6F24E]" />}
+                    </div>
+                    <div>
+                      <b className="text-xs font-black text-[#14181F] block">لا يرغب في كابتن (بدون تعيين)</b>
+                      <span className="text-[11px] text-[#5B6470]">تخطي التعيين وجلسة التعارف بطلب العضو</span>
+                    </div>
+                  </div>
+                  <UserX className="h-4 w-4 text-[#5B6470] shrink-0" />
+                </div>
+
+                <div className="mt-3 pt-2 border-t border-[#E1E5DF] text-[11px]">
+                  {assignmentMode === "NONE" ? (
+                    <span className="text-emerald-700 font-bold flex items-center gap-1">
+                      <Check className="h-3.5 w-3.5 stroke-[3]" /> تم اختيار عدم إسناد مدرب للعضو
+                    </span>
+                  ) : (
+                    <span className="text-[11px] text-[#5B6470]">اضغط هنا إذا طلب العضو عدم إسناد أي كابتن</span>
                   )}
                 </div>
               </div>

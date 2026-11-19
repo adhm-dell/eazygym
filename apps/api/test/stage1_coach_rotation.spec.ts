@@ -720,4 +720,61 @@ describe("Stage 1: Coach Rotation & First Subscription Flow Acceptance Tests", (
     expect(queueAfterRotation[0]?.coachId).toBe(coachBId);
     expect(queueAfterRotation[1]?.coachId).toBe(coachAId);
   });
+
+  it("Test 9: Member declines coach assignment (notes contains [NO_COACH]): no coach assigned, no notification, queue untouched", async () => {
+    // Put Coach A and Coach B on shift
+    await setCoachShift(coachAId, true);
+    await setCoachShift(coachBId, true);
+
+    // Reset queue: Coach A at 1, Coach B at 2
+    await prisma.coachRotationQueue.deleteMany({ where: { gymId } });
+    await prisma.coachRotationQueue.createMany({
+      data: [
+        { gymId, coachId: coachAId, position: 1 },
+        { gymId, coachId: coachBId, position: 2 },
+      ],
+    });
+
+    const noCoachMember = await createTestMember("no-coach-member");
+
+    // Intake creates profile with [NO_COACH] note
+    await prisma.fitnessProfile.create({
+      data: {
+        gymId,
+        memberId: noCoachMember.id,
+        goals: "خسارة وزن",
+        notes: "[NO_COACH] العضو لا يرغب في تعيين كابتن (تخطي جلسة التعارف والتقييم)",
+      },
+    });
+
+    // Sell subscription
+    const sale = await request(server)
+      .post("/api/v1/invoices")
+      .set("Authorization", `Bearer ${receptionToken}`)
+      .send({
+        memberId: noCoachMember.id,
+        items: [{ kind: "SUBSCRIPTION", planId: "plan_gym_1m", quantity: 1 }],
+        payments: [{ method: "CASH", amount: 150000 }],
+      });
+
+    expect(sale.status).toBe(201);
+    expect(sale.body.rotation).toBeUndefined();
+
+    // Verify NO assignment was created for this profile
+    const profile = await prisma.fitnessProfile.findUnique({
+      where: { memberId: noCoachMember.id },
+      include: { assignments: true },
+    });
+    expect(profile?.assignments.length).toBe(0);
+
+    // Verify queue is UNTOUCHED: Coach A is still #1, Coach B is #2
+    const queue = await prisma.coachRotationQueue.findMany({
+      where: { gymId },
+      orderBy: { position: "asc" },
+    });
+    expect(queue[0]?.coachId).toBe(coachAId);
+    expect(queue[0]?.position).toBe(1);
+    expect(queue[1]?.coachId).toBe(coachBId);
+    expect(queue[1]?.position).toBe(2);
+  });
 });
