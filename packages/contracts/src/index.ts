@@ -360,6 +360,7 @@ export const PaymentRowSchema = z.object({
   method: PaymentMethodSchema,
   amount: z.number().int().min(1),
   reference: z.string().optional().nullable(),
+  isInternalWallet: z.boolean().optional(),
 });
 export type PaymentRowDto = z.infer<typeof PaymentRowSchema>;
 

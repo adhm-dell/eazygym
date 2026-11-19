@@ -777,4 +777,65 @@ describe("Stage 1: Coach Rotation & First Subscription Flow Acceptance Tests", (
     expect(queue[1]?.coachId).toBe(coachBId);
     expect(queue[1]?.position).toBe(2);
   });
+
+  it("Test 10: Electronic wallet payment (Vodafone Cash) succeeds even when member has 0 gym wallet balance without INSUFFICIENT_WALLET_BALANCE", async () => {
+    const vfMember = await prisma.member.create({
+      data: {
+        gymId,
+        name: "Vodafone Cash Member",
+        phone: `01099${Date.now().toString().slice(-6)}`,
+        code: `VF${Date.now().toString().slice(-4)}`,
+        gender: "MALE",
+        wallet: { create: { gymId, balance: 0 } },
+      },
+    });
+
+    // 1. Electronic mobile wallet payment (Vodafone Cash) with 0 wallet balance
+    const saleRes = await request(server)
+      .post("/api/v1/invoices")
+      .set("Authorization", `Bearer ${receptionToken}`)
+      .send({
+        memberId: vfMember.id,
+        items: [{ kind: "SUBSCRIPTION", planId: "plan_gym_1m", quantity: 1 }],
+        payments: [
+          {
+            method: "WALLET",
+            amount: 90000,
+            reference: "فودافون كاش",
+            isInternalWallet: false,
+          },
+        ],
+      });
+
+    expect(saleRes.status).toBe(201);
+    expect(saleRes.body.status).toBe("PAID");
+    expect(saleRes.body.collected).toBe(90000);
+
+    // Verify member wallet balance remains 0 (not decremented, not credited)
+    const wallet = await prisma.wallet.findUnique({
+      where: { memberId: vfMember.id },
+    });
+    expect(Number(wallet?.balance)).toBe(0);
+
+    // 2. An explicit internal wallet deduction on 0 balance correctly throws 422 INSUFFICIENT_WALLET_BALANCE
+    const failedRes = await request(server)
+      .post("/api/v1/invoices")
+      .set("Authorization", `Bearer ${receptionToken}`)
+      .send({
+        memberId: vfMember.id,
+        items: [{ kind: "SUBSCRIPTION", planId: "plan_gym_1m", quantity: 1 }],
+        payments: [
+          {
+            method: "WALLET",
+            amount: 90000,
+            reference: "خصم من رصيد المحفظة الداخلية",
+            isInternalWallet: true,
+          },
+        ],
+        useWallet: false,
+      });
+
+    expect(failedRes.status).toBe(422);
+    expect(failedRes.body.code).toBe("INSUFFICIENT_WALLET_BALANCE");
+  });
 });

@@ -218,6 +218,7 @@ export function QuickRenewDialog({
       method: "CASH" | "CARD" | "INSTAPAY" | "WALLET";
       amount: number;
       reference?: string | null;
+      isInternalWallet?: boolean;
     }> = [];
 
     if (isSplitMode) {
@@ -245,7 +246,7 @@ export function QuickRenewDialog({
       if (c > 0) payments.push({ method: "CASH", amount: Math.round(c * 100) });
       if (i > 0) payments.push({ method: "INSTAPAY", amount: Math.round(i * 100), reference: instapaySplitRef.trim() || null });
       if (k > 0) payments.push({ method: "CARD", amount: Math.round(k * 100) });
-      if (w > 0) payments.push({ method: "WALLET", amount: Math.round(w * 100) });
+      if (w > 0) payments.push({ method: "WALLET", amount: Math.round(w * 100), isInternalWallet: true });
     } else {
       const val = parseFloat(amountEgp || "0");
       if (isNaN(val) || val <= 0) {
@@ -268,6 +269,7 @@ export function QuickRenewDialog({
         method: paymentMethod,
         amount: piasters,
         reference: reference.trim() || null,
+        isInternalWallet: paymentMethod === "WALLET",
       });
     }
 

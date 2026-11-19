@@ -148,7 +148,7 @@ export const subscriptionsApi = {
     dto?: {
       planId?: string;
       coachId?: string;
-      payments?: { method: "CASH" | "CARD" | "INSTAPAY" | "WALLET"; amount: number; reference?: string | null }[];
+      payments?: { method: "CASH" | "CARD" | "INSTAPAY" | "WALLET"; amount: number; reference?: string | null; isInternalWallet?: boolean }[];
       notes?: string;
     }
   ) => http.post<any>(`/subscriptions/${subscriptionId}/renew`, dto || {}),

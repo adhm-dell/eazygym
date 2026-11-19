@@ -117,7 +117,7 @@ export function QuickSubscribeDialog({
   const [isLoadingPtSuggestion, setIsLoadingPtSuggestion] = useState<boolean>(false);
 
   // Payment State
-  const [paymentMethod, setPaymentMethod] = useState<"CASH" | "INSTAPAY" | "CARD" | "WALLET">("CASH");
+  const [paymentMethod, setPaymentMethod] = useState<"CASH" | "INSTAPAY" | "VODAFONE" | "CARD" | "WALLET">("CASH");
   const [paymentRef, setPaymentRef] = useState<string>("");
   const [payFull, setPayFull] = useState<boolean>(true);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
@@ -254,7 +254,12 @@ export function QuickSubscribeDialog({
     if (!activeMember) throw new Error("يرجى اختيار العضو أولاً");
     if (!selectedPlan) throw new Error("يرجى اختيار باقة اشتراك");
 
-    const paymentRows: { method: "CASH" | "INSTAPAY" | "CARD" | "WALLET"; amount: number; reference?: string | null }[] = [];
+    const paymentRows: {
+      method: "CASH" | "INSTAPAY" | "CARD" | "WALLET";
+      amount: number;
+      reference?: string | null;
+      isInternalWallet?: boolean;
+    }[] = [];
 
     if (isSplitPayment) {
       if (splitCashPiasters > 0) {
@@ -271,7 +276,8 @@ export function QuickSubscribeDialog({
         paymentRows.push({
           method: "WALLET",
           amount: splitVodafonePiasters,
-          reference: splitVodafoneRef.trim() ? `فودافون: ${splitVodafoneRef.trim()}` : "فودافون كاش",
+          reference: splitVodafoneRef.trim() ? `فودافون كاش: ${splitVodafoneRef.trim()}` : "فودافون كاش",
+          isInternalWallet: false,
         });
       }
       if (splitCardPiasters > 0) {
@@ -282,15 +288,32 @@ export function QuickSubscribeDialog({
           method: "WALLET",
           amount: splitWalletPiasters,
           reference: "خصم من رصيد المحفظة الداخلية",
+          isInternalWallet: true,
         });
       }
     } else {
-      if (amountToPayPiasters > 0 && paymentMethod !== "WALLET") {
-        paymentRows.push({
-          method: paymentMethod as "CASH" | "INSTAPAY" | "CARD",
-          amount: amountToPayPiasters,
-          reference: paymentRef.trim() || null,
-        });
+      if (amountToPayPiasters > 0) {
+        if (paymentMethod === "VODAFONE") {
+          paymentRows.push({
+            method: "WALLET",
+            amount: amountToPayPiasters,
+            reference: paymentRef.trim() ? `فودافون كاش: ${paymentRef.trim()}` : "فودافون كاش",
+            isInternalWallet: false,
+          });
+        } else if (paymentMethod === "WALLET") {
+          paymentRows.push({
+            method: "WALLET",
+            amount: amountToPayPiasters,
+            reference: "خصم من رصيد المحفظة الداخلية",
+            isInternalWallet: true,
+          });
+        } else {
+          paymentRows.push({
+            method: paymentMethod as "CASH" | "INSTAPAY" | "CARD",
+            amount: amountToPayPiasters,
+            reference: paymentRef.trim() || null,
+          });
+        }
       }
     }
 
@@ -310,7 +333,7 @@ export function QuickSubscribeDialog({
         },
       ],
       payments: paymentRows,
-      useWallet: isSplitPayment ? splitWalletPiasters > 0 : paymentMethod === "WALLET",
+      useWallet: false,
     });
 
     toast({
@@ -816,12 +839,13 @@ export function QuickSubscribeDialog({
               {/* Mode A: Single Payment Method */}
               {!isSplitPayment ? (
                 <div className="space-y-2">
-                  <div className="grid grid-cols-4 gap-1.5 pt-1">
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 pt-1">
                     {[
                       { id: "CASH", label: "كاش", icon: Banknote },
                       { id: "INSTAPAY", label: "إنستاباي", icon: Smartphone },
+                      { id: "VODAFONE", label: "فودافون كاش", icon: Smartphone },
                       { id: "CARD", label: "بطاقة", icon: CreditCard },
-                      { id: "WALLET", label: "المحفظة", icon: WalletIcon, disabled: walletBalance < amountToPayPiasters },
+                      { id: "WALLET", label: "رصيد المحفظة", icon: WalletIcon, disabled: walletBalance < amountToPayPiasters },
                     ].map((m) => {
                       const Icon = m.icon;
                       const isSelected = paymentMethod === m.id;
@@ -844,11 +868,30 @@ export function QuickSubscribeDialog({
                     })}
                   </div>
 
-                  {(paymentMethod === "INSTAPAY" || paymentMethod === "CARD") && (
+                  {paymentMethod === "WALLET" && (
+                    <div className="p-2 bg-blue-50 border border-blue-200 rounded-xl text-blue-900 text-xs flex items-center justify-between">
+                      <span>رصيد محفظة العضو المتاح حالياً:</span>
+                      <b className="font-mono text-sm">{formatMoney(walletBalance)}</b>
+                    </div>
+                  )}
+
+                  {(paymentMethod === "INSTAPAY" || paymentMethod === "VODAFONE" || paymentMethod === "CARD") && (
                     <div className="pt-1">
                       <Input
-                        label="رقم المرجع / العملية (اختياري)"
-                        placeholder="رقم مرجع التحويل أو آخر 4 أرقام من البطاقة"
+                        label={
+                          paymentMethod === "VODAFONE"
+                            ? "رقم المحفظة / العملية (اختياري)"
+                            : paymentMethod === "INSTAPAY"
+                            ? "رقم مرجع إنستاباي (اختياري)"
+                            : "رقم المرجع / آخر 4 أرقام (اختياري)"
+                        }
+                        placeholder={
+                          paymentMethod === "VODAFONE"
+                            ? "رقم محفظة فودافون كاش أو كود التحويل"
+                            : paymentMethod === "INSTAPAY"
+                            ? "رقم مرجع التحويل"
+                            : "رقم العملية أو آخر 4 أرقام من البطاقة"
+                        }
                         value={paymentRef}
                         onChange={(e) => setPaymentRef(e.target.value)}
                         className="text-xs"

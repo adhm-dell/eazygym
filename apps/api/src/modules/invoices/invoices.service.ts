@@ -285,6 +285,7 @@ export class InvoicesService {
       method: any;
       amount: number;
       reference?: string;
+      isInternalWallet?: boolean;
     }> = [];
 
     if (walletUseAmount > 0) {
@@ -292,11 +293,45 @@ export class InvoicesService {
         method: "WALLET",
         amount: walletUseAmount,
         reference: "Wallet Auto-Apply",
+        isInternalWallet: true,
       });
     }
 
     for (const p of dto.payments || []) {
-      if (p.method === "WALLET") {
+      const ref = (p.reference || "").toLowerCase();
+
+      // Check external mobile wallet (Vodafone Cash, Orange Cash, etc.) vs internal gym credit wallet:
+      // If isInternalWallet is explicitly false, or reference contains external wallet keywords -> external mobile wallet payment
+      const hasExternalKeyword =
+        ref.includes("فودافون") ||
+        ref.includes("vodafone") ||
+        ref.includes("اورنج") ||
+        ref.includes("أورنج") ||
+        ref.includes("orange") ||
+        ref.includes("اتصالات") ||
+        ref.includes("etisalat") ||
+        ref.includes("we") ||
+        ref.includes("وي") ||
+        ref.includes("كاش") ||
+        ref.includes("محفظة الكترونية") ||
+        ref.includes("محفظة إلكترونية") ||
+        ref.includes("mobile") ||
+        ref.includes("external");
+
+      const hasInternalKeyword =
+        ref.includes("داخلية") ||
+        ref.includes("internal") ||
+        ref.includes("رصيد محفظة") ||
+        ref.includes("رصيد المحفظة");
+
+      const isInternalWalletDeduction =
+        p.method === "WALLET" &&
+        p.isInternalWallet !== false &&
+        (p.isInternalWallet === true ||
+          hasInternalKeyword ||
+          (!hasExternalKeyword && !p.reference));
+
+      if (isInternalWalletDeduction) {
         const walletBalance = memberWallet ? decimalToPiasters(memberWallet.balance) : 0;
         if (p.amount > walletBalance) {
           throw new UnprocessableEntityException({
@@ -306,10 +341,12 @@ export class InvoicesService {
           });
         }
       }
+
       tenderPayments.push({
         method: p.method,
         amount: p.amount,
         reference: p.reference || undefined,
+        isInternalWallet: isInternalWalletDeduction,
       });
     }
 
@@ -414,7 +451,7 @@ export class InvoicesService {
         });
         createdPayments.push(paymentRow);
 
-        if (p.method === "WALLET" && dto.memberId) {
+        if (p.method === "WALLET" && p.isInternalWallet && dto.memberId) {
           const updatedWallet = await tx.wallet.update({
             where: { memberId: dto.memberId },
             data: {
@@ -805,7 +842,7 @@ export class InvoicesService {
       where: { id, gymId },
       include: {
         items: { include: { allocations: true } },
-        payments: { include: { allocations: true } },
+        payments: { include: { allocations: true, walletTx: true } },
       },
     });
 
@@ -858,8 +895,8 @@ export class InvoicesService {
           }
         }
 
-        // If payment was WALLET, refund back to member wallet
-        if (p.method === "WALLET" && inv.memberId) {
+        // If payment was WALLET and had an associated walletTx (internal wallet debit), refund back to member wallet
+        if (p.method === "WALLET" && (p as any).walletTx && inv.memberId) {
           const updatedWallet = await tx.wallet.update({
             where: { memberId: inv.memberId },
             data: { balance: { increment: p.amount } },
