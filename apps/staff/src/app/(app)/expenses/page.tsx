@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   DollarSign,
   Plus,
@@ -27,6 +27,8 @@ export default function ExpensesPage() {
   const [selectedCategory, setSelectedCategory] = useState("");
   const [shiftFilter, setShiftFilter] = useState<"all" | "current">("current");
   const [drawerOnly, setDrawerOnly] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(30);
+  const loadMoreRef = useRef<HTMLDivElement>(null);
 
   // Modals
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -98,6 +100,31 @@ export default function ExpensesPage() {
       return true;
     });
   }, [expenses, shiftFilter, currentShift, selectedCategory, drawerOnly, searchQuery]);
+
+  const visibleExpenses = useMemo(
+    () => filteredExpenses.slice(0, visibleCount),
+    [filteredExpenses, visibleCount]
+  );
+  const hasMoreExpenses = visibleCount < filteredExpenses.length;
+
+  useEffect(() => {
+    setVisibleCount(30);
+  }, [shiftFilter, selectedCategory, drawerOnly, searchQuery, currentShift?.id]);
+
+  useEffect(() => {
+    const el = loadMoreRef.current;
+    if (!el || !hasMoreExpenses) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setVisibleCount((prev) => prev + 30);
+        }
+      },
+      { rootMargin: "200px" }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hasMoreExpenses, filteredExpenses.length]);
 
   // Stats Calculations
   const activeExpenses = expenses.filter((e) => !e.voidedAt);
@@ -301,7 +328,7 @@ export default function ExpensesPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E1E5DF]">
-                  {filteredExpenses.map((exp) => {
+                  {visibleExpenses.map((exp) => {
                     const isVoided = Boolean(exp.voidedAt);
 
                     return (
@@ -389,6 +416,11 @@ export default function ExpensesPage() {
                   })}
                 </tbody>
               </table>
+              <div ref={loadMoreRef} className="py-3 px-4 flex items-center justify-center border-t border-[#E1E5DF] text-xs text-[#5B6470]">
+                {hasMoreExpenses
+                  ? `تم عرض ${visibleExpenses.length} من ${filteredExpenses.length} مصروف — مرر للأسفل لعرض المزيد`
+                  : `إجمالي المعروض: ${filteredExpenses.length} مصروف`}
+              </div>
             </div>
           )}
         </div>

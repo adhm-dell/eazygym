@@ -22,6 +22,54 @@ export const membersApi = {
   listStaff: () => http.get<any[]>("/staff"),
   listPlans: () => http.get<any[]>("/plans"),
 
+  listMembersPage: async (filters?: {
+    query?: string;
+    status?: string;
+    planKind?: string;
+    coachId?: string;
+    expiringInDays?: number;
+    overdue?: boolean;
+    blocked?: boolean;
+    expiredUnrenewed?: boolean;
+    page?: number;
+    limit?: number;
+  }) => {
+    const page = filters?.page ?? 1;
+    const limit = filters?.limit ?? 25;
+    const params = new URLSearchParams();
+    if (filters?.query) params.set("search", filters.query);
+    if (filters?.status && filters.status !== "ALL") params.set("status", filters.status);
+    if (filters?.planKind && filters.planKind !== "ALL") params.set("planKind", filters.planKind);
+    if (filters?.coachId && filters.coachId !== "ALL") params.set("coachId", filters.coachId);
+    if (filters?.expiringInDays !== undefined) params.set("expiringInDays", String(filters.expiringInDays));
+    if (filters?.overdue) params.set("overdue", "true");
+    if (filters?.blocked !== undefined) params.set("blocked", String(filters.blocked));
+    if (filters?.expiredUnrenewed) params.set("expiredUnrenewed", "true");
+    params.set("page", String(page));
+    params.set("limit", String(limit));
+
+    const res = await http.get<any>(`/members?${params.toString()}`);
+    const rawItems = Array.isArray(res) ? res : (res?.items || []);
+    const total = typeof res?.total === "number" ? res.total : rawItems.length;
+    const items = rawItems.map((m: any) => ({
+      ...m,
+      derivedStatus: m.status || m.derivedStatus || "NO_SUBSCRIPTION",
+      totalRemainingDebt: m.totalRemainingDebt ?? 0,
+      isExpiredUnrenewed: Boolean(m.isExpiredUnrenewed || m.status === "EXPIRED" || m.derivedStatus === "EXPIRED"),
+      lastPlanName: m.lastPlanName ?? null,
+      lastPlanKind: m.lastPlanKind ?? null,
+      lastEndedAt: m.lastEndedAt ?? null,
+    }));
+
+    return {
+      items,
+      total,
+      page,
+      limit,
+      hasMore: Array.isArray(res) ? false : page * limit < total,
+    };
+  },
+
   listMembers: async (filters?: {
     query?: string;
     status?: string;

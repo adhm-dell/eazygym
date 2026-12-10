@@ -27,7 +27,7 @@ const ShiftContext = createContext<ShiftContextType | undefined>(undefined);
 
 export function ShiftProvider({ children }: { children: React.ReactNode }) {
   const [shift, setShift] = useState<Shift | null>(null);
-  const [currentUser, setCurrentUser] = useState<Staff | null>(() => getStoredUser());
+  const [currentUser, setCurrentUser] = useState<Staff | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isShiftModalOpen, setIsShiftModalOpen] = useState(false);
   const [isCloseShiftModalOpen, setIsCloseShiftModalOpen] = useState(false);
@@ -64,6 +64,10 @@ export function ShiftProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
+    const stored = getStoredUser();
+    if (stored) {
+      setCurrentUser(stored);
+    }
     refreshShift();
   }, [refreshShift]);
 

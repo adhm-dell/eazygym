@@ -29,6 +29,33 @@ export const sellApi = {
     discount: number;
     perItem: { id: string; discount: number }[];
   }> => http.post("/promotions/preview", dto),
+  listMembersPage: async (
+    page = 1,
+    limit = 20,
+    search?: string
+  ): Promise<{ items: Member[]; total: number; page: number; limit: number; hasMore: boolean }> => {
+    const params = new URLSearchParams();
+    params.set("page", String(page));
+    params.set("limit", String(limit));
+    if (search && search.trim()) {
+      params.set("search", search.trim());
+    }
+    const res = await http.get<any>(`/members?${params.toString()}`);
+    const rawItems = Array.isArray(res) ? res : (res?.items || []);
+    const total = typeof res?.total === "number" ? res.total : rawItems.length;
+    const items: Member[] = rawItems.map((m: any) => ({
+      ...m,
+      derivedStatus: m.status || m.derivedStatus || "NO_SUBSCRIPTION",
+      totalRemainingDebt: m.totalRemainingDebt ?? 0,
+    }));
+    return {
+      items,
+      total,
+      page,
+      limit,
+      hasMore: Array.isArray(res) ? false : page * limit < total,
+    };
+  },
   listMembers: async (): Promise<Member[]> => {
     const res = await http.get<any>("/members?limit=100");
     const items = Array.isArray(res) ? res : (res?.items || []);

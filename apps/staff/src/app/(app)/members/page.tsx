@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import Link from "next/link";
 import {
   Users,
@@ -27,6 +27,12 @@ export default function MembersListPage() {
   const [members, setMembers] = useState<Member[]>([]);
   const [coaches, setCoaches] = useState<Staff[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [page, setPage] = useState(1);
+  const [totalMembers, setTotalMembers] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
+  const loadMoreRef = useRef<HTMLDivElement>(null);
+  const PAGE_SIZE = 25;
 
   // Filters state
   const [searchQuery, setSearchQuery] = useState("");
@@ -74,13 +80,17 @@ export default function MembersListPage() {
     }
   };
 
-  const fetchMembers = async () => {
-    setIsLoading(true);
+  const fetchMembers = useCallback(async (targetPage = 1, append = false) => {
+    if (append) {
+      setIsLoadingMore(true);
+    } else {
+      setIsLoading(true);
+    }
     try {
       const isExpiredFilter =
         onlyExpiredUnrenewed || statusFilter === "EXPIRED" || expiringInDays === "EXPIRED";
 
-      const res = await membersApi.listMembers({
+      const res = await membersApi.listMembersPage({
         query: searchQuery || undefined,
         status: statusFilter !== "ALL" && statusFilter !== "EXPIRED" ? statusFilter : undefined,
         planKind: planKindFilter !== "ALL" ? planKindFilter : undefined,
@@ -91,25 +101,24 @@ export default function MembersListPage() {
             : undefined,
         overdue: onlyOverdue ? true : undefined,
         expiredUnrenewed: isExpiredFilter ? true : undefined,
+        page: targetPage,
+        limit: PAGE_SIZE,
       });
-      setMembers(res);
+
+      setMembers((prev) => {
+        if (!append) return res.items;
+        const seen = new Set(prev.map((m) => m.id));
+        return [...prev, ...res.items.filter((m: Member) => !seen.has(m.id))];
+      });
+      setPage(res.page);
+      setTotalMembers(res.total);
+      setHasMore(res.hasMore);
     } catch (err) {
       console.error("Error fetching members:", err);
     } finally {
       setIsLoading(false);
+      setIsLoadingMore(false);
     }
-  };
-
-  useEffect(() => {
-    membersApi.listStaff().then((s) => setCoaches(s.filter((st) => st.role === "COACH")));
-    loadOverviewStats();
-  }, []);
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      fetchMembers();
-    }, 150);
-    return () => clearTimeout(timer);
   }, [
     searchQuery,
     statusFilter,
@@ -119,6 +128,35 @@ export default function MembersListPage() {
     onlyOverdue,
     onlyExpiredUnrenewed,
   ]);
+
+  useEffect(() => {
+    membersApi.listStaff().then((s) => setCoaches(s.filter((st) => st.role === "COACH")));
+    loadOverviewStats();
+  }, []);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      fetchMembers(1, false);
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [fetchMembers]);
+
+  useEffect(() => {
+    const el = loadMoreRef.current;
+    if (!el || !hasMore || isLoading || isLoadingMore) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          fetchMembers(page + 1, true);
+        }
+      },
+      { rootMargin: "200px" }
+    );
+
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hasMore, isLoading, isLoadingMore, page, fetchMembers]);
 
   // Overall counters
   const currentFilteredStats = useMemo(() => {
@@ -659,6 +697,15 @@ export default function MembersListPage() {
                 })}
               </tbody>
             </table>
+            <div ref={loadMoreRef} className="py-4 px-4 flex items-center justify-center border-t border-gray-100 text-xs text-gray-500">
+              {isLoadingMore ? (
+                <span>جاري تحميل المزيد من الأعضاء...</span>
+              ) : hasMore ? (
+                <span>تم عرض {members.length} من إجمالي {totalMembers} عضو — مرر للأسفل لتحميل المزيد</span>
+              ) : members.length > 0 ? (
+                <span>تم عرض كل الأعضاء ({members.length} / {totalMembers || members.length})</span>
+              ) : null}
+            </div>
           </div>
         )}
       </div>

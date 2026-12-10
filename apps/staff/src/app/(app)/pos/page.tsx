@@ -123,6 +123,14 @@ export default function PosSellPage() {
   const [memberBarcodeQuery, setMemberBarcodeQuery] = useState("");
   const [memberSearchResults, setMemberSearchResults] = useState<Member[]>([]);
   const [isSearchingMember, setIsSearchingMember] = useState(false);
+  const [membersPage, setMembersPage] = useState(1);
+  const [membersTotal, setMembersTotal] = useState(0);
+  const [hasMoreMembers, setHasMoreMembers] = useState(false);
+  const [isLoadingMoreMembers, setIsLoadingMoreMembers] = useState(false);
+  const [searchPage, setSearchPage] = useState(1);
+  const [searchTotal, setSearchTotal] = useState(0);
+  const [hasMoreSearchMembers, setHasMoreSearchMembers] = useState(false);
+  const [isLoadingMoreSearch, setIsLoadingMoreSearch] = useState(false);
   const [showMemberDropdown, setShowMemberDropdown] = useState(false);
   const [isCreateMemberOpen, setIsCreateMemberOpen] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
@@ -219,14 +227,14 @@ export default function PosSellPage() {
   const loadCatalog = async () => {
     try {
       setLoading(true);
-      const [p, s, prod, promo, c, cs, m] = await Promise.all([
+      const [p, s, prod, promo, c, cs, mPage] = await Promise.all([
         sellApi.listPlans(),
         sellApi.listServices(),
         sellApi.listProducts(),
         sellApi.listPromotions(),
         sellApi.listCoaches(),
         sellApi.listClassSchedules(),
-        sellApi.listMembers(),
+        sellApi.listMembersPage(1, 20),
       ]);
       setPlans(p);
       setServices(s);
@@ -234,11 +242,17 @@ export default function PosSellPage() {
       setPromotions(promo);
       setCoaches(c);
       setClassSchedules(cs);
-      setMembers(m);
+      setMembers(mPage.items);
+      setMembersPage(mPage.page);
+      setMembersTotal(mPage.total);
+      setHasMoreMembers(mPage.hasMore);
       if (queryMemberId || queryMemberCode) {
-        const match = m.find(
+        let match = mPage.items.find(
           (mem) => (queryMemberId && mem.id === queryMemberId) || (queryMemberCode && mem.code === queryMemberCode)
         );
+        if (!match && queryMemberId) {
+          match = (await sellApi.getMember(queryMemberId)) ?? undefined;
+        }
         if (match) {
           handleSelectMember(match);
         }
@@ -295,7 +309,7 @@ export default function PosSellPage() {
   const displayMemberOptions = useMemo(() => {
     const q = memberBarcodeQuery.trim().toLowerCase();
     if (!q) {
-      return members.slice(0, 8);
+      return members;
     }
     const matched = members.filter(
       (m) =>
@@ -309,7 +323,7 @@ export default function PosSellPage() {
         all.push(item);
       }
     }
-    return all.slice(0, 10);
+    return all;
   }, [members, memberSearchResults, memberBarcodeQuery]);
 
   // Debounced live API search when typing
@@ -317,6 +331,9 @@ export default function PosSellPage() {
     const q = memberBarcodeQuery.trim();
     if (q.length < 2) {
       setMemberSearchResults([]);
+      setSearchPage(1);
+      setSearchTotal(0);
+      setHasMoreSearchMembers(false);
       setIsSearchingMember(false);
       return;
     }
@@ -324,8 +341,11 @@ export default function PosSellPage() {
     const timer = setTimeout(async () => {
       setIsSearchingMember(true);
       try {
-        const results = await sellApi.searchMembers(q);
-        setMemberSearchResults(results);
+        const res = await sellApi.listMembersPage(1, 20, q);
+        setMemberSearchResults(res.items);
+        setSearchPage(res.page);
+        setSearchTotal(res.total);
+        setHasMoreSearchMembers(res.hasMore);
       } catch {
         // ignore search network error
       } finally {
@@ -335,6 +355,48 @@ export default function PosSellPage() {
 
     return () => clearTimeout(timer);
   }, [memberBarcodeQuery]);
+
+  const loadMoreDropdownMembers = async () => {
+    const q = memberBarcodeQuery.trim();
+    if (q.length >= 2) {
+      if (isLoadingMoreSearch || !hasMoreSearchMembers) return;
+      setIsLoadingMoreSearch(true);
+      try {
+        const nextPage = searchPage + 1;
+        const res = await sellApi.listMembersPage(nextPage, 20, q);
+        setMemberSearchResults((prev) => {
+          const seen = new Set(prev.map((m) => m.id));
+          return [...prev, ...res.items.filter((m) => !seen.has(m.id))];
+        });
+        setSearchPage(res.page);
+        setSearchTotal(res.total);
+        setHasMoreSearchMembers(res.hasMore);
+      } catch {
+        // ignore
+      } finally {
+        setIsLoadingMoreSearch(false);
+      }
+      return;
+    }
+
+    if (isLoadingMoreMembers || !hasMoreMembers) return;
+    setIsLoadingMoreMembers(true);
+    try {
+      const nextPage = membersPage + 1;
+      const res = await sellApi.listMembersPage(nextPage, 20);
+      setMembers((prev) => {
+        const seen = new Set(prev.map((m) => m.id));
+        return [...prev, ...res.items.filter((m) => !seen.has(m.id))];
+      });
+      setMembersPage(res.page);
+      setMembersTotal(res.total);
+      setHasMoreMembers(res.hasMore);
+    } catch {
+      // ignore
+    } finally {
+      setIsLoadingMoreMembers(false);
+    }
+  };
 
   // Click outside listener to dismiss member suggestions dropdown
   useEffect(() => {
@@ -1530,13 +1592,25 @@ export default function PosSellPage() {
                   {showMemberDropdown && (
                     <div
                       ref={memberDropdownRef}
+                      onScroll={(e) => {
+                        const el = e.currentTarget;
+                        if (el.scrollTop + el.clientHeight >= el.scrollHeight - 48) {
+                          loadMoreDropdownMembers();
+                        }
+                      }}
                       className="absolute top-full start-0 end-0 mt-1.5 bg-white border border-[#E1E5DF] rounded-xl shadow-2xl z-50 max-h-72 overflow-y-auto"
                     >
                       {displayMemberOptions.length > 0 ? (
                         <div className="p-1.5">
                           <div className="px-3 py-1 text-[11px] font-bold text-[#5B6470] bg-[#F2F4F1] rounded-lg mb-1 flex items-center justify-between">
                             <span>امسح الباركود أو اختر العضو (Enter للتأكيد)</span>
-                            <span>{displayMemberOptions.length} عضو</span>
+                            <span>
+                              {displayMemberOptions.length}
+                              {(memberBarcodeQuery.trim().length >= 2 ? searchTotal : membersTotal) > displayMemberOptions.length
+                                ? ` / ${memberBarcodeQuery.trim().length >= 2 ? searchTotal : membersTotal}`
+                                : ""}{" "}
+                              عضو
+                            </span>
                           </div>
                           {displayMemberOptions.map((m, idx) => (
                             <button
@@ -1591,6 +1665,12 @@ export default function PosSellPage() {
                               </div>
                             </button>
                           ))}
+                          {(isLoadingMoreMembers || isLoadingMoreSearch) && (
+                            <div className="py-2 flex items-center justify-center gap-2 text-xs text-[#5B6470]">
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              <span>جاري تحميل المزيد...</span>
+                            </div>
+                          )}
                         </div>
                       ) : (
                         <div className="p-4 text-center">
