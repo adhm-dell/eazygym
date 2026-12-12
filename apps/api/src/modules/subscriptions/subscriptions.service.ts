@@ -43,7 +43,7 @@ export class SubscriptionsService {
     @Inject(forwardRef(() => InvoicesService))
     private readonly invoicesService: InvoicesService,
     @Inject(forwardRef(() => FitnessProfilesService))
-    private readonly fitnessProfilesService: FitnessProfilesService
+    private readonly fitnessProfilesService: FitnessProfilesService,
   ) {}
 
   /**
@@ -66,10 +66,11 @@ export class SubscriptionsService {
         freezeMaxCount?: number;
         freezeMaxTotalDays?: number;
         bundleId?: string;
+        skipFitnessRotation?: boolean;
       };
       createdById: string;
       now?: Date;
-    }
+    },
   ) {
     const now = params.now || new Date();
     const gym = await tx.gym.findUnique({ where: { id: params.gymId } });
@@ -98,7 +99,9 @@ export class SubscriptionsService {
     }
 
     const durationDays = params.plan.durationDays;
-    const endDate = new Date(requestedStart.getTime() + durationDays * 86400000);
+    const endDate = new Date(
+      requestedStart.getTime() + durationDays * 86400000,
+    );
     const originalEndDate = new Date(endDate);
 
     const minUpfrontPercent =
@@ -115,8 +118,8 @@ export class SubscriptionsService {
       params.plan.dueAfterPercent !== null
         ? Number(params.plan.dueAfterPercent)
         : gym.defaultDueAfterPercent !== null
-        ? Number(gym.defaultDueAfterPercent)
-        : null;
+          ? Number(gym.defaultDueAfterPercent)
+          : null;
 
     const activation = activationDecision({
       total: params.netPricePiasters,
@@ -137,6 +140,40 @@ export class SubscriptionsService {
         ? params.options.freezeMaxTotalDays
         : params.plan.freezeMaxTotalDays;
 
+    // Snapshot PT commissionable base for Premium/Bundle (Gym + PT) plans.
+    // Example: Bundle price = 1500 EGP (Gym 400 + PT 1100) -> commissionBasePrice = 1100 EGP.
+    // Scales proportionally if an extra invoice-level discount reduces netPricePiasters below plan.price.
+    let commissionBasePiasters: number | null = null;
+    if (
+      params.plan.commissionBasePrice !== null &&
+      params.plan.commissionBasePrice !== undefined
+    ) {
+      const planPricePiasters = decimalToPiasters(params.plan.price);
+      const planCommBasePiasters = decimalToPiasters(
+        params.plan.commissionBasePrice,
+      );
+      if (
+        planPricePiasters > 0 &&
+        params.netPricePiasters !== planPricePiasters
+      ) {
+        commissionBasePiasters = Math.min(
+          params.netPricePiasters,
+          Math.max(
+            0,
+            Math.round(
+              (planCommBasePiasters / planPricePiasters) *
+                params.netPricePiasters,
+            ),
+          ),
+        );
+      } else {
+        commissionBasePiasters = Math.min(
+          params.netPricePiasters,
+          Math.max(0, planCommBasePiasters),
+        );
+      }
+    }
+
     const sub = await tx.subscription.create({
       data: {
         gymId: params.gymId,
@@ -147,6 +184,10 @@ export class SubscriptionsService {
         kind: params.plan.kind,
         status,
         price: piastersToDecimal(params.netPricePiasters),
+        commissionBasePrice:
+          commissionBasePiasters !== null
+            ? piastersToDecimal(commissionBasePiasters)
+            : null,
         durationDays,
         startDate: requestedStart,
         endDate,
@@ -169,17 +210,23 @@ export class SubscriptionsService {
       },
     });
 
-    // PT Coach assignment (Manual or Auto-Rotation)
+    let resolvedPtCoachId: string | null = null;
+
+    // PT & Premium/Bundle Coach assignment (Manual or Auto-Rotation using dedicated PT queue)
     if (params.plan.kind === "PT") {
       let targetCoachId = params.options?.coachId;
       let assignedViaRotation = false;
 
-      // If no coach specified or explicitly set to AUTO / ROTATION, resolve via rotation
-      if (!targetCoachId || targetCoachId === "AUTO" || targetCoachId === "ROTATION") {
+      // If no coach specified or explicitly set to AUTO / ROTATION, resolve via PT rotation queue
+      if (
+        !targetCoachId ||
+        targetCoachId === "AUTO" ||
+        targetCoachId === "ROTATION"
+      ) {
         const suggestion = await this.fitnessProfilesService.suggestCoachForPt(
           params.gymId,
           params.memberId,
-          tx
+          tx,
         );
         if (suggestion?.recommendedCoach?.id) {
           targetCoachId = suggestion.recommendedCoach.id;
@@ -188,6 +235,8 @@ export class SubscriptionsService {
       }
 
       if (targetCoachId) {
+        resolvedPtCoachId = targetCoachId;
+
         await tx.coachAssignment.create({
           data: {
             subscriptionId: sub.id,
@@ -216,37 +265,62 @@ export class SubscriptionsService {
           },
         });
 
-        // Generate commission milestones
-        await this.commissionsService.generateMilestones(
-          tx,
-          params.gymId,
-          {
-            id: sub.id,
-            price: sub.price,
-            commissionMilestones: sub.commissionMilestones || 1,
-            startDate: sub.startDate,
-            durationDays: sub.durationDays,
-          },
-          targetCoachId
-        );
+        // Generate commission milestones using commissionBasePrice when configured (Bundle/Premium)
+        const milestoneBaseDecimal =
+          commissionBasePiasters !== null
+            ? piastersToDecimal(commissionBasePiasters)
+            : sub.price;
 
-        // If assigned via rotation, move the coach to the back of the queue!
+        if (
+          params.plan.commissionable !== false &&
+          Number(milestoneBaseDecimal) > 0
+        ) {
+          await this.commissionsService.generateMilestones(
+            tx,
+            params.gymId,
+            {
+              id: sub.id,
+              price: milestoneBaseDecimal,
+              commissionMilestones: sub.commissionMilestones || 1,
+              startDate: sub.startDate,
+              durationDays: sub.durationDays,
+            },
+            targetCoachId,
+          );
+        }
+
+        // If assigned via rotation, move the coach to the back of the DEDICATED PT queue only!
+        // Never touches the FITNESS_PROFILE queue.
         if (assignedViaRotation) {
           const queueEntries = await tx.coachRotationQueue.findMany({
-            where: { gymId: params.gymId },
+            where: { gymId: params.gymId, queueKind: "PT" },
             orderBy: { position: "asc" },
           });
-          const queue = queueEntries.map((q: any) => ({ coachId: q.coachId, position: q.position }));
+          const queue = queueEntries.map((q: any) => ({
+            coachId: q.coachId,
+            position: q.position,
+          }));
           const updatedQueue = moveToBack(queue, targetCoachId);
           for (const q of updatedQueue) {
             await tx.coachRotationQueue.upsert({
-              where: { gymId_coachId: { gymId: params.gymId, coachId: q.coachId } },
-              create: { gymId: params.gymId, coachId: q.coachId, position: q.position },
+              where: {
+                gymId_coachId_queueKind: {
+                  gymId: params.gymId,
+                  coachId: q.coachId,
+                  queueKind: "PT",
+                },
+              },
+              create: {
+                gymId: params.gymId,
+                coachId: q.coachId,
+                queueKind: "PT",
+                position: q.position,
+              },
               update: { position: q.position },
             });
           }
 
-          // Send notification to the coach about the PT assignment
+          // Send notification to the coach about the PT / Bundle assignment
           const member = await tx.member.findUnique({
             where: { id: params.memberId },
             select: { name: true },
@@ -258,7 +332,7 @@ export class SubscriptionsService {
               recipientId: targetCoachId,
               type: "NEW_MEMBER_ASSIGNMENT",
               title: "مشترك خاص جديد (PT) بالدور",
-              body: `تم إسناد العضو ${member?.name || ""} لك في اشتراك تدريب خاص (${params.plan.name}) بنظام الروتيشن العادل.`,
+              body: `تم إسناد العضو ${member?.name || ""} لك في اشتراك تدريب خاص (${params.plan.name}) بنظام روتيشن البرايفت.`,
               dedupeKey: `pt-assign:${sub.id}:${targetCoachId}`,
             },
           });
@@ -266,21 +340,80 @@ export class SubscriptionsService {
       }
     }
 
-    // CLASS Slots assignment
-    const effectiveClassSlots = params.options?.classSlotIds?.length
-      ? params.options.classSlotIds
-      : (params.plan as any).classScheduleId
+    // CLASS Slots assignment + link class subscriber to ClassSchedule coach & generate Class commission entries
+    // If the plan is explicitly bound to a specific ClassSchedule, enforce that link automatically.
+    const effectiveClassSlots = (params.plan as any).classScheduleId
       ? [(params.plan as any).classScheduleId]
-      : [];
+      : params.options?.classSlotIds?.length
+        ? params.options.classSlotIds
+        : [];
 
     if (params.plan.kind === "CLASS" && effectiveClassSlots.length) {
-      for (const slotId of effectiveClassSlots) {
+      const uniqueSlotIds: string[] = Array.from(new Set(effectiveClassSlots));
+      for (const slotId of uniqueSlotIds) {
         await tx.subscriptionClassSlot.create({
           data: {
             subscriptionId: sub.id,
             classScheduleId: slotId,
           },
         });
+      }
+
+      const linkedSchedules = await tx.classSchedule.findMany({
+        where: { id: { in: uniqueSlotIds }, gymId: params.gymId },
+        select: { id: true, coachId: true },
+      });
+
+      const coachShares =
+        this.commissionsService.computeClassCoachShares(linkedSchedules);
+      if (coachShares.length > 0) {
+        const primaryClassCoachId = coachShares[0]!.coachId;
+        resolvedPtCoachId = primaryClassCoachId;
+
+        await tx.coachAssignment.create({
+          data: {
+            subscriptionId: sub.id,
+            coachId: primaryClassCoachId,
+            fromDate: requestedStart,
+            toDate: null,
+            reason: "CLASS_INSTRUCTOR",
+          },
+        });
+
+        for (const share of coachShares) {
+          await tx.coachTrainee.upsert({
+            where: {
+              gymId_coachId_memberId: {
+                gymId: params.gymId,
+                coachId: share.coachId,
+                memberId: params.memberId,
+              },
+            },
+            update: { isActive: true },
+            create: {
+              gymId: params.gymId,
+              coachId: share.coachId,
+              memberId: params.memberId,
+              isActive: true,
+              freeSessionsGranted: 0,
+            },
+          });
+        }
+
+        if (Number(sub.price) > 0) {
+          await this.commissionsService.generateClassMilestones(
+            tx,
+            params.gymId,
+            {
+              id: sub.id,
+              price: sub.price,
+              commissionMilestones: sub.commissionMilestones || 1,
+              startDate: sub.startDate,
+              durationDays: sub.durationDays,
+            },
+            coachShares,
+          );
+        }
       }
     }
 
@@ -290,7 +423,7 @@ export class SubscriptionsService {
     let existingProfile: any = null;
     let rotationResult: any = null;
 
-    if (params.plan.kind === "GYM") {
+    if (params.plan.kind === "GYM" && !params.options?.skipFitnessRotation) {
       const priorSubsCount = await tx.subscription.count({
         where: { memberId: params.memberId, id: { not: sub.id } },
       });
@@ -327,7 +460,7 @@ export class SubscriptionsService {
             memberName: member?.name,
             planName: params.plan.name,
           },
-          params.now
+          params.now,
         );
         rotationResult = fitRes.rotation;
       } else if (existingProfile) {
@@ -354,7 +487,7 @@ export class SubscriptionsService {
             {
               memberName: member?.name,
               planName: params.plan.name,
-            }
+            },
           );
           rotationResult = rot;
         }
@@ -362,6 +495,8 @@ export class SubscriptionsService {
     }
 
     (sub as any).rotation = rotationResult;
+    (sub as any).resolvedCoachId = resolvedPtCoachId;
+    (sub as any).commissionBasePiasters = commissionBasePiasters;
 
     return sub;
   }
@@ -390,7 +525,7 @@ export class SubscriptionsService {
       const totalAmount = decimalToPiasters(s.price);
       const collected = (s.invoiceItem?.allocations || []).reduce(
         (sum: number, alloc: any) => sum + decimalToPiasters(alloc.amount),
-        0
+        0,
       );
 
       const hasActiveFreeze = s.freezes.length > 0;
@@ -417,7 +552,9 @@ export class SubscriptionsService {
           durationDays: s.durationDays,
           now,
           dueAfterDays: s.dueAfterDays,
-          dueAfterPercent: s.dueAfterPercent ? Number(s.dueAfterPercent) : undefined,
+          dueAfterPercent: s.dueAfterPercent
+            ? Number(s.dueAfterPercent)
+            : undefined,
         });
 
         if (overdue) {
@@ -442,14 +579,35 @@ export class SubscriptionsService {
 
   async list(gymId: string, filters: any = {}) {
     const where: any = { gymId };
-    if (filters.status && filters.status !== "ALL") where.status = filters.status;
-    if (filters.kind && filters.kind !== "ALL") where.kind = filters.kind;
-    if (filters.planId && filters.planId !== "ALL") where.planId = filters.planId;
+    if (filters.status && filters.status !== "ALL")
+      where.status = filters.status;
+    if (filters.kind && filters.kind !== "ALL") {
+      if (filters.kind === "PREMIUM") {
+        where.kind = "PT";
+        where.plan = { grantsFloorAccess: true };
+      } else if (filters.kind === "PT") {
+        where.kind = "PT";
+        where.plan = { grantsFloorAccess: false };
+      } else {
+        where.kind = filters.kind;
+      }
+    }
+    if (filters.planId && filters.planId !== "ALL")
+      where.planId = filters.planId;
     if (filters.memberId) where.memberId = filters.memberId;
     if (filters.coachId && filters.coachId !== "ALL") {
-      where.assignments = {
-        some: { coachId: filters.coachId, toDate: null },
-      };
+      where.OR = [
+        {
+          assignments: {
+            some: { coachId: filters.coachId, toDate: null },
+          },
+        },
+        {
+          classSlots: {
+            some: { classSchedule: { coachId: filters.coachId } },
+          },
+        },
+      ];
     }
     if (filters.startDate) {
       where.startDate = { gte: new Date(filters.startDate) };
@@ -472,12 +630,22 @@ export class SubscriptionsService {
       where,
       orderBy: { createdAt: "desc" },
       include: {
-        member: { select: { id: true, name: true, phone: true, code: true, isBlocked: true, blockedReason: true } },
+        member: {
+          select: {
+            id: true,
+            name: true,
+            phone: true,
+            code: true,
+            isBlocked: true,
+            blockedReason: true,
+          },
+        },
         plan: {
           select: {
             id: true,
             name: true,
             kind: true,
+            grantsFloorAccess: true,
             dueAfterDays: true,
             dueAfterPercent: true,
             freezeMaxCount: true,
@@ -487,6 +655,20 @@ export class SubscriptionsService {
         assignments: {
           where: { toDate: null },
           include: { coach: { select: { id: true, name: true } } },
+        },
+        classSlots: {
+          include: {
+            classSchedule: {
+              select: {
+                id: true,
+                name: true,
+                dayOfWeek: true,
+                startTime: true,
+                endTime: true,
+                coach: { select: { id: true, name: true } },
+              },
+            },
+          },
         },
         invoiceItem: {
           include: {
@@ -508,26 +690,34 @@ export class SubscriptionsService {
       const totalAmount = decimalToPiasters(s.price);
       let collected = (s.invoiceItem?.allocations || []).reduce(
         (sum, a) => sum + decimalToPiasters(a.amount),
-        0
+        0,
       );
       if (collected === 0 && s.invoiceItem?.invoice?.payments?.length) {
         const invPayments = s.invoiceItem.invoice.payments.reduce(
           (sum, p) => sum + decimalToPiasters(p.amount),
-          0
+          0,
         );
         const invItems = s.invoiceItem.invoice.items || [];
         if (invItems.length <= 1) {
           collected = Math.min(totalAmount, invPayments);
         } else {
-          const invTotal = s.invoiceItem.invoice.total ? decimalToPiasters(s.invoiceItem.invoice.total) : 1;
-          collected = Math.min(totalAmount, Math.round((totalAmount / invTotal) * invPayments));
+          const invTotal = s.invoiceItem.invoice.total
+            ? decimalToPiasters(s.invoiceItem.invoice.total)
+            : 1;
+          collected = Math.min(
+            totalAmount,
+            Math.round((totalAmount / invTotal) * invPayments),
+          );
         }
       }
       const remaining = Math.max(0, totalAmount - collected);
-      const daysLeft = Math.max(0, Math.ceil((s.endDate.getTime() - now.getTime()) / 86400000));
+      const daysLeft = Math.max(
+        0,
+        Math.ceil((s.endDate.getTime() - now.getTime()) / 86400000),
+      );
 
       const isFrozen = (s.freezes || []).some(
-        (f) => !f.endedAt && f.startedAt <= now
+        (f) => !f.endedAt && f.startedAt <= now,
       );
 
       const overdueVal = isOverdue({
@@ -536,14 +726,25 @@ export class SubscriptionsService {
         startDate: s.startDate,
         durationDays: s.durationDays,
         now,
-        dueAfterDays: (s.dueAfterDays !== null && s.dueAfterDays !== undefined) ? s.dueAfterDays : (s.plan.dueAfterDays ?? undefined),
-        dueAfterPercent: s.dueAfterPercent ? Number(s.dueAfterPercent) : (s.plan.dueAfterPercent ? Number(s.plan.dueAfterPercent) : undefined),
+        dueAfterDays:
+          s.dueAfterDays !== null && s.dueAfterDays !== undefined
+            ? s.dueAfterDays
+            : (s.plan.dueAfterDays ?? undefined),
+        dueAfterPercent: s.dueAfterPercent
+          ? Number(s.dueAfterPercent)
+          : s.plan.dueAfterPercent
+            ? Number(s.plan.dueAfterPercent)
+            : undefined,
       });
 
       // Matches scan access rule for PAYMENT_OVERDUE: active, not frozen, currently between start and end dates
       const isSubOverdue =
         s.status === "SUSPENDED_UNPAID" ||
-        (overdueVal && s.status === "ACTIVE" && now >= s.startDate && now <= s.endDate && !isFrozen);
+        (overdueVal &&
+          s.status === "ACTIVE" &&
+          now >= s.startDate &&
+          now <= s.endDate &&
+          !isFrozen);
 
       const invoiceDetail = s.invoiceItem?.invoice
         ? {
@@ -600,17 +801,37 @@ export class SubscriptionsService {
         endDate: s.endDate.toISOString(),
         durationDays: s.durationDays,
         daysLeft,
-        sessionsLeft: s.totalSessions !== null ? Math.max(0, s.totalSessions - s.usedSessions) : null,
+        sessionsLeft:
+          s.totalSessions !== null
+            ? Math.max(0, s.totalSessions - s.usedSessions)
+            : null,
         totalSessions: s.totalSessions,
         usedSessions: s.usedSessions,
         freezeRemainingCount: Math.max(0, s.freezeMaxCount - s.freezeUsedCount),
-        freezeRemainingDays: Math.max(0, s.freezeMaxTotalDays - s.freezeUsedDays),
+        freezeRemainingDays: Math.max(
+          0,
+          s.freezeMaxTotalDays - s.freezeUsedDays,
+        ),
         freezeMaxCount: s.freezeMaxCount,
         freezeMaxTotalDays: s.freezeMaxTotalDays,
         freezeUsedCount: s.freezeUsedCount,
         freezeUsedDays: s.freezeUsedDays,
-        activeCoach: s.assignments[0]?.coach || null,
-        currentCoach: s.assignments[0]?.coach || null,
+        activeCoach:
+          s.assignments[0]?.coach ||
+          s.classSlots?.[0]?.classSchedule?.coach ||
+          null,
+        currentCoach:
+          s.assignments[0]?.coach ||
+          s.classSlots?.[0]?.classSchedule?.coach ||
+          null,
+        classSlots: (s.classSlots || []).map((cs) => ({
+          classScheduleId: cs.classScheduleId,
+          name: cs.classSchedule.name,
+          dayOfWeek: cs.classSchedule.dayOfWeek,
+          startTime: cs.classSchedule.startTime,
+          endTime: cs.classSchedule.endTime,
+          coach: cs.classSchedule.coach,
+        })),
         freezes: s.freezes,
         isOverdue: isSubOverdue,
         isFrozen,
@@ -622,18 +843,23 @@ export class SubscriptionsService {
     // Summary statistics calculated across all items for this gym/filter
     const totalActive = mapped.filter((s) => s.status === "ACTIVE").length;
     const totalExpiringSoon = mapped.filter(
-      (s) => s.status === "ACTIVE" && s.daysLeft <= 7 && s.daysLeft >= 0
+      (s) => s.status === "ACTIVE" && s.daysLeft <= 7 && s.daysLeft >= 0,
     ).length;
     const totalOverdueAmount = mapped
       .filter((s) => s.isOverdue)
       .reduce((sum, s) => sum + s.remaining, 0);
-    const totalPendingPayment = mapped.filter((s) => s.status === "PENDING_PAYMENT").length;
+    const totalPendingPayment = mapped.filter(
+      (s) => s.status === "PENDING_PAYMENT",
+    ).length;
 
     // Filter memory criteria: expiringInDays, overdue
     let filtered = mapped;
     if (filters.expiringInDays !== undefined) {
       filtered = filtered.filter(
-        (s) => s.status === "ACTIVE" && s.daysLeft <= filters.expiringInDays && s.daysLeft >= 0
+        (s) =>
+          s.status === "ACTIVE" &&
+          s.daysLeft <= filters.expiringInDays &&
+          s.daysLeft >= 0,
       );
     }
     if (filters.overdue) {
@@ -644,7 +870,10 @@ export class SubscriptionsService {
       const pageNum = Math.max(1, filters.page || 1);
       const limitNum = Math.max(1, Math.min(100, filters.limit || 20));
       const total = filtered.length;
-      const paginatedItems = filtered.slice((pageNum - 1) * limitNum, pageNum * limitNum);
+      const paginatedItems = filtered.slice(
+        (pageNum - 1) * limitNum,
+        pageNum * limitNum,
+      );
       return {
         items: paginatedItems,
         total,
@@ -667,7 +896,12 @@ export class SubscriptionsService {
     return this.list(gymId, { memberId });
   }
 
-  async freeze(gymId: string, actorId: string, id: string, dto: FreezeSubscriptionDto) {
+  async freeze(
+    gymId: string,
+    actorId: string,
+    id: string,
+    dto: FreezeSubscriptionDto,
+  ) {
     const sub = await this.prisma.subscription.findFirst({
       where: { id, gymId },
       include: {
@@ -688,7 +922,7 @@ export class SubscriptionsService {
     const totalAmount = decimalToPiasters(sub.price);
     const collected = (sub.invoiceItem?.allocations || []).reduce(
       (sum, a) => sum + decimalToPiasters(a.amount),
-      0
+      0,
     );
 
     const overdue = isOverdue({
@@ -698,7 +932,9 @@ export class SubscriptionsService {
       durationDays: sub.durationDays,
       now,
       dueAfterDays: sub.dueAfterDays,
-      dueAfterPercent: sub.dueAfterPercent ? Number(sub.dueAfterPercent) : undefined,
+      dueAfterPercent: sub.dueAfterPercent
+        ? Number(sub.dueAfterPercent)
+        : undefined,
     });
 
     const isFrozen = sub.freezes.length > 0 || sub.status === "FROZEN";
@@ -714,7 +950,7 @@ export class SubscriptionsService {
         usedCount: sub.freezeUsedCount,
         usedDays: sub.freezeUsedDays,
       },
-      dto.days
+      dto.days,
     );
 
     if (!decision.ok) {
@@ -765,7 +1001,12 @@ export class SubscriptionsService {
     return result;
   }
 
-  async unfreeze(gymId: string, actorId: string, id: string, dto: UnfreezeSubscriptionDto) {
+  async unfreeze(
+    gymId: string,
+    actorId: string,
+    id: string,
+    dto: UnfreezeSubscriptionDto,
+  ) {
     const sub = await this.prisma.subscription.findFirst({
       where: { id, gymId },
       include: {
@@ -791,7 +1032,10 @@ export class SubscriptionsService {
     }
 
     const now = new Date();
-    const remainingFreezeDays = Math.max(0, sub.freezeMaxTotalDays - sub.freezeUsedDays);
+    const remainingFreezeDays = Math.max(
+      0,
+      sub.freezeMaxTotalDays - sub.freezeUsedDays,
+    );
 
     const settled = settleFreeze({
       startedAt: activeFreeze.startedAt,
@@ -824,7 +1068,7 @@ export class SubscriptionsService {
         tx,
         sub.id,
         settled.days,
-        now
+        now,
       );
     });
 
@@ -845,7 +1089,12 @@ export class SubscriptionsService {
     };
   }
 
-  async cancel(gymId: string, actorId: string, id: string, dto: CancelSubscriptionDto) {
+  async cancel(
+    gymId: string,
+    actorId: string,
+    id: string,
+    dto: CancelSubscriptionDto,
+  ) {
     const sub = await this.prisma.subscription.findFirst({
       where: { id, gymId },
     });
@@ -880,11 +1129,16 @@ export class SubscriptionsService {
     return updated;
   }
 
-  async previewCoachTransfer(gymId: string, id: string, dto: { newCoachId?: string; effectiveAt?: string }) {
+  async previewCoachTransfer(
+    gymId: string,
+    id: string,
+    dto: { newCoachId?: string; effectiveAt?: string },
+  ) {
     const sub = await this.prisma.subscription.findFirst({
       where: { id, gymId },
       include: {
         assignments: { where: { toDate: null } },
+        classSlots: true,
       },
     });
 
@@ -910,7 +1164,12 @@ export class SubscriptionsService {
     const transferAt = dto.effectiveAt ? new Date(dto.effectiveAt) : new Date();
 
     let heldMilestones: HeldMilestone[] = [];
-    let milestoneMeta: Array<{ index: number; periodStart: Date; dueDate: Date; base: number }> = [];
+    let milestoneMeta: Array<{
+      index: number;
+      periodStart: Date;
+      dueDate: Date;
+      base: number;
+    }> = [];
 
     if (entries.length > 0) {
       heldMilestones = entries.map((e: any) => ({
@@ -953,10 +1212,16 @@ export class SubscriptionsService {
 
     const splits = splitOnTransfer(heldMilestones, transferAt);
 
-    const totalDays = Math.max(1, Math.round((sub.endDate.getTime() - sub.startDate.getTime()) / 86400000));
+    const totalDays = Math.max(
+      1,
+      Math.round((sub.endDate.getTime() - sub.startDate.getTime()) / 86400000),
+    );
     const elapsedDays = Math.min(
       totalDays,
-      Math.max(0, Math.floor((transferAt.getTime() - sub.startDate.getTime()) / 86400000))
+      Math.max(
+        0,
+        Math.floor((transferAt.getTime() - sub.startDate.getTime()) / 86400000),
+      ),
     );
     const remainingDays = Math.max(0, totalDays - elapsedDays);
 
@@ -968,8 +1233,12 @@ export class SubscriptionsService {
 
       return {
         index: s.index,
-        periodStart: meta?.periodStart ? meta.periodStart.toISOString() : new Date().toISOString(),
-        dueDate: meta?.dueDate ? meta.dueDate.toISOString() : new Date().toISOString(),
+        periodStart: meta?.periodStart
+          ? meta.periodStart.toISOString()
+          : new Date().toISOString(),
+        dueDate: meta?.dueDate
+          ? meta.dueDate.toISOString()
+          : new Date().toISOString(),
         base: totalBase,
         oldCoachPercent: Math.round(s.oldKeepsBps / 100),
         oldCoachShareBps: s.oldKeepsBps,
@@ -986,11 +1255,17 @@ export class SubscriptionsService {
     return { milestones, totalDays, elapsedDays, remainingDays };
   }
 
-  async changeCoach(gymId: string, actorId: string, id: string, dto: ChangeCoachDto) {
+  async changeCoach(
+    gymId: string,
+    actorId: string,
+    id: string,
+    dto: ChangeCoachDto,
+  ) {
     const sub = await this.prisma.subscription.findFirst({
       where: { id, gymId },
       include: {
         assignments: { where: { toDate: null } },
+        classSlots: true,
       },
     });
 
@@ -1023,7 +1298,9 @@ export class SubscriptionsService {
       });
     }
 
-    const effectiveAt = dto.effectiveAt ? new Date(dto.effectiveAt) : new Date();
+    const effectiveAt = dto.effectiveAt
+      ? new Date(dto.effectiveAt)
+      : new Date();
 
     await this.prisma.runInTransaction(async (tx) => {
       // Close all existing active assignments for this subscription
@@ -1065,7 +1342,7 @@ export class SubscriptionsService {
           sub.id,
           currentAssignment.coachId,
           dto.newCoachId,
-          effectiveAt
+          effectiveAt,
         );
       }
     });
@@ -1086,7 +1363,7 @@ export class SubscriptionsService {
     gymId: string,
     actorId: string,
     id: string,
-    dto: ChangeClassSlotDto
+    dto: ChangeClassSlotDto,
   ) {
     const sub = await this.prisma.subscription.findFirst({
       where: { id, gymId },
@@ -1125,13 +1402,84 @@ export class SubscriptionsService {
       });
 
       // Insert new slots
-      for (const slotId of dto.classSlotIds) {
+      const uniqueSlotIds = Array.from(new Set(dto.classSlotIds));
+      for (const slotId of uniqueSlotIds) {
         await tx.subscriptionClassSlot.create({
           data: {
             subscriptionId: id,
             classScheduleId: slotId,
           },
         });
+      }
+
+      // Sync class coach assignment, trainee link, invoice item coach, and unpaid commission entries
+      const coachShares =
+        this.commissionsService.computeClassCoachShares(validSchedules);
+      if (coachShares.length > 0) {
+        const primaryCoachId = coachShares[0]!.coachId;
+        const now = new Date();
+        const existingAssignments = await tx.coachAssignment.findMany({
+          where: { subscriptionId: id, toDate: null },
+        });
+        const alreadyAssignedPrimary = existingAssignments.some(
+          (a) => a.coachId === primaryCoachId,
+        );
+
+        if (!alreadyAssignedPrimary) {
+          await tx.coachAssignment.updateMany({
+            where: { subscriptionId: id, toDate: null },
+            data: { toDate: now },
+          });
+          await tx.coachAssignment.create({
+            data: {
+              subscriptionId: id,
+              coachId: primaryCoachId,
+              fromDate: now,
+              toDate: null,
+              reason: dto.reason || "CLASS_INSTRUCTOR",
+            },
+          });
+        }
+
+        for (const share of coachShares) {
+          await tx.coachTrainee.upsert({
+            where: {
+              gymId_coachId_memberId: {
+                gymId,
+                coachId: share.coachId,
+                memberId: sub.memberId,
+              },
+            },
+            update: { isActive: true },
+            create: {
+              gymId,
+              coachId: share.coachId,
+              memberId: sub.memberId,
+              isActive: true,
+              freeSessionsGranted: 0,
+            },
+          });
+        }
+
+        if (sub.invoiceItemId) {
+          await tx.invoiceItem.update({
+            where: { id: sub.invoiceItemId },
+            data: { coachId: primaryCoachId },
+          });
+        }
+
+        await this.commissionsService.syncClassSubscriptionEntries(
+          tx,
+          gymId,
+          {
+            id: sub.id,
+            price: sub.price,
+            commissionMilestones: sub.commissionMilestones || 1,
+            startDate: sub.startDate,
+            durationDays: sub.durationDays,
+          },
+          coachShares,
+        );
       }
     });
 
@@ -1144,10 +1492,19 @@ export class SubscriptionsService {
       after: { classSlotIds: dto.classSlotIds, reason: dto.reason },
     });
 
-    return { success: true, count: dto.classSlotIds.length, classSlotIds: dto.classSlotIds };
+    return {
+      success: true,
+      count: dto.classSlotIds.length,
+      classSlotIds: dto.classSlotIds,
+    };
   }
 
-  async logSession(gymId: string, actorId: string, id: string, dto: LogPtSessionDto) {
+  async logSession(
+    gymId: string,
+    actorId: string,
+    id: string,
+    dto: LogPtSessionDto,
+  ) {
     const sub = await this.prisma.subscription.findFirst({
       where: { id, gymId },
     });
@@ -1188,9 +1545,11 @@ export class SubscriptionsService {
   async buildAccessInput(
     gymId: string,
     memberId: string,
-    now: Date
+    now: Date,
   ): Promise<AccessSubscription[]> {
-    const todayDate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    const todayDate = new Date(
+      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
+    );
 
     const subscriptions = await this.prisma.subscription.findMany({
       where: { gymId, memberId },
@@ -1222,7 +1581,7 @@ export class SubscriptionsService {
 
     return subscriptions.map((sub): AccessSubscription => {
       const isFrozen = sub.freezes.some(
-        (f) => !f.endedAt && f.startedAt <= now
+        (f) => !f.endedAt && f.startedAt <= now,
       );
 
       const totalPiasters = decimalToPiasters(sub.price);
@@ -1231,13 +1590,15 @@ export class SubscriptionsService {
       if (sub.invoiceItem) {
         collectedPiasters = sub.invoiceItem.allocations.reduce(
           (sum, a) => sum + decimalToPiasters(a.amount),
-          0
+          0,
         );
       }
 
       const durationDays = Math.max(
         1,
-        Math.round((sub.endDate.getTime() - sub.startDate.getTime()) / 86400000)
+        Math.round(
+          (sub.endDate.getTime() - sub.startDate.getTime()) / 86400000,
+        ),
       );
 
       const overdue = isOverdue({
@@ -1246,8 +1607,15 @@ export class SubscriptionsService {
         startDate: sub.startDate,
         durationDays,
         now,
-        dueAfterDays: (sub.dueAfterDays !== null && sub.dueAfterDays !== undefined) ? sub.dueAfterDays : (sub.plan.dueAfterDays ?? undefined),
-        dueAfterPercent: sub.dueAfterPercent ? Number(sub.dueAfterPercent) : (sub.plan.dueAfterPercent ? Number(sub.plan.dueAfterPercent) : undefined),
+        dueAfterDays:
+          sub.dueAfterDays !== null && sub.dueAfterDays !== undefined
+            ? sub.dueAfterDays
+            : (sub.plan.dueAfterDays ?? undefined),
+        dueAfterPercent: sub.dueAfterPercent
+          ? Number(sub.dueAfterPercent)
+          : sub.plan.dueAfterPercent
+            ? Number(sub.plan.dueAfterPercent)
+            : undefined,
       });
 
       const classSlots = sub.classSlots.map((cs) => {
@@ -1266,9 +1634,15 @@ export class SubscriptionsService {
           startMinutes: parseMinutes(sched.startTime),
           endMinutes: parseMinutes(sched.endTime),
           todayCancelled: ex?.isCancelled ?? false,
-          todayStartMinutes: ex?.newStartTime ? parseMinutes(ex.newStartTime) : undefined,
-          todayEndMinutes: ex?.newEndTime ? parseMinutes(ex.newEndTime) : undefined,
-          todayRun: run ? { startedAt: run.startedAt, endedAt: run.endedAt } : null,
+          todayStartMinutes: ex?.newStartTime
+            ? parseMinutes(ex.newStartTime)
+            : undefined,
+          todayEndMinutes: ex?.newEndTime
+            ? parseMinutes(ex.newEndTime)
+            : undefined,
+          todayRun: run
+            ? { startedAt: run.startedAt, endedAt: run.endedAt }
+            : null,
         };
       });
 
@@ -1299,9 +1673,14 @@ export class SubscriptionsService {
     dto: {
       planId?: string;
       coachId?: string;
-      payments?: { method: "CASH" | "CARD" | "INSTAPAY" | "WALLET"; amount: number; reference?: string | null; isInternalWallet?: boolean }[];
+      payments?: {
+        method: "CASH" | "CARD" | "INSTAPAY" | "WALLET";
+        amount: number;
+        reference?: string | null;
+        isInternalWallet?: boolean;
+      }[];
       notes?: string;
-    }
+    },
   ) {
     const existing = await this.prisma.subscription.findFirst({
       where: { id: subscriptionId, gymId },
@@ -1309,6 +1688,7 @@ export class SubscriptionsService {
         plan: true,
         member: true,
         assignments: { where: { toDate: null } },
+        classSlots: true,
       },
     });
 
@@ -1343,7 +1723,10 @@ export class SubscriptionsService {
 
     // Chaining rule: If existing.endDate > now, chain immediately from that date, otherwise start now
     const now = new Date();
-    const startDate = existing.endDate > now ? existing.endDate.toISOString() : now.toISOString();
+    const startDate =
+      existing.endDate > now
+        ? existing.endDate.toISOString()
+        : now.toISOString();
 
     const planPrice = decimalToPiasters(plan.price);
     const payments = dto.payments?.length
@@ -1363,14 +1746,21 @@ export class SubscriptionsService {
             quantity: 1,
             subscription: {
               startDate,
-              coachId: dto.coachId || existing.assignments[0]?.coachId || undefined,
+              coachId:
+                dto.coachId || existing.assignments[0]?.coachId || undefined,
+              classSlotIds:
+                plan.kind === "CLASS" && (existing as any).classSlots?.length
+                  ? (existing as any).classSlots.map(
+                      (cs: any) => cs.classScheduleId,
+                    )
+                  : undefined,
             },
           },
         ],
         payments,
         useWallet: false,
         note: dto.notes || `تجديد اشتراك #${existing.id.slice(0, 8)}`,
-      }
+      },
     );
 
     const renewedSub = await this.prisma.subscription.findFirst({

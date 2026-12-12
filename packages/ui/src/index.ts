@@ -6,6 +6,7 @@ export * from "./components/badge";
 export * from "./components/chip";
 export * from "./components/card";
 export * from "./components/input";
+export * from "./components/searchable-select";
 export * from "./components/select";
 export * from "./components/combobox";
 export * from "./components/money";

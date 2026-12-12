@@ -110,8 +110,12 @@ export class FitnessProfilesController {
 
   @Get("coach-rotation-queue")
   @Roles("SUPER_ADMIN", "GYM_ADMIN", "RECEPTION")
-  async getRotationQueue(@CurrentUser() user: any) {
-    return this.fitnessService.getRotationQueue(user.gymId);
+  async getRotationQueue(
+    @CurrentUser() user: any,
+    @Query("queueKind") queueKind?: string
+  ) {
+    const resolvedKind = queueKind === "PT" ? "PT" : "FITNESS_PROFILE";
+    return this.fitnessService.getRotationQueue(user.gymId, resolvedKind);
   }
 
   @Get("coach-rotation/suggest-pt")

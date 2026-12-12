@@ -2,7 +2,9 @@
 
 import React, { useState, useEffect, useMemo } from "react";
 import { coachOpsApi, type CoachQueueItem, type RotationAssignmentItem } from "../api";
-import { Button, useToast } from "@gym/ui";
+import { Button, useToast,
+  SearchableSelect,
+} from "@gym/ui";
 import {
   Users,
   ArrowUpDown,
@@ -18,7 +20,9 @@ type FilterStatus = "ALL" | "PENDING" | "ACCEPTED" | "REJECTED" | "SUPERSEDED";
 
 export function RotationQueueBoard() {
   const { toast } = useToast();
-  const [queue, setQueue] = useState<CoachQueueItem[]>([]);
+  const [fitnessQueue, setFitnessQueue] = useState<CoachQueueItem[]>([]);
+  const [ptQueue, setPtQueue] = useState<CoachQueueItem[]>([]);
+  const [activeQueueTab, setActiveQueueTab] = useState<"PT" | "FITNESS_PROFILE">("PT");
   const [assignments, setAssignments] = useState<RotationAssignmentItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [selectedFilter, setSelectedFilter] = useState<FilterStatus>("ALL");
@@ -31,11 +35,13 @@ export function RotationQueueBoard() {
   const loadData = async () => {
     setIsLoading(true);
     try {
-      const [queueData, assignData] = await Promise.all([
-        coachOpsApi.getRotationQueue(),
+      const [fitnessQueueData, ptQueueData, assignData] = await Promise.all([
+        coachOpsApi.getRotationQueue("FITNESS_PROFILE"),
+        coachOpsApi.getRotationQueue("PT"),
         coachOpsApi.getAssignments(),
       ]);
-      setQueue(queueData || []);
+      setFitnessQueue(fitnessQueueData || []);
+      setPtQueue(ptQueueData || []);
       setAssignments(assignData || []);
     } catch (err: any) {
       console.error(err);
@@ -44,6 +50,8 @@ export function RotationQueueBoard() {
       setIsLoading(false);
     }
   };
+
+  const queue = activeQueueTab === "PT" ? ptQueue : fitnessQueue;
 
   useEffect(() => {
     loadData();
@@ -110,18 +118,45 @@ export function RotationQueueBoard() {
 
   return (
     <div className="space-y-6">
-      {/* Top Section: Rotation Queue Strip */}
+      {/* Top Section: Dual Independent Rotation Queues Strip */}
       <div className="bg-white rounded-xl border border-[#E1E5DF] p-5 shadow-sm space-y-4">
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 pb-3 border-b border-[#E1E5DF]">
-          <div className="flex items-center gap-2">
-            <ArrowUpDown className="h-5 w-5 text-[#14181F]" />
-            <h3 className="font-bold text-sm text-[#14181F]">
-              طابور دور المدربين (Rotation Queue)
-            </h3>
+        <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3 pb-3 border-b border-[#E1E5DF]">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <ArrowUpDown className="h-5 w-5 text-[#14181F]" />
+              <h3 className="font-bold text-sm text-[#14181F]">
+                طوابير دور المدربين المستقلة (Rotation Queues)
+              </h3>
+            </div>
+            <p className="text-[11px] text-[#5B6470]">
+              طابور البرايفت والباقات الشاملة (PT / Bundle) منفصل تماماً عن طابور الفيتنس بروفايل (الجيم) ولا يؤثر أحدهما على دور الآخر.
+            </p>
           </div>
-          <span className="text-xs text-[#5B6470]">
-            المدرب التالي على الوردية وغير المعتذر ينال الدور أولاً، ثم يُنقل لآخر الطابور
-          </span>
+
+          <div className="flex items-center gap-1 bg-[#F2F4F1] p-1 rounded-xl border border-[#E1E5DF] shrink-0">
+            <button
+              type="button"
+              onClick={() => setActiveQueueTab("PT")}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                activeQueueTab === "PT"
+                  ? "bg-purple-700 text-white shadow-xs"
+                  : "text-[#5B6470] hover:text-[#14181F]"
+              }`}
+            >
+              طابور البرايفت والـ Bundle ({ptQueue.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveQueueTab("FITNESS_PROFILE")}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                activeQueueTab === "FITNESS_PROFILE"
+                  ? "bg-[#14181F] text-[#C6F24E] shadow-xs"
+                  : "text-[#5B6470] hover:text-[#14181F]"
+              }`}
+            >
+              طابور الفيتنس بروفايل - جيم ({fitnessQueue.length})
+            </button>
+          </div>
         </div>
 
         {queue.length === 0 ? (
@@ -137,10 +172,16 @@ export function RotationQueueBoard() {
 
               return (
                 <div
-                  key={q.id || q.coachId}
-                  className="flex items-center gap-3 p-3 rounded-xl bg-[#F2F4F1] border border-[#E1E5DF] min-w-[200px]"
+                  key={q.id || `${q.coachId}-${activeQueueTab}`}
+                  className="flex items-center gap-3 p-3 rounded-xl bg-[#F2F4F1] border border-[#E1E5DF] min-w-[215px]"
                 >
-                  <span className="h-7 w-7 rounded-full bg-[#14181F] text-[#C6F24E] text-xs font-bold flex items-center justify-center shrink-0">
+                  <span
+                    className={`h-7 w-7 rounded-full text-xs font-bold flex items-center justify-center shrink-0 ${
+                      activeQueueTab === "PT"
+                        ? "bg-purple-700 text-white"
+                        : "bg-[#14181F] text-[#C6F24E]"
+                    }`}
+                  >
                     {q.position}
                   </span>
                   <div className="space-y-1">
@@ -165,9 +206,15 @@ export function RotationQueueBoard() {
                           خارج الوردية
                         </span>
                       )}
-                      <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
-                        {q.activeTraineesCount ?? 0} متدربين PT
-                      </span>
+                      {activeQueueTab === "PT" ? (
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-purple-50 text-purple-700 border border-purple-200">
+                          {q.ptRotationCount ?? 0} برايفت بالدور
+                        </span>
+                      ) : (
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                          {q.fitnessRotationCount ?? 0} فيتنس بالدور
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -380,7 +427,7 @@ export function RotationQueueBoard() {
                   <label className="text-xs font-bold text-[#14181F] block mb-1">
                     اختر المدرب المطلوب
                   </label>
-                  <select
+                  <SearchableSelect
                     value={selectedCoachId}
                     onChange={(e) => setSelectedCoachId(e.target.value)}
                     className="w-full text-xs p-2.5 border rounded-lg bg-white border-[#E1E5DF] focus:outline-none focus:border-[#14181F]"
@@ -397,7 +444,7 @@ export function RotationQueueBoard() {
                         </option>
                       );
                     })}
-                  </select>
+                  </SearchableSelect>
                   <p className="text-[11px] text-[#5B6470] mt-1.5">
                     💡 التعيين اليدوي لمدرب لا يُحسب كدور في الروتيشن، ويحتفظ المدرب بترتيبه في الطابور دون نقله للآخر.
                   </p>

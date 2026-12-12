@@ -179,9 +179,9 @@ export class FitnessProfilesService {
     });
     const rejectedCoachIds = rejectedAssignments.map((a: any) => a.coachId);
 
-    // 4. Queue
+    // 4. Fitness Profile Queue (strictly isolated from PT rotation queue)
     const queueEntries = await client.coachRotationQueue.findMany({
-      where: { gymId },
+      where: { gymId, queueKind: "FITNESS_PROFILE" },
       orderBy: { position: "asc" },
     });
     const queue: QueueEntry[] = queueEntries.map((q: any) => ({
@@ -238,8 +238,19 @@ export class FitnessProfilesService {
     const updatedQueue = moveToBack(queue, assignedCoachId);
     for (const q of updatedQueue) {
       await client.coachRotationQueue.upsert({
-        where: { gymId_coachId: { gymId, coachId: q.coachId } },
-        create: { gymId, coachId: q.coachId, position: q.position },
+        where: {
+          gymId_coachId_queueKind: {
+            gymId,
+            coachId: q.coachId,
+            queueKind: "FITNESS_PROFILE",
+          },
+        },
+        create: {
+          gymId,
+          coachId: q.coachId,
+          queueKind: "FITNESS_PROFILE",
+          position: q.position,
+        },
         update: { position: q.position },
       });
     }
@@ -573,18 +584,18 @@ export class FitnessProfilesService {
     });
   }
 
-  async getRotationQueue(gymId: string) {
+  async getRotationQueue(gymId: string, queueKind: "FITNESS_PROFILE" | "PT" = "FITNESS_PROFILE") {
     const settings = await this.getGymSettings(gymId);
     const now = new Date();
 
-    // 1. Ensure all active coaches are in the queue
+    // 1. Ensure all active coaches are in this specific queueKind
     const activeCoaches = await this.prisma.staff.findMany({
       where: { gymId, role: "COACH", isActive: true },
       select: { id: true },
     });
 
     const existingQueue = await this.prisma.coachRotationQueue.findMany({
-      where: { gymId },
+      where: { gymId, queueKind },
       select: { coachId: true, position: true },
     });
     const existingIds = new Set(existingQueue.map((q) => q.coachId));
@@ -594,36 +605,59 @@ export class FitnessProfilesService {
       if (!existingIds.has(c.id)) {
         maxPos += 1;
         await this.prisma.coachRotationQueue.upsert({
-          where: { gymId_coachId: { gymId, coachId: c.id } },
-          create: { gymId, coachId: c.id, position: maxPos },
+          where: { gymId_coachId_queueKind: { gymId, coachId: c.id, queueKind } },
+          create: { gymId, coachId: c.id, queueKind, position: maxPos },
           update: {},
         });
       }
     }
 
-    const [queue, allShifts, activeBreaks, traineeCounts] = await Promise.all([
-      this.prisma.coachRotationQueue.findMany({
-        where: { gymId },
-        orderBy: { position: "asc" },
-        include: {
-          coach: { select: { id: true, name: true, email: true, role: true, isActive: true } },
-        },
-      }),
-      this.prisma.coachShift.findMany({
-        where: { gymId, isActive: true },
-      }),
-      this.prisma.coachBreak.findMany({
-        where: { gymId, status: "ACTIVE" },
-      }),
-      this.prisma.coachTrainee.groupBy({
-        by: ["coachId"],
-        where: { gymId, isActive: true },
-        _count: { id: true },
-      }),
-    ]);
+    const [queue, allShifts, activeBreaks, traineeCounts, fitnessRotCounts, ptRotCounts] =
+      await Promise.all([
+        this.prisma.coachRotationQueue.findMany({
+          where: { gymId, queueKind },
+          orderBy: { position: "asc" },
+          include: {
+            coach: { select: { id: true, name: true, email: true, role: true, isActive: true } },
+          },
+        }),
+        this.prisma.coachShift.findMany({
+          where: { gymId, isActive: true },
+        }),
+        this.prisma.coachBreak.findMany({
+          where: { gymId, status: "ACTIVE" },
+        }),
+        this.prisma.coachTrainee.groupBy({
+          by: ["coachId"],
+          where: { gymId, isActive: true },
+          _count: { id: true },
+        }),
+        this.prisma.fitnessProfileAssignment.groupBy({
+          by: ["coachId"],
+          where: {
+            gymId,
+            source: "ROTATION",
+            status: { in: ["PENDING", "ACCEPTED", "REJECTED"] },
+          },
+          _count: { id: true },
+        }),
+        this.prisma.coachAssignment.groupBy({
+          by: ["coachId"],
+          where: {
+            subscription: { gymId, status: "ACTIVE" },
+            toDate: null,
+            reason: "AUTO_ROTATION",
+          },
+          _count: { id: true },
+        }),
+      ]);
 
     const activeBreakCoachIds = new Set(activeBreaks.map((b) => b.coachId));
     const traineeMap = new Map<string, number>(traineeCounts.map((t) => [t.coachId, t._count.id]));
+    const fitnessRotMap = new Map<string, number>(
+      fitnessRotCounts.map((t) => [t.coachId, t._count.id])
+    );
+    const ptRotMap = new Map<string, number>(ptRotCounts.map((t) => [t.coachId, t._count.id]));
 
     return queue.map((item: any) => {
       const coachShifts: CoachShiftRow[] = allShifts
@@ -642,19 +676,22 @@ export class FitnessProfilesService {
 
       return {
         ...item,
+        queueKind,
         onShift,
         onBreak,
         activeTraineesCount,
+        fitnessRotationCount: fitnessRotMap.get(item.coachId) ?? 0,
+        ptRotationCount: ptRotMap.get(item.coachId) ?? 0,
       };
     });
   }
 
   /**
-   * Suggests the fairest coach for a Private Training (PT) subscription using rotation rules:
+   * Suggests the fairest coach for a Private Training (PT) or Premium/Bundle (Gym+PT) subscription
+   * using the dedicated PT rotation queue (strictly isolated from the FITNESS_PROFILE queue):
    * 1. Active coaches on-shift and not on break.
-   * 2. Lowest active trainees count (least loaded) gets top priority.
-   * 3. Rotation queue position is used as tie-breaker.
-   * 4. Fallback to least loaded active coach if none currently on-shift.
+   * 2. Lowest PT rotation count gets top priority.
+   * 3. PT queue position is used as tie-breaker.
    */
   async suggestCoachForPt(gymId: string, memberId?: string, tx?: any) {
     const prismaClient = tx || this.prisma;
@@ -671,9 +708,9 @@ export class FitnessProfilesService {
       return { recommendedCoach: null, candidates: [], reason: "NO_ACTIVE_COACHES" };
     }
 
-    // 2. Ensure all active coaches exist in coachRotationQueue
+    // 2. Ensure all active coaches exist in the dedicated PT queue
     const existingQueue = await prismaClient.coachRotationQueue.findMany({
-      where: { gymId },
+      where: { gymId, queueKind: "PT" },
       orderBy: { position: "asc" },
     });
     const existingCoachIds = new Set(existingQueue.map((q: any) => q.coachId));
@@ -683,14 +720,14 @@ export class FitnessProfilesService {
       if (!existingCoachIds.has(coach.id)) {
         maxPos += 1;
         await prismaClient.coachRotationQueue.upsert({
-          where: { gymId_coachId: { gymId, coachId: coach.id } },
-          create: { gymId, coachId: coach.id, position: maxPos },
+          where: { gymId_coachId_queueKind: { gymId, coachId: coach.id, queueKind: "PT" } },
+          create: { gymId, coachId: coach.id, queueKind: "PT", position: maxPos },
           update: {},
         });
       }
     }
 
-    // 3. Fetch shifts, breaks, queue, active trainees, and active PT rotation assignments
+    // 3. Fetch shifts, breaks, PT queue, active trainees, and active PT rotation assignments
     const [allShifts, activeBreaks, queueEntries, activeTraineeCounts, ptRotationCounts] = await Promise.all([
       prismaClient.coachShift.findMany({
         where: { gymId, isActive: true },
@@ -699,7 +736,7 @@ export class FitnessProfilesService {
         where: { gymId, status: "ACTIVE" },
       }),
       prismaClient.coachRotationQueue.findMany({
-        where: { gymId },
+        where: { gymId, queueKind: "PT" },
         orderBy: { position: "asc" },
       }),
       prismaClient.coachTrainee.groupBy({
@@ -797,13 +834,14 @@ export class FitnessProfilesService {
   }
 
   async updateRotationQueue(gymId: string, dto: UpdateRotationQueueDto) {
+    const queueKind = dto.queueKind === "PT" ? "PT" : "FITNESS_PROFILE";
     for (const item of dto.queue) {
       await this.prisma.coachRotationQueue.upsert({
-        where: { gymId_coachId: { gymId, coachId: item.coachId } },
-        create: { gymId, coachId: item.coachId, position: item.position },
+        where: { gymId_coachId_queueKind: { gymId, coachId: item.coachId, queueKind } },
+        create: { gymId, coachId: item.coachId, queueKind, position: item.position },
         update: { position: item.position },
       });
     }
-    return this.getRotationQueue(gymId);
+    return this.getRotationQueue(gymId, queueKind);
   }
 }

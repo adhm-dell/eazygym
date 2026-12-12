@@ -20,7 +20,9 @@ import {
   ShoppingBag,
   TrendingDown,
 } from "lucide-react";
-import { Button } from "@gym/ui";
+import { Button,
+  SearchableSelect,
+} from "@gym/ui";
 import { useTranslation } from "@gym/i18n";
 import { useShift } from "../../../lib/shift-context";
 import Link from "next/link";
@@ -350,7 +352,7 @@ export default function PromotionsPage() {
           </div>
 
           {/* Type Select */}
-          <select
+          <SearchableSelect
             value={typeFilter}
             onChange={(e) => setTypeFilter(e.target.value as any)}
             className="h-9 px-3 rounded-xl border border-[#E1E5DF] bg-[#F2F4F1] text-xs font-semibold text-[#14181F] focus:outline-none focus:border-[#C6F24E]"
@@ -358,7 +360,7 @@ export default function PromotionsPage() {
             <option value="ALL">{t("promotionsManagement.allTypes") || "جميع الأنواع"}</option>
             <option value="PERCENT">{t("promotionsManagement.percent") || "نسبة مئوية (%)"}</option>
             <option value="FIXED">{t("promotionsManagement.fixed") || "مبلغ ثابت (ج.م)"}</option>
-          </select>
+          </SearchableSelect>
 
           {/* Refresh Button */}
           <Button

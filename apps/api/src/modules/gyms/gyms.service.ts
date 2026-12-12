@@ -35,6 +35,7 @@ export class GymsService {
       defaultDueAfterPercent: gym.defaultDueAfterPercent !== null ? Number(gym.defaultDueAfterPercent) : null,
       classEntryMode: gym.classEntryMode,
       classCheckinEarlyMinutes: gym.classCheckinEarlyMinutes,
+      classCommissionPercent: Number(gym.classCommissionPercent ?? 50),
       expiryNotifyDays: gym.expiryNotifyDays,
       maxCoachBreaksPerDay: gym.maxCoachBreaksPerDay,
       coachBreakDurationMinutes: gym.coachBreakDurationMinutes,
@@ -76,6 +77,15 @@ export class GymsService {
         });
       }
     }
+    if (dto.classCommissionPercent !== undefined) {
+      if (dto.classCommissionPercent < 0 || dto.classCommissionPercent > 100) {
+        throw new BadRequestException({
+          statusCode: 400,
+          code: "INVALID_RANGE",
+          message: "classCommissionPercent must be between 0 and 100",
+        });
+      }
+    }
     if (dto.defaultDueAfterDays !== undefined && dto.defaultDueAfterDays !== null) {
       if (dto.defaultDueAfterDays < 0) {
         throw new BadRequestException({
@@ -103,6 +113,9 @@ export class GymsService {
     }
     if (dto.classCheckinEarlyMinutes !== undefined) {
       data.classCheckinEarlyMinutes = dto.classCheckinEarlyMinutes;
+    }
+    if (dto.classCommissionPercent !== undefined) {
+      data.classCommissionPercent = dto.classCommissionPercent;
     }
     if (dto.expiryNotifyDays !== undefined) {
       data.expiryNotifyDays = dto.expiryNotifyDays;
@@ -218,6 +231,7 @@ export class GymsService {
           defaultDueAfterDays: 30,
           classEntryMode: "RECEPTION_STARTS",
           classCheckinEarlyMinutes: 15,
+          classCommissionPercent: 50,
           expiryNotifyDays: [7, 3, 1],
           maxCoachBreaksPerDay: 2,
           coachBreakDurationMinutes: 20,

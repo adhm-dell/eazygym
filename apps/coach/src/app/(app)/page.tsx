@@ -22,9 +22,16 @@ import {
   Flame,
   LogOut,
   Plus,
+  Bell,
+  AlertTriangle,
+  Sparkles,
 } from "lucide-react";
 import { clearStoredAuth, getStoredUser } from "../../lib/api";
 import { fetchMyCommission, type CoachCommissionData } from "../../features/commission/api";
+import { coachNotificationsApi, type CoachNotification } from "../../features/notifications/api";
+import { coachTrainingApi, type TraineeTrainingOverview } from "../../features/training/api";
+import { AiPlanChatPanel } from "../../features/training/components/ai-plan-chat-panel";
+import { TraineeTrainingProgressCard } from "../../features/training/components/trainee-training-progress-card";
 import { traineesApi, type Trainee } from "../../features/trainees/api";
 import { classesApi } from "../../features/classes/api";
 import { breaksApi, type CoachBreak } from "../../features/breaks/api";
@@ -39,7 +46,8 @@ import { AddAssessmentDialog } from "../../features/assessments/components/add-a
 import { RejectAssignmentDialog } from "../../features/assignments/components/reject-assignment-dialog";
 
 export default function CoachHomePage() {
-  const [activeTab, setActiveTab] = useState<"home" | "trainees" | "classes" | "breaks" | "commission">("home");
+  const [activeTab, setActiveTab] = useState<"home" | "trainees" | "ai" | "classes" | "breaks" | "commission">("home");
+  const [aiMemberId, setAiMemberId] = useState<string | null>(null);
 
   // Live Commission
   const currentDate = new Date();
@@ -51,6 +59,8 @@ export default function CoachHomePage() {
   const [trainees, setTrainees] = useState<Trainee[]>([]);
   const [selectedTrainee, setSelectedTrainee] = useState<Trainee | null>(null);
   const [traineeProfile, setTraineeProfile] = useState<any>(null);
+  const [traineeOverview, setTraineeOverview] = useState<TraineeTrainingOverview | null>(null);
+  const [traineeOverviewLoading, setTraineeOverviewLoading] = useState(false);
 
   // Trainee InBody Assessments
   const [traineeAssessments, setTraineeAssessments] = useState<FitnessAssessment[]>([]);
@@ -79,6 +89,11 @@ export default function CoachHomePage() {
   const [isAcceptingId, setIsAcceptingId] = useState<string | null>(null);
   const [showPastAssignments, setShowPastAssignments] = useState(false);
 
+  // Live Notifications (including expired PT/Class trainee alerts)
+  const [notifications, setNotifications] = useState<CoachNotification[]>([]);
+  const [unreadNotifsCount, setUnreadNotifsCount] = useState<number>(0);
+  const [showNotifsPanel, setShowNotifsPanel] = useState<boolean>(false);
+
   // Action status message
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -99,7 +114,7 @@ export default function CoachHomePage() {
   // Load live data
   const loadInitialData = async () => {
     try {
-      const [comm, trList, clsList, brkRes, assList, allAssList, sessList, shfList] = await Promise.all([
+      const [comm, trList, clsList, brkRes, assList, allAssList, sessList, shfList, notifRes] = await Promise.all([
         fetchMyCommission(commYear, commMonth).catch(() => null),
         traineesApi.getMyTrainees().catch(() => []),
         classesApi.getTodayClasses().catch(() => []),
@@ -108,6 +123,7 @@ export default function CoachHomePage() {
         assignmentsApi.getAllAssignments().catch(() => []),
         sessionsApi.getMySessions().catch(() => []),
         shiftsApi.getMyShifts().catch(() => []),
+        coachNotificationsApi.list().catch(() => ({ unreadCount: 0, items: [] })),
       ]);
 
       if (comm) setCommData(comm);
@@ -123,6 +139,10 @@ export default function CoachHomePage() {
       }
       if (sessList) setSessions(sessList);
       if (shfList) setShifts(shfList);
+      if (notifRes) {
+        setNotifications(notifRes.items || []);
+        setUnreadNotifsCount(notifRes.unreadCount || 0);
+      }
     } catch {
       // ignore
     }
@@ -134,25 +154,32 @@ export default function CoachHomePage() {
     return () => clearInterval(interval);
   }, [commYear, commMonth]);
 
-  // Load trainee assessments and fitness profile when selecting trainee
+  // Load trainee assessments, fitness profile, and AI workout/nutrition/logs overview
   const handleSelectTrainee = async (t: Trainee) => {
     if (selectedTrainee?.id === t.id) {
       setSelectedTrainee(null);
       setTraineeAssessments([]);
       setTraineeProfile(null);
+      setTraineeOverview(null);
       return;
     }
     setSelectedTrainee(t);
+    setTraineeOverviewLoading(true);
     try {
-      const [items, prof] = await Promise.all([
+      const [items, prof, ov] = await Promise.all([
         assessmentsApi.getAssessments(t.memberId).catch(() => []),
         assessmentsApi.getFitnessProfile(t.memberId).catch(() => null),
+        coachTrainingApi.getTraineeOverview(t.memberId).catch(() => null),
       ]);
       setTraineeAssessments(items || []);
       setTraineeProfile(prof);
+      setTraineeOverview(ov);
     } catch {
       setTraineeAssessments([]);
       setTraineeProfile(null);
+      setTraineeOverview(null);
+    } finally {
+      setTraineeOverviewLoading(false);
     }
   };
 
@@ -267,6 +294,10 @@ export default function CoachHomePage() {
 
   const coachName = commData?.coach?.name || storedUser?.name || "المدرب";
   const commissionAmount = commData?.commissionAmount ?? 0;
+  const ptCommissionAmount = commData?.ptCommissionAmount ?? commissionAmount;
+  const classCommissionAmount = commData?.classCommissionAmount ?? 0;
+  const classCommissionPercent = commData?.classCommissionPercent ?? 50;
+  const classSubscribersCount = commData?.classSubscribersCount ?? 0;
   const collectedRevenue = commData?.collectedRevenue ?? 0;
   const tierPercent = commData?.currentTier?.percent ?? 0;
   const nextTier = commData?.nextTier;
@@ -297,6 +328,19 @@ export default function CoachHomePage() {
               </div>
               <button
                 type="button"
+                onClick={() => setShowNotifsPanel((v) => !v)}
+                className="relative bg-white border border-[#E1E5DF] text-[#14181F] hover:bg-[#F2F4F1] p-1.5 rounded-full cursor-pointer transition-colors"
+                title="الإشعارات والتنبيهات"
+              >
+                <Bell className="h-3.5 w-3.5" />
+                {unreadNotifsCount > 0 && (
+                  <span className="absolute -top-1 -end-1 min-w-[16px] h-4 px-1 rounded-full bg-red-600 text-white text-[9px] font-black flex items-center justify-center">
+                    {unreadNotifsCount > 9 ? "9+" : unreadNotifsCount}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
                 onClick={() => {
                   clearStoredAuth();
                   window.location.href = "/login";
@@ -308,6 +352,60 @@ export default function CoachHomePage() {
               </button>
             </div>
           </header>
+
+          {/* Notifications Drawer Panel */}
+          {showNotifsPanel && (
+            <section className="bg-white border border-[#E1E5DF] rounded-2xl p-3 space-y-2 shadow-sm text-start">
+              <div className="flex items-center justify-between pb-1.5 border-b border-[#E1E5DF]">
+                <span className="text-xs font-bold text-[#14181F] flex items-center gap-1.5">
+                  <Bell className="h-3.5 w-3.5 text-[#14181F]" />
+                  <span>التنبيهات والإشعارات ({unreadNotifsCount} غير مقروء)</span>
+                </span>
+                {unreadNotifsCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await coachNotificationsApi.markAllRead().catch(() => {});
+                      await loadInitialData();
+                    }}
+                    className="text-[10px] font-bold text-blue-600 hover:underline cursor-pointer"
+                  >
+                    تحديد الكل كمقروء
+                  </button>
+                )}
+              </div>
+              {notifications.length === 0 ? (
+                <p className="text-[11px] text-[#5B6470] text-center py-3">لا توجد إشعارات حالياً</p>
+              ) : (
+                <div className="space-y-1.5 max-h-56 overflow-y-auto">
+                  {notifications.slice(0, 15).map((n) => (
+                    <div
+                      key={n.id}
+                      onClick={async () => {
+                        if (!n.isRead) {
+                          await coachNotificationsApi.markRead(n.id).catch(() => {});
+                          await loadInitialData();
+                        }
+                      }}
+                      className={`p-2.5 rounded-xl border text-[11px] cursor-pointer transition-colors ${
+                        n.isRead
+                          ? "bg-[#F8FAF6] border-[#E1E5DF] text-[#5B6470]"
+                          : n.type === "PT_SUBSCRIPTION_EXPIRED" || n.type === "SUBSCRIPTION_EXPIRED"
+                          ? "bg-amber-50 border-amber-300 text-amber-950"
+                          : "bg-white border-[#14181F] text-[#14181F]"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <b className="font-bold text-[#14181F]">{n.title}</b>
+                        {!n.isRead && <span className="h-2 w-2 rounded-full bg-red-600 shrink-0" />}
+                      </div>
+                      <p className="mt-0.5 leading-relaxed">{n.body}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
 
           {/* Feedback Toasts */}
           {actionSuccess && (
@@ -327,6 +425,39 @@ export default function CoachHomePage() {
           {/* ==================== TAB 1: HOME ==================== */}
           {activeTab === "home" && (
             <>
+              {/* Urgent Unread Expired PT / Class Trainee Alerts */}
+              {notifications
+                .filter(
+                  (n) =>
+                    !n.isRead &&
+                    (n.type === "PT_SUBSCRIPTION_EXPIRED" || n.type === "SUBSCRIPTION_EXPIRED")
+                )
+                .slice(0, 3)
+                .map((n) => (
+                  <div
+                    key={n.id}
+                    className="p-3 rounded-2xl bg-amber-50 border-2 border-amber-400 text-amber-950 text-xs space-y-1.5 shadow-sm text-start"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-1.5 font-black text-amber-900">
+                        <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+                        <span>{n.title}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await coachNotificationsApi.markRead(n.id).catch(() => {});
+                          await loadInitialData();
+                        }}
+                        className="text-[10px] font-bold text-amber-800 hover:underline shrink-0 cursor-pointer"
+                      >
+                        تم الاطلاع
+                      </button>
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-amber-900">{n.body}</p>
+                  </div>
+                ))}
+
               {/* Active Break Banner if ongoing */}
               {activeBreak && (
                 <div
@@ -705,6 +836,16 @@ export default function CoachHomePage() {
                                 )}
                               </div>
 
+                              {/* Workout Plan, Nutrition Plan, Logged Workouts & 1RM Progress */}
+                              <TraineeTrainingProgressCard
+                                overview={traineeOverview}
+                                loading={traineeOverviewLoading}
+                                onOpenAiBuilder={() => {
+                                  setAiMemberId(t.memberId);
+                                  setActiveTab("ai");
+                                }}
+                              />
+
                               {/* InBody Trend & Metrics */}
                               <InBodyTrendChart
                                 assessments={traineeAssessments}
@@ -727,6 +868,23 @@ export default function CoachHomePage() {
                 </div>
               </div>
             </div>
+          )}
+
+          {/* ==================== TAB: AI PLAN BUILDER ==================== */}
+          {activeTab === "ai" && (
+            <AiPlanChatPanel
+              trainees={trainees}
+              initialMemberId={aiMemberId}
+              onPlanSaved={(msg) => {
+                showFeedback(msg);
+                if (selectedTrainee) {
+                  coachTrainingApi
+                    .getTraineeOverview(selectedTrainee.memberId)
+                    .then((ov) => setTraineeOverview(ov))
+                    .catch(() => {});
+                }
+              }}
+            />
           )}
 
           {/* ==================== TAB 3: CLASSES & SESSIONS ==================== */}
@@ -931,17 +1089,99 @@ export default function CoachHomePage() {
                     <b className="text-sm font-bold text-[#14181F]">{(baseSalary + commissionAmount).toLocaleString()} ج.م</b>
                   </div>
                 </div>
+
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <div className="p-3 bg-[#F8FAF6] border border-[#E1E5DF] rounded-xl">
+                    <span className="text-[10px] text-[#5B6470] block font-semibold">
+                      عمولة PT (شريحة {tierPercent}%)
+                    </span>
+                    <b className="text-sm font-black text-[#14181F] block mt-0.5">
+                      {ptCommissionAmount.toLocaleString()} ج.م
+                    </b>
+                    <span className="text-[10px] text-[#5B6470] block">
+                      محصل: {collectedRevenue.toLocaleString()} ج.م
+                    </span>
+                  </div>
+                  <div className="p-3 bg-amber-50/70 border border-amber-200 rounded-xl">
+                    <span className="text-[10px] text-amber-900 block font-bold">
+                      عمولة الكلاسيس ({classCommissionPercent}%)
+                    </span>
+                    <b className="text-sm font-black text-amber-950 block mt-0.5">
+                      {classCommissionAmount.toLocaleString()} ج.م
+                    </b>
+                    <span className="text-[10px] text-amber-800 block">
+                      {classSubscribersCount} مشترك كلاس
+                    </span>
+                  </div>
+                </div>
+
+                {nextTier && (
+                  <div className="p-2.5 bg-[#F2F4F1] rounded-xl text-[11px] space-y-1">
+                    <div className="flex justify-between font-bold text-[#14181F]">
+                      <span>الشريحة التالية (PT): {nextTier.percent}%</span>
+                      <span className="text-[#5B6470]">متبقي {nextTier.neededRevenue.toLocaleString()} ج.م</span>
+                    </div>
+                    <div className="h-1.5 rounded-full bg-[#E1E5DF] overflow-hidden">
+                      <div
+                        className="h-full bg-[#14181F] rounded-full"
+                        style={{
+                          width: `${Math.min(100, Math.round((collectedRevenue / Math.max(1, nextTier.minRevenue)) * 100))}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {commData?.entries && commData.entries.length > 0 && (
+                  <div className="pt-2 border-t border-[#E1E5DF] space-y-2">
+                    <h4 className="text-[11px] font-bold text-[#5B6470]">تفاصيل عمولات الشهر</h4>
+                    <div className="space-y-1.5 max-h-60 overflow-y-auto">
+                      {commData.entries.map((entry) => {
+                        const isClass = entry.entryKind === "CLASS";
+                        return (
+                          <div
+                            key={entry.id}
+                            className="p-2.5 rounded-xl bg-[#F8FAF6] border border-[#E1E5DF] flex items-center justify-between gap-2 text-[11px]"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <Badge variant={isClass ? "w" : "default"} className="text-[9px]">
+                                  {isClass ? `كلاس ${entry.appliedPercent ?? classCommissionPercent}%` : `PT ${entry.appliedPercent ?? tierPercent}%`}
+                                </Badge>
+                                <span className="font-bold text-[#14181F] truncate">
+                                  {entry.member?.name || "مشترك"}
+                                </span>
+                              </div>
+                              <p className="text-[10px] text-[#5B6470] truncate mt-0.5">
+                                {entry.className ? `${entry.className} · ` : ""}
+                                {entry.plan?.name || ""}
+                              </p>
+                            </div>
+                            <div className="text-end shrink-0">
+                              <b className="text-emerald-700 font-black block">
+                                {(entry.estimatedCommission ?? 0).toLocaleString()} ج.م
+                              </b>
+                              <span className="text-[9px] text-[#5B6470]">
+                                من {entry.allocatedBase.toLocaleString()} ج.م
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </section>
             </div>
           )}
         </div>
 
-        {/* 5-item Bottom Navigation Bar */}
-        <nav className="grid grid-cols-5 bg-white border-t border-[#E1E5DF] shrink-0">
+        {/* 6-item Bottom Navigation Bar */}
+        <nav className="grid grid-cols-6 bg-white border-t border-[#E1E5DF] shrink-0">
           <button
             type="button"
             onClick={() => setActiveTab("home")}
-            className={`py-2.5 px-1 text-center text-[11px] min-h-[48px] flex flex-col items-center justify-center gap-0.5 transition-colors ${
+            className={`py-2.5 px-1 text-center text-[10px] min-h-[48px] flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
               activeTab === "home" ? "text-[#14181F] font-bold" : "text-[#5B6470]"
             }`}
           >
@@ -951,7 +1191,7 @@ export default function CoachHomePage() {
           <button
             type="button"
             onClick={() => setActiveTab("trainees")}
-            className={`py-2.5 px-1 text-center text-[11px] min-h-[48px] flex flex-col items-center justify-center gap-0.5 transition-colors ${
+            className={`py-2.5 px-1 text-center text-[10px] min-h-[48px] flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
               activeTab === "trainees" ? "text-[#14181F] font-bold" : "text-[#5B6470]"
             }`}
           >
@@ -960,8 +1200,18 @@ export default function CoachHomePage() {
           </button>
           <button
             type="button"
+            onClick={() => setActiveTab("ai")}
+            className={`py-2.5 px-1 text-center text-[10px] min-h-[48px] flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
+              activeTab === "ai" ? "text-[#14181F] font-black bg-[#C6F24E]/25" : "text-[#5B6470]"
+            }`}
+          >
+            <Sparkles className="h-4 w-4" />
+            <span>خطط AI</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab("classes")}
-            className={`py-2.5 px-1 text-center text-[11px] min-h-[48px] flex flex-col items-center justify-center gap-0.5 transition-colors ${
+            className={`py-2.5 px-1 text-center text-[10px] min-h-[48px] flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
               activeTab === "classes" ? "text-[#14181F] font-bold" : "text-[#5B6470]"
             }`}
           >
@@ -971,7 +1221,7 @@ export default function CoachHomePage() {
           <button
             type="button"
             onClick={() => setActiveTab("breaks")}
-            className={`py-2.5 px-1 text-center text-[11px] min-h-[48px] flex flex-col items-center justify-center gap-0.5 transition-colors ${
+            className={`py-2.5 px-1 text-center text-[10px] min-h-[48px] flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
               activeTab === "breaks" ? "text-[#14181F] font-bold" : "text-[#5B6470]"
             }`}
           >
@@ -981,7 +1231,7 @@ export default function CoachHomePage() {
           <button
             type="button"
             onClick={() => setActiveTab("commission")}
-            className={`py-2.5 px-1 text-center text-[11px] min-h-[48px] flex flex-col items-center justify-center gap-0.5 transition-colors ${
+            className={`py-2.5 px-1 text-center text-[10px] min-h-[48px] flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
               activeTab === "commission" ? "text-[#14181F] font-bold" : "text-[#5B6470]"
             }`}
           >

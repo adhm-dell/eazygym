@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { Dialog, Button } from "@gym/ui";
+import {Dialog, Button, SearchableSelect } from "@gym/ui";
 import { shiftApi } from "../api";
 import { useShift } from "../../../lib/shift-context";
 import { toMinor } from "@gym/domain";
@@ -118,7 +118,7 @@ export function AddExpenseDialog({
           <label className="text-[12px] font-bold text-[#14181F] block mb-1">
             تصنيف المصروف:
           </label>
-          <select
+          <SearchableSelect
             value={category}
             onChange={(e) => setCategory(e.target.value)}
             className="w-full px-3 py-2 bg-[#F2F4F1] border border-[#E1E5DF] rounded-xl text-[13px] font-bold focus:outline-none focus:ring-2 focus:ring-[#C6F24E]"
@@ -128,7 +128,7 @@ export function AddExpenseDialog({
                 {c}
               </option>
             ))}
-          </select>
+          </SearchableSelect>
         </div>
 
         <div>

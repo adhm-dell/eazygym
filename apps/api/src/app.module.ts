@@ -36,6 +36,7 @@ import { NumberingModule } from "./modules/numbering/numbering.module";
 import { CoachOpsModule } from "./modules/coach-ops/coach-ops.module";
 import { DashboardModule } from "./modules/dashboard/dashboard.module";
 import { SetupModule } from "./modules/setup/setup.module";
+import { TrainingModule } from "./modules/training/training.module";
 import { AppController } from "./app.controller";
 
 @Module({
@@ -73,6 +74,7 @@ import { AppController } from "./app.controller";
     JobsModule,
     DashboardModule,
     SetupModule,
+    TrainingModule,
   ],
   controllers: [AppController],
   providers: [

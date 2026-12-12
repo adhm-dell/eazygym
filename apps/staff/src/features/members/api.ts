@@ -33,6 +33,7 @@ export const membersApi = {
     expiredUnrenewed?: boolean;
     page?: number;
     limit?: number;
+    compact?: boolean;
   }) => {
     const page = filters?.page ?? 1;
     const limit = filters?.limit ?? 25;
@@ -45,6 +46,7 @@ export const membersApi = {
     if (filters?.overdue) params.set("overdue", "true");
     if (filters?.blocked !== undefined) params.set("blocked", String(filters.blocked));
     if (filters?.expiredUnrenewed) params.set("expiredUnrenewed", "true");
+    if (filters?.compact) params.set("compact", "true");
     params.set("page", String(page));
     params.set("limit", String(limit));
 

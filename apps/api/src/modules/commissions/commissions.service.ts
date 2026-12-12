@@ -14,6 +14,8 @@ import {
   pickTier,
   monthlyCommission,
   splitOnTransfer,
+  percentOf,
+  bpsOf,
   TierConfigError,
   type Tier,
   type HeldMilestone,
@@ -169,6 +171,166 @@ export class CommissionsService {
   }
 
   /**
+   * Compute proportional shareBps per coach from class schedules (sums to 10_000).
+   */
+  computeClassCoachShares(
+    schedules: Array<{ coachId: string }>
+  ): Array<{ coachId: string; shareBps: number }> {
+    if (!schedules.length) return [];
+    const counts = new Map<string, number>();
+    for (const s of schedules) {
+      if (!s.coachId) continue;
+      counts.set(s.coachId, (counts.get(s.coachId) || 0) + 1);
+    }
+    const entries = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
+    if (entries.length === 0) return [];
+    if (entries.length === 1) {
+      return [{ coachId: entries[0]![0], shareBps: 10000 }];
+    }
+
+    const totalSlots = entries.reduce((sum, [, count]) => sum + count, 0);
+    const shares = entries.map(([coachId, count]) => ({
+      coachId,
+      shareBps: Math.floor((count * 10000) / totalSlots),
+    }));
+    const used = shares.reduce((sum, s) => sum + s.shareBps, 0);
+    if (shares[0]) {
+      shares[0].shareBps += 10000 - used;
+    }
+    return shares;
+  }
+
+  /**
+   * Generates commission milestones AT SALE for a CLASS subscription,
+   * attributing revenue to the class schedule's instructor(s).
+   */
+  async generateClassMilestones(
+    tx: any,
+    gymId: string,
+    subscription: {
+      id: string;
+      price: any;
+      commissionMilestones: number;
+      startDate: Date;
+      durationDays: number;
+    },
+    coachShares: Array<{ coachId: string; shareBps: number }>
+  ) {
+    if (!coachShares.length) return;
+    const priceMinor = toMinor(Number(subscription.price));
+    if (priceMinor <= 0) return;
+
+    const count = subscription.commissionMilestones || 1;
+    const milestones = buildMilestones({
+      price: priceMinor,
+      milestones: count,
+      startDate: new Date(subscription.startDate),
+      durationDays: subscription.durationDays,
+    });
+
+    for (const m of milestones) {
+      for (const share of coachShares) {
+        if (share.shareBps <= 0) continue;
+        await tx.commissionEntry.upsert({
+          where: {
+            subscriptionId_milestoneIndex_coachId: {
+              subscriptionId: subscription.id,
+              milestoneIndex: m.index,
+              coachId: share.coachId,
+            },
+          },
+          update: {
+            periodStart: m.periodStart,
+            dueDate: m.dueDate,
+            baseAmount: fromMinor(m.base),
+            shareBps: share.shareBps,
+          },
+          create: {
+            gymId,
+            subscriptionId: subscription.id,
+            coachId: share.coachId,
+            milestoneIndex: m.index,
+            periodStart: m.periodStart,
+            dueDate: m.dueDate,
+            baseAmount: fromMinor(m.base),
+            shareBps: share.shareBps,
+            allocatedBase: 0,
+            status: CommissionEntryStatus.PENDING,
+          },
+        });
+      }
+    }
+  }
+
+  /**
+   * Sync unpaid commission entries when a CLASS subscription's slots change.
+   * Preserves already-paid entries in closed payroll runs.
+   */
+  async syncClassSubscriptionEntries(
+    tx: any,
+    gymId: string,
+    subscription: {
+      id: string;
+      price: any;
+      commissionMilestones: number;
+      startDate: Date;
+      durationDays: number;
+    },
+    coachShares: Array<{ coachId: string; shareBps: number }>
+  ) {
+    const paidEntries = await tx.commissionEntry.findMany({
+      where: {
+        subscriptionId: subscription.id,
+        payrollRunId: { not: null },
+      },
+      select: { milestoneIndex: true },
+    });
+    const paidIndices = new Set<number>(paidEntries.map((e: any) => Number(e.milestoneIndex)));
+
+    await tx.commissionEntry.deleteMany({
+      where: {
+        subscriptionId: subscription.id,
+        payrollRunId: null,
+      },
+    });
+
+    if (!coachShares.length) return;
+    const priceMinor = toMinor(Number(subscription.price));
+    if (priceMinor <= 0) return;
+
+    const count = subscription.commissionMilestones || 1;
+    const milestones = buildMilestones({
+      price: priceMinor,
+      milestones: count,
+      startDate: new Date(subscription.startDate),
+      durationDays: subscription.durationDays,
+    });
+
+    for (const m of milestones) {
+      if (paidIndices.has(m.index)) continue;
+      for (const share of coachShares) {
+        if (share.shareBps <= 0) continue;
+        await tx.commissionEntry.create({
+          data: {
+            gymId,
+            subscriptionId: subscription.id,
+            coachId: share.coachId,
+            milestoneIndex: m.index,
+            periodStart: m.periodStart,
+            dueDate: m.dueDate,
+            baseAmount: fromMinor(m.base),
+            shareBps: share.shareBps,
+            allocatedBase: 0,
+            status: CommissionEntryStatus.PENDING,
+          },
+        });
+      }
+    }
+
+    await this.recomputeAllocation(tx, gymId, subscription.id);
+  }
+
+  /**
    * Recompute allocation of collected money across milestones (waterfall).
    * Called after every payment, refund, or void.
    */
@@ -180,9 +342,16 @@ export class CommissionsService {
 
     if (!sub || !sub.invoiceItemId) return;
 
-    // Sum payment allocations of this subscription's invoice item
+    // Sum payment allocations of this subscription's invoice item.
+    // For Bundle/Premium plans with commissionBasePrice, only coach-attributed allocations count
+    // toward the PT commission waterfall (excluding the non-commissionable Gym floor slice).
     const allocations = await tx.paymentAllocation.findMany({
-      where: { invoiceItemId: sub.invoiceItemId },
+      where: {
+        invoiceItemId: sub.invoiceItemId,
+        ...(sub.commissionBasePrice !== null && sub.commissionBasePrice !== undefined
+          ? { coachId: { not: null } }
+          : {}),
+      },
     });
 
     const collectedMinor = allocations.reduce(
@@ -404,24 +573,42 @@ export class CommissionsService {
       });
     }
 
+    const gym = await this.prisma.gym.findUnique({
+      where: { id: gymId },
+      select: { classCommissionPercent: true },
+    });
+    const classCommissionPercent = Number((gym as any)?.classCommissionPercent ?? 50);
+
     const monthStart = new Date(Date.UTC(year, month - 1, 1, 0, 0, 0));
     const monthEnd = new Date(Date.UTC(year, month, 0, 23, 59, 59, 999));
 
-    // 1. Collected revenue of coach for PT in this month
+    // 1. Collected revenue of coach in this month (split PT vs CLASS so PT tiers stay purely PT-driven)
     const allocations = await this.prisma.paymentAllocation.findMany({
       where: {
         gymId,
         coachId,
         createdAt: { gte: monthStart, lte: monthEnd },
       },
+      include: {
+        invoiceItem: {
+          select: {
+            subscription: {
+              select: { kind: true },
+            },
+          },
+        },
+      },
     });
 
-    const collectedMinor = allocations.reduce(
-      (sum, a) => sum + toMinor(Number(a.amount)),
-      0
-    );
+    const ptCollectedMinor = allocations
+      .filter((a) => a.invoiceItem?.subscription?.kind !== "CLASS")
+      .reduce((sum, a) => sum + toMinor(Number(a.amount)), 0);
 
-    // 2. Tiers
+    const classCollectedMinor = allocations
+      .filter((a) => a.invoiceItem?.subscription?.kind === "CLASS")
+      .reduce((sum, a) => sum + toMinor(Number(a.amount)), 0);
+
+    // 2. PT Tiers
     const rawTiers = await this.getTiers(gymId, coachId);
     const domainTiers: Tier[] = rawTiers.map((t) => ({
       minRevenue: toMinor(t.minRevenue),
@@ -431,13 +618,13 @@ export class CommissionsService {
     let currentTier: Tier = { minRevenue: 0, percent: 0 };
     if (domainTiers.length > 0) {
       try {
-        currentTier = pickTier(domainTiers, collectedMinor);
+        currentTier = pickTier(domainTiers, ptCollectedMinor);
       } catch {
         currentTier = { minRevenue: 0, percent: 0 };
       }
     }
 
-    // 3. Eligible entries for this month
+    // 3. Eligible entries for this month (both PT and CLASS)
     const entries = await this.prisma.commissionEntry.findMany({
       where: {
         gymId,
@@ -449,26 +636,58 @@ export class CommissionsService {
         subscription: {
           include: {
             member: { select: { id: true, name: true, code: true } },
-            plan: { select: { id: true, name: true } },
+            plan: { select: { id: true, name: true, kind: true } },
+            classSlots: {
+              include: {
+                classSchedule: { select: { id: true, name: true } },
+              },
+            },
+          },
+        },
+        invoiceItem: {
+          include: {
+            invoice: {
+              include: {
+                member: { select: { id: true, name: true, code: true } },
+                visitor: { select: { id: true, name: true, phone: true } },
+              },
+            },
           },
         },
       },
       orderBy: { dueDate: "asc" },
     });
 
-    const domainEntries = entries.map((e) => ({
-      allocatedBase: toMinor(Number(e.allocatedBase)),
-      shareBps: e.shareBps,
-    }));
+    const ptEntries = entries.filter((e) => e.subscription?.kind !== "CLASS");
+    const classEntries = entries.filter((e) => e.subscription?.kind === "CLASS");
 
-    const result = monthlyCommission({
-      entries: domainEntries,
+    const ptResult = monthlyCommission({
+      entries: ptEntries.map((e) => ({
+        allocatedBase: toMinor(Number(e.allocatedBase)),
+        shareBps: e.shareBps,
+      })),
       tier: currentTier,
     });
 
-    // Next tier progress
+    const classResult = monthlyCommission({
+      entries: classEntries.map((e) => ({
+        allocatedBase: toMinor(Number(e.allocatedBase)),
+        shareBps: e.shareBps,
+      })),
+      tier: { minRevenue: 0, percent: classCommissionPercent },
+    });
+
+    const classSubscribersCount = new Set(
+      classEntries.map((e) => e.subscription?.memberId || e.subscriptionId || e.id)
+    ).size;
+
+    const totalCommissionableBaseMinor =
+      ptResult.commissionableBase + classResult.commissionableBase;
+    const totalCommissionMinor = ptResult.commission + classResult.commission;
+
+    // Next tier progress (PT)
     const sortedTiers = [...domainTiers].sort((a, b) => a.minRevenue - b.minRevenue);
-    const nextTier = sortedTiers.find((t) => t.minRevenue > collectedMinor);
+    const nextTier = sortedTiers.find((t) => t.minRevenue > ptCollectedMinor);
 
     return {
       coachId: coach.id,
@@ -480,7 +699,7 @@ export class CommissionsService {
       },
       year,
       month,
-      collectedRevenue: fromMinor(collectedMinor),
+      collectedRevenue: fromMinor(ptCollectedMinor),
       tier: {
         minRevenue: fromMinor(currentTier.minRevenue),
         percent: currentTier.percent,
@@ -493,24 +712,67 @@ export class CommissionsService {
         ? {
             minRevenue: fromMinor(nextTier.minRevenue),
             percent: nextTier.percent,
-            neededRevenue: fromMinor(nextTier.minRevenue - collectedMinor),
+            neededRevenue: fromMinor(nextTier.minRevenue - ptCollectedMinor),
           }
         : null,
-      commissionableBase: fromMinor(result.commissionableBase),
-      commissionAmount: fromMinor(result.commission),
-      entries: entries.map((e) => ({
-        id: e.id,
-        subscriptionId: e.subscriptionId,
-        milestoneIndex: e.milestoneIndex,
-        periodStart: e.periodStart,
-        dueDate: e.dueDate,
-        baseAmount: Number(e.baseAmount),
-        allocatedBase: Number(e.allocatedBase),
-        shareBps: e.shareBps,
-        status: e.status,
-        member: e.subscription.member,
-        plan: e.subscription.plan,
-      })),
+      ptCommissionableBase: fromMinor(ptResult.commissionableBase),
+      ptCommissionAmount: fromMinor(ptResult.commission),
+      classCommissionPercent,
+      classCollectedRevenue: fromMinor(classCollectedMinor),
+      classCommissionableBase: fromMinor(classResult.commissionableBase),
+      classCommissionAmount: fromMinor(classResult.commission),
+      classSubscribersCount,
+      commissionableBase: fromMinor(totalCommissionableBaseMinor),
+      commissionAmount: fromMinor(totalCommissionMinor),
+      entries: entries.map((e) => {
+        const isClass = e.subscription?.kind === "CLASS";
+        const appliedPercent =
+          e.status === CommissionEntryStatus.PAID && e.tierPercent !== null
+            ? Number(e.tierPercent)
+            : isClass
+            ? classCommissionPercent
+            : currentTier.percent;
+        const estimatedCommissionMinor =
+          e.status === CommissionEntryStatus.PAID && e.amount !== null
+            ? toMinor(Number(e.amount))
+            : percentOf(bpsOf(toMinor(Number(e.allocatedBase)), e.shareBps), appliedPercent);
+
+        const invMember = e.invoiceItem?.invoice?.member;
+        const invVisitor = e.invoiceItem?.invoice?.visitor;
+        const resolvedMember =
+          e.subscription?.member ||
+          invMember ||
+          (invVisitor
+            ? { id: invVisitor.id, name: `${invVisitor.name} (زائر)`, code: invVisitor.phone }
+            : null);
+        const resolvedPlan =
+          e.subscription?.plan ||
+          (e.invoiceItem
+            ? { id: e.invoiceItem.serviceId || e.invoiceItem.id, name: e.invoiceItem.description }
+            : null);
+        const classNames = (e.subscription?.classSlots || [])
+          .map((cs) => cs.classSchedule?.name)
+          .filter(Boolean);
+
+        return {
+          id: e.id,
+          entryKind: isClass ? ("CLASS" as const) : ("PT" as const),
+          className: classNames.length > 0 ? classNames.join("، ") : null,
+          appliedPercent,
+          estimatedCommission: fromMinor(estimatedCommissionMinor),
+          subscriptionId: e.subscriptionId,
+          invoiceItemId: e.invoiceItemId,
+          milestoneIndex: e.milestoneIndex,
+          periodStart: e.periodStart,
+          dueDate: e.dueDate,
+          baseAmount: Number(e.baseAmount),
+          allocatedBase: Number(e.allocatedBase),
+          shareBps: e.shareBps,
+          status: e.status,
+          member: resolvedMember,
+          plan: resolvedPlan,
+        };
+      }),
     };
   }
 }

@@ -15,7 +15,9 @@ import {
   Trash2,
   Search,
 } from "lucide-react";
-import { Dialog, Button, Switch } from "@gym/ui";
+import { Dialog, Button, Switch,
+  SearchableSelect,
+} from "@gym/ui";
 import { evaluatePromotion, type CartItem as DomainCartItem, type ItemKind } from "@gym/domain";
 import {
   promotionsApi,
@@ -929,7 +931,7 @@ export function PromotionFormDialog({
                         }}
                         className="px-2 py-1 border rounded w-36"
                       />
-                      <select
+                      <SearchableSelect
                         value={item.kind}
                         onChange={(e) => {
                           const k = e.target.value as ItemKind;
@@ -942,9 +944,9 @@ export function PromotionFormDialog({
                         <option value="SUBSCRIPTION">اشتراك باقة</option>
                         <option value="SERVICE">خدمة إضافية</option>
                         <option value="PRODUCT">منتج بار</option>
-                      </select>
+                      </SearchableSelect>
                       {item.kind === "SUBSCRIPTION" && (
-                        <select
+                        <SearchableSelect
                           value={item.planId || ""}
                           onChange={(e) => {
                             const pid = e.target.value || null;
@@ -960,7 +962,7 @@ export function PromotionFormDialog({
                               {p.name}
                             </option>
                           ))}
-                        </select>
+                        </SearchableSelect>
                       )}
                       <div className="flex items-center gap-1">
                         <input

@@ -161,6 +161,11 @@ enum SessionSource {
   CLASS_LINKED // a class-only subscription
 }
 
+enum RotationQueueKind {
+  FITNESS_PROFILE // new GYM member fitness-profile distribution queue
+  PT // private training (PT & Premium/Bundle Gym+PT) distribution queue
+}
+
 // ---------------------------------------------------------------------------
 // Tenant + people
 // ---------------------------------------------------------------------------
@@ -178,6 +183,7 @@ model Gym {
   defaultDueAfterPercent    Decimal? @db.Decimal(5, 2) // % of the subscription duration
   classEntryMode            ClassEntryMode @default(RECEPTION_STARTS)
   classCheckinEarlyMinutes  Int      @default(0) // SCHEDULED mode only
+  classCommissionPercent    Decimal  @default(50) @db.Decimal(5, 2) // 0..100 (% commission for class coaches)
   expiryNotifyDays          Int[]    @default([7, 3, 1])
   maxCoachBreaksPerDay      Int      @default(2)
   coachBreakDurationMinutes Int      @default(30)
@@ -202,6 +208,11 @@ model Gym {
   notifications     Notification[]
   auditLogs         AuditLog[]
   promotions        Promotion[]
+  workoutPlans      WorkoutPlan[]
+  nutritionPlans    NutritionPlan[]
+  workoutLogSessions WorkoutLogSession[]
+  bodyWeightLogs    BodyWeightLog[]
+  aiCoachingSessions AiCoachingSession[]
 }
 
 model Staff {
@@ -236,6 +247,9 @@ model Staff {
   fitnessAssignments FitnessProfileAssignment[]
   trainees          CoachTrainee[]
   coachSessions     CoachSession[]
+  workoutPlans      WorkoutPlan[]
+  nutritionPlans    NutritionPlan[]
+  aiCoachingSessions AiCoachingSession[]
 
   @@index([gymId, role])
 }
@@ -270,6 +284,11 @@ model Member {
   coachTrainees CoachTrainee[]
   sessionParticipations SessionParticipant[]
   invitedVisitors VisitorAttendance[]
+  workoutPlans    WorkoutPlan[]
+  nutritionPlans  NutritionPlan[]
+  workoutLogSessions WorkoutLogSession[]
+  bodyWeightLogs  BodyWeightLog[]
+  aiCoachingSessions AiCoachingSession[]
 
   @@unique([gymId, code])
   @@unique([gymId, phone])
@@ -345,8 +364,9 @@ model Plan {
   freePtSessions Int @default(0) // free PT sessions granted with the plan
 
   // Commission
-  commissionable    Boolean @default(false) // PT plans
-  commissionMilestones Int  @default(1) // payout checkpoints (3 months => 3)
+  commissionable       Boolean  @default(false) // PT plans
+  commissionBasePrice  Decimal? @db.Decimal(12, 2) // optional: PT commissionable slice for Bundle/Premium (Gym+PT) plans; null = full plan price
+  commissionMilestones Int      @default(1) // payout checkpoints (3 months => 3)
 
   // Optional linked class schedule for CLASS plans
   classScheduleId String?
@@ -474,6 +494,7 @@ model Invoice {
   gymId       String
   number      Int // per-gym running number (assigned in a transaction)
   memberId    String? // null = walk-in
+  visitorId   String? // optional walk-in / day-pass guest record
   status      InvoiceStatus @default(OPEN)
   subtotal    Decimal       @db.Decimal(12, 2)
   discount    Decimal       @default(0) @db.Decimal(12, 2)
@@ -489,6 +510,7 @@ model Invoice {
 
   gym       Gym           @relation(fields: [gymId], references: [id])
   member    Member?       @relation(fields: [memberId], references: [id])
+  visitor   Visitor?      @relation(fields: [visitorId], references: [id])
   createdBy Staff         @relation(fields: [createdById], references: [id])
   shift     Shift         @relation(fields: [shiftId], references: [id])
   items     InvoiceItem[]
@@ -498,6 +520,7 @@ model Invoice {
 
   @@unique([gymId, number])
   @@index([gymId, memberId])
+  @@index([gymId, visitorId])
   @@index([shiftId])
 }
 
@@ -512,15 +535,18 @@ model InvoiceItem {
   planId      String?
   serviceId   String?
   productId   String?
+  coachId     String? // optional coach for single PT / private session service items
 
-  invoice      Invoice       @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
-  service      Service?      @relation(fields: [serviceId], references: [id])
-  product      Product?      @relation(fields: [productId], references: [id])
-  subscription Subscription?
-  usage        ServiceUsage?
-  allocations  PaymentAllocation[]
+  invoice           Invoice           @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  service           Service?          @relation(fields: [serviceId], references: [id])
+  product           Product?          @relation(fields: [productId], references: [id])
+  subscription      Subscription?
+  usage             ServiceUsage?
+  allocations       PaymentAllocation[]
+  commissionEntries CommissionEntry[]
 
   @@index([invoiceId])
+  @@index([coachId])
 }
 
 model Payment {
@@ -622,7 +648,8 @@ model Subscription {
   dueAfterDays       Int?
   dueAfterPercent    Decimal? @db.Decimal(5, 2)
 
-  commissionMilestones Int @default(1)
+  commissionBasePrice  Decimal? @db.Decimal(12, 2) // snapshot of PT commissionable slice at sale time (null = full price)
+  commissionMilestones Int      @default(1)
 
   maxInvitations  Int @default(0)
   usedInvitations Int @default(0)
@@ -776,16 +803,19 @@ model AccessLog {
   id             String   @id @default(uuid())
   gymId          String
   memberId       String?
+  visitorId      String?
   subscriptionId String?
   allowed        Boolean
   reason         String // AccessReason code
   scannedAt      DateTime @default(now())
   scannedById    String?
 
-  member Member? @relation(fields: [memberId], references: [id])
+  member  Member?  @relation(fields: [memberId], references: [id])
+  visitor Visitor? @relation(fields: [visitorId], references: [id])
 
   @@index([gymId, scannedAt])
   @@index([memberId, scannedAt])
+  @@index([visitorId, scannedAt])
 }
 
 // ---------------------------------------------------------------------------
@@ -860,12 +890,13 @@ model CommissionTier {
   @@unique([gymId, coachId, minRevenue])
 }
 
-// One row per (subscription, milestone, coach). A transfer in the middle of a
-// milestone creates two rows whose shareBps add up to 10000.
+// One row per (subscription, milestone, coach), OR per single PT service invoice item.
+// A transfer in the middle of a milestone creates two rows whose shareBps add up to 10000.
 model CommissionEntry {
   id             String                @id @default(uuid())
   gymId          String
-  subscriptionId String
+  subscriptionId String?
+  invoiceItemId  String? // set for single PT session service items (subscriptionId = null)
   coachId        String
   milestoneIndex Int // 1-based
   periodStart    DateTime
@@ -879,12 +910,14 @@ model CommissionEntry {
   payrollRunId   String?
   createdAt      DateTime              @default(now())
 
-  subscription Subscription @relation(fields: [subscriptionId], references: [id])
-  coach        Staff        @relation(fields: [coachId], references: [id])
-  payrollRun   PayrollRun?  @relation(fields: [payrollRunId], references: [id])
+  subscription Subscription? @relation(fields: [subscriptionId], references: [id])
+  invoiceItem  InvoiceItem?  @relation(fields: [invoiceItemId], references: [id])
+  coach        Staff         @relation(fields: [coachId], references: [id])
+  payrollRun   PayrollRun?   @relation(fields: [payrollRunId], references: [id])
 
   @@unique([subscriptionId, milestoneIndex, coachId])
   @@index([coachId, status, dueDate])
+  @@index([invoiceItemId])
 }
 
 model PayrollRun {
@@ -1013,17 +1046,19 @@ model CoachBreak {
   @@index([coachId, requestedAt])
 }
 
-// Round-robin order for assigning new members. Lowest position = next.
+// Round-robin order for assigning coaches. Lowest position = next.
+// Separate independent queues per RotationQueueKind (FITNESS_PROFILE vs PT).
 model CoachRotationQueue {
-  id       String @id @default(uuid())
-  gymId    String
-  coachId  String
-  position Int
+  id        String            @id @default(uuid())
+  gymId     String
+  coachId   String
+  queueKind RotationQueueKind @default(FITNESS_PROFILE)
+  position  Int
 
   coach Staff @relation(fields: [coachId], references: [id])
 
-  @@unique([gymId, coachId])
-  @@index([gymId, position])
+  @@unique([gymId, coachId, queueKind])
+  @@index([gymId, queueKind, position])
 }
 
 // Created automatically on the member's FIRST subscription.
@@ -1131,29 +1166,292 @@ model SessionParticipant {
 }
 
 model Visitor {
-  id        String   @id @default(uuid())
-  gymId     String
-  name      String
-  phone     String
-  notes     String?
-  createdAt DateTime @default(now())
+  id         String   @id @default(uuid())
+  gymId      String
+  name       String
+  phone      String
+  nationalId String?
+  notes      String?
+  createdAt  DateTime @default(now())
 
   attendances VisitorAttendance[]
+  accessLogs  AccessLog[]
+  invoices    Invoice[]
 
   @@unique([gymId, phone])
+  @@index([gymId, nationalId])
 }
 
 model VisitorAttendance {
   id                String   @id @default(uuid())
   gymId             String
   visitorId         String
-  invitedByMemberId String
+  invitedByMemberId String? // null = paid single session / day pass
   subscriptionId    String? // the subscription whose invitation quota was used
+  invoiceId         String? // linked invoice for paid single session / day pass
   checkInAt         DateTime @default(now())
 
   visitor      Visitor       @relation(fields: [visitorId], references: [id])
-  invitedBy    Member        @relation(fields: [invitedByMemberId], references: [id])
+  invitedBy    Member?       @relation(fields: [invitedByMemberId], references: [id])
   subscription Subscription? @relation(fields: [subscriptionId], references: [id])
 
   @@index([visitorId])
+  @@index([invoiceId])
+}
+
+// ---------------------------------------------------------------------------
+// AI-Powered Workout Plans, Nutrition Plans, Workout Logging & Body Weight
+// ---------------------------------------------------------------------------
+
+enum TrainingGoal {
+  CUT
+  BULK
+  MAINTENANCE
+  STRENGTH
+  BODY_RECOMP
+}
+
+enum FitnessLevel {
+  BEGINNER
+  INTERMEDIATE
+  ADVANCED
+}
+
+enum NasmPhase {
+  STABILIZATION
+  STRENGTH_ENDURANCE
+  HYPERTROPHY
+  MAX_STRENGTH
+  POWER
+  LOW_VOLUME_HIGH_INTENSITY
+}
+
+model WorkoutPlan {
+  id           String       @id @default(uuid())
+  gymId        String
+  coachId      String
+  memberId     String?
+  name         String
+  goal         TrainingGoal @default(BULK)
+  weeks        Int          @default(4)
+  splitName    String?
+  phase        NasmPhase?
+  fitnessLevel FitnessLevel?
+  workoutPlace String?      @default("gym") // gym | home
+  notes        String?
+  isActive     Boolean      @default(true)
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  gym    Gym          @relation(fields: [gymId], references: [id])
+  coach  Staff        @relation(fields: [coachId], references: [id])
+  member Member?      @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  days   WorkoutDay[]
+
+  @@index([gymId, memberId, isActive])
+  @@index([gymId, coachId])
+}
+
+model WorkoutDay {
+  id            String   @id @default(uuid())
+  planId        String
+  name          String // Push / Pull / Legs / Upper / Lower / Full Body
+  dayIndex      Int
+  targetMuscles String[] @default([])
+
+  plan      WorkoutPlan          @relation(fields: [planId], references: [id], onDelete: Cascade)
+  exercises WorkoutDayExercise[]
+  sessions  WorkoutLogSession[]
+
+  @@unique([planId, dayIndex])
+}
+
+model WorkoutDayExercise {
+  id               String   @id @default(uuid())
+  workoutDayId     String
+  orderIndex       Int
+  exerciseName     String
+  exerciseNameAr   String?
+  targetMuscle     String?
+  secondaryMuscles String[] @default([])
+  equipment        String?
+  sets             Int      @default(3)
+  repsMin          Int      @default(8)
+  repsMax          Int      @default(12)
+  restSeconds      Int      @default(90)
+  tempo            String?
+  rirTarget        String?
+  instructions     String[] @default([])
+  alternatives     Json? // Array<{ name, nameAr?, equipment?, notes? }>
+  notes            String?
+
+  workoutDay   WorkoutDay           @relation(fields: [workoutDayId], references: [id], onDelete: Cascade)
+  logExercises WorkoutLogExercise[]
+
+  @@unique([workoutDayId, orderIndex])
+  @@index([workoutDayId])
+}
+
+model NutritionPlan {
+  id            String       @id @default(uuid())
+  gymId         String
+  coachId       String
+  memberId      String?
+  name          String
+  goal          TrainingGoal @default(MAINTENANCE)
+  weeks         Int          @default(4)
+  dietType      String?      @default("balanced") // balanced | high_protein | low_carb | keto | carb_cycling
+  dailyCalories Int          @default(2000)
+  dailyProtein  Int          @default(150)
+  dailyCarbs    Int          @default(200)
+  dailyFat      Int          @default(65)
+  notes         String?
+  isActive      Boolean      @default(true)
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  gym    Gym            @relation(fields: [gymId], references: [id])
+  coach  Staff          @relation(fields: [coachId], references: [id])
+  member Member?        @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  days   NutritionDay[]
+
+  @@index([gymId, memberId, isActive])
+  @@index([gymId, coachId])
+}
+
+model NutritionDay {
+  id       String @id @default(uuid())
+  planId   String
+  name     String // Day 1 / High Carb / Training Day / Rest Day
+  dayIndex Int
+  dayType  String @default("moderate") // high | moderate | low
+
+  plan  NutritionPlan   @relation(fields: [planId], references: [id], onDelete: Cascade)
+  meals NutritionMeal[]
+
+  @@unique([planId, dayIndex])
+}
+
+model NutritionMeal {
+  id             String  @id @default(uuid())
+  nutritionDayId String
+  name           String // Breakfast / Lunch / Pre-Workout / Post-Workout / Dinner / Snack
+  orderIndex     Int
+  time           String? // e.g. "08:00"
+
+  nutritionDay NutritionDay       @relation(fields: [nutritionDayId], references: [id], onDelete: Cascade)
+  foods        NutritionDayFood[]
+
+  @@unique([nutritionDayId, orderIndex])
+  @@index([nutritionDayId])
+}
+
+model NutritionDayFood {
+  id           String @id @default(uuid())
+  mealId       String
+  orderIndex   Int
+  foodName     String
+  foodNameAr   String?
+  quantity     Float  @default(100)
+  unit         String @default("g")
+  calories     Float  @default(0)
+  protein      Float  @default(0)
+  carbs        Float  @default(0)
+  fat          Float  @default(0)
+  alternatives Json? // Array<{ name, nameAr?, quantity, unit, calories?, protein?, carbs?, fat? }>
+  notes        String?
+
+  meal NutritionMeal @relation(fields: [mealId], references: [id], onDelete: Cascade)
+
+  @@unique([mealId, orderIndex])
+  @@index([mealId])
+}
+
+model WorkoutLogSession {
+  id            String    @id @default(uuid())
+  gymId         String
+  memberId      String
+  workoutDayId  String?
+  dayName       String
+  startedAt     DateTime  @default(now())
+  finishedAt    DateTime?
+  totalDuration Int? // seconds
+  totalVolume   Float     @default(0)
+  notes         String?
+  createdAt     DateTime  @default(now())
+
+  gym        Gym                  @relation(fields: [gymId], references: [id])
+  member     Member               @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  workoutDay WorkoutDay?          @relation(fields: [workoutDayId], references: [id], onDelete: SetNull)
+  exercises  WorkoutLogExercise[]
+
+  @@index([gymId, memberId, startedAt])
+  @@index([workoutDayId])
+}
+
+model WorkoutLogExercise {
+  id                   String  @id @default(uuid())
+  sessionId            String
+  workoutDayExerciseId String?
+  exerciseName         String
+  orderIndex           Int
+  notes                String?
+
+  session            WorkoutLogSession   @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  workoutDayExercise WorkoutDayExercise? @relation(fields: [workoutDayExerciseId], references: [id], onDelete: SetNull)
+  sets               WorkoutLogSet[]
+
+  @@index([sessionId])
+  @@index([workoutDayExerciseId])
+}
+
+model WorkoutLogSet {
+  id                   String   @id @default(uuid())
+  workoutLogExerciseId String
+  setNumber            Int
+  reps                 Int
+  weight               Float
+  rir                  Float?
+  restAfter            Int? // seconds
+  createdAt            DateTime @default(now())
+
+  workoutLogExercise WorkoutLogExercise @relation(fields: [workoutLogExerciseId], references: [id], onDelete: Cascade)
+
+  @@index([workoutLogExerciseId])
+}
+
+model BodyWeightLog {
+  id       String   @id @default(uuid())
+  gymId    String
+  memberId String
+  weight   Float
+  smm      Float? // Skeletal Muscle Mass (kg)
+  pbf      Float? // Percent Body Fat (%)
+  notes    String?
+  loggedAt DateTime @default(now())
+
+  gym    Gym    @relation(fields: [gymId], references: [id])
+  member Member @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@index([gymId, memberId, loggedAt])
+}
+
+model AiCoachingSession {
+  id            String   @id @default(uuid())
+  gymId         String
+  coachId       String
+  memberId      String?
+  mode          String   @default("WORKOUT") // WORKOUT | NUTRITION | BOTH
+  title         String?
+  messages      Json // Array<{ role, content, questions?, workoutPlan?, nutritionPlan?, timestamp }>
+  lastDraftPlan Json?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  gym    Gym     @relation(fields: [gymId], references: [id])
+  coach  Staff   @relation(fields: [coachId], references: [id])
+  member Member? @relation(fields: [memberId], references: [id], onDelete: SetNull)
+
+  @@index([gymId, coachId, updatedAt])
+  @@index([gymId, memberId])
 }

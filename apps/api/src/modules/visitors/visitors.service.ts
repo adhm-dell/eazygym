@@ -20,41 +20,50 @@ export class VisitorsService {
   ) {}
 
   async searchVisitors(gymId: string, query?: string) {
+    const q = query?.trim();
     return this.prisma.visitor.findMany({
       where: {
         gymId,
-        ...(query
+        ...(q
           ? {
               OR: [
-                { name: { contains: query, mode: "insensitive" } },
-                { phone: { contains: query } },
+                { name: { contains: q, mode: "insensitive" } },
+                { phone: { contains: q } },
+                { nationalId: { contains: q } },
               ],
             }
           : {}),
       },
+      include: {
+        _count: {
+          select: { attendances: true },
+        },
+      },
       orderBy: { createdAt: "desc" },
-      take: 50,
+      take: 30,
     });
   }
 
   async createVisitor(gymId: string, actorId: string, dto: CreateVisitorDto) {
+    const phone = dto.phone.trim();
     const existing = await this.prisma.visitor.findFirst({
-      where: { gymId, phone: dto.phone },
+      where: { gymId, phone },
     });
 
     if (existing) {
       throw new ConflictException({
         statusCode: 409,
         code: "PHONE_ALREADY_EXISTS",
-        message: `Visitor with phone ${dto.phone} already exists`,
+        message: `Visitor with phone ${phone} already exists`,
       });
     }
 
     const visitor = await this.prisma.visitor.create({
       data: {
         gymId,
-        name: dto.name,
-        phone: dto.phone,
+        name: dto.name.trim(),
+        phone,
+        nationalId: dto.nationalId?.trim() || null,
         notes: dto.notes || null,
       },
     });
@@ -114,6 +123,7 @@ export class VisitorsService {
               gymId,
               name: dto.newVisitor.name.trim(),
               phone: trimmedPhone,
+              nationalId: dto.newVisitor.nationalId?.trim() || null,
               notes: dto.newVisitor.notes?.trim() || null,
             },
           });
@@ -122,6 +132,7 @@ export class VisitorsService {
             where: { id: v.id },
             data: {
               name: dto.newVisitor.name.trim() || v.name,
+              nationalId: dto.newVisitor.nationalId?.trim() || v.nationalId,
               notes: dto.newVisitor.notes?.trim() || v.notes,
             },
           });

@@ -25,6 +25,16 @@ export class PlansService {
     if (dto.price !== undefined && dto.price < 0) {
       errors.push("price");
     }
+    if (
+      dto.commissionBasePrice !== undefined &&
+      dto.commissionBasePrice !== null
+    ) {
+      if (dto.commissionBasePrice < 0) {
+        errors.push("commissionBasePrice");
+      } else if (dto.price !== undefined && dto.commissionBasePrice > dto.price) {
+        errors.push("commissionBasePrice");
+      }
+    }
 
     if (kind === "PT") {
       const duration = dto.durationDays || 30;
@@ -121,6 +131,10 @@ export class PlansService {
       maxInvitations: p.maxInvitations,
       freePtSessions: p.freePtSessions,
       commissionable: p.commissionable,
+      commissionBasePrice:
+        p.commissionBasePrice !== null && p.commissionBasePrice !== undefined
+          ? decimalToPiasters(p.commissionBasePrice)
+          : null,
       commissionMilestones: p.commissionMilestones,
       isActive: p.isActive,
       activeSubscribersCount: (p as any)._count?.subscriptions ?? 0,
@@ -175,6 +189,10 @@ export class PlansService {
       maxInvitations: plan.maxInvitations,
       freePtSessions: plan.freePtSessions,
       commissionable: plan.commissionable,
+      commissionBasePrice:
+        plan.commissionBasePrice !== null && plan.commissionBasePrice !== undefined
+          ? decimalToPiasters(plan.commissionBasePrice)
+          : null,
       commissionMilestones: plan.commissionMilestones,
       isActive: plan.isActive,
       includedServices: plan.includedServices.map((is) => ({
@@ -219,6 +237,10 @@ export class PlansService {
         maxInvitations: dto.maxInvitations ?? 0,
         freePtSessions: dto.freePtSessions ?? 0,
         commissionable,
+        commissionBasePrice:
+          dto.commissionBasePrice !== undefined && dto.commissionBasePrice !== null
+            ? piastersToDecimal(dto.commissionBasePrice)
+            : null,
         commissionMilestones: dto.commissionMilestones ?? 1,
         isActive: dto.isActive !== undefined ? dto.isActive : true,
         includedServices:
@@ -276,6 +298,12 @@ export class PlansService {
     if (dto.maxInvitations !== undefined) data.maxInvitations = dto.maxInvitations;
     if (dto.freePtSessions !== undefined) data.freePtSessions = dto.freePtSessions;
     if (dto.commissionable !== undefined) data.commissionable = dto.commissionable;
+    if (dto.commissionBasePrice !== undefined) {
+      data.commissionBasePrice =
+        dto.commissionBasePrice !== null
+          ? piastersToDecimal(dto.commissionBasePrice)
+          : null;
+    }
     if (dto.commissionMilestones !== undefined) data.commissionMilestones = dto.commissionMilestones;
     if (dto.isActive !== undefined) data.isActive = dto.isActive;
 

@@ -7,6 +7,7 @@ import {
   Badge,
   Input,
   useToast,
+  SearchableSelect,
 } from "@gym/ui";
 import {
   Layers,
@@ -108,7 +109,7 @@ export function QuickSubscribeDialog({
     return () => clearTimeout(timer);
   }, [memberSearchQuery]);
 
-  const [activeCategory, setActiveCategory] = useState<"ALL" | "GYM" | "PT" | "CLASS">("ALL");
+  const [activeCategory, setActiveCategory] = useState<"ALL" | "GYM" | "PREMIUM" | "PT" | "CLASS">("ALL");
   const [selectedPlanId, setSelectedPlanId] = useState<string>("");
   const [startDate, setStartDate] = useState<string>(new Date().toISOString().slice(0, 10));
   const [selectedCoachId, setSelectedCoachId] = useState<string>("");
@@ -211,17 +212,25 @@ export function QuickSubscribeDialog({
     }
   }, [isOpen, selectedPlan?.kind, activeMember?.id]);
 
-  // Pre-select linked class slot if plan has one
+  // Pre-select linked class slot if plan has one (or first available schedule)
   useEffect(() => {
-    if (selectedPlan && selectedPlan.kind === "CLASS" && selectedPlan.classScheduleId) {
-      setSelectedClassSlotId(selectedPlan.classScheduleId);
+    if (selectedPlan && selectedPlan.kind === "CLASS") {
+      if (selectedPlan.classScheduleId && classSchedules.some((cs) => cs.id === selectedPlan.classScheduleId)) {
+        setSelectedClassSlotId(selectedPlan.classScheduleId);
+      } else if (!selectedClassSlotId && classSchedules[0]?.id) {
+        setSelectedClassSlotId(classSchedules[0].id);
+      }
     }
-  }, [selectedPlanId, plans]);
+  }, [selectedPlanId, plans, classSchedules]);
 
   if (!isOpen) return null;
 
+  const isPremiumPlan = (p: Plan) => p.kind === "PT" && Boolean(p.grantsFloorAccess);
+
   const filteredPlans = plans.filter((p) => {
     if (activeCategory === "ALL") return true;
+    if (activeCategory === "PREMIUM") return isPremiumPlan(p);
+    if (activeCategory === "PT") return p.kind === "PT" && !p.grantsFloorAccess;
     return p.kind === activeCategory;
   });
 
@@ -252,7 +261,7 @@ export function QuickSubscribeDialog({
     setter(egp);
   };
 
-  const executeSubscriptionCheckout = async () => {
+  const executeSubscriptionCheckout = async (opts?: { skipFitnessRotation?: boolean }) => {
     if (!activeMember) throw new Error("يرجى اختيار العضو أولاً");
     if (!selectedPlan) throw new Error("يرجى اختيار باقة اشتراك");
 
@@ -330,7 +339,15 @@ export function QuickSubscribeDialog({
           subscription: {
             startDate: startDate ? new Date(startDate).toISOString() : new Date().toISOString(),
             coachId: selectedPlan.kind === "PT" ? (selectedCoachId || "AUTO") : undefined,
-            classSlotIds: selectedClassSlotId ? [selectedClassSlotId] : undefined,
+            classSlotIds:
+              selectedPlan.kind === "CLASS"
+                ? selectedPlan.classScheduleId
+                  ? [selectedPlan.classScheduleId]
+                  : selectedClassSlotId
+                  ? [selectedClassSlotId]
+                  : undefined
+                : undefined,
+            skipFitnessRotation: opts?.skipFitnessRotation,
           },
         },
       ],
@@ -370,7 +387,7 @@ export function QuickSubscribeDialog({
       return;
     }
 
-    if (selectedPlan.kind === "CLASS" && !selectedClassSlotId && classSchedules.length > 0) {
+    if (selectedPlan.kind === "CLASS" && !selectedPlan.classScheduleId && !selectedClassSlotId && classSchedules.length > 0) {
       setError("يرجى اختيار جدول الحصة");
       return;
     }
@@ -463,8 +480,10 @@ export function QuickSubscribeDialog({
       notes: finalNotes,
     });
 
-    // 2. Execute subscription checkout
-    await executeSubscriptionCheckout();
+    // 2. Execute subscription checkout (skip auto-rotation when MANUAL override is chosen so no coach loses a turn!)
+    await executeSubscriptionCheckout({
+      skipFitnessRotation: intakeData.assignmentMode === "MANUAL" && Boolean(intakeData.manualCoachId),
+    });
 
     // 3. If Manual Override chosen, assign coach
     if (intakeData.assignmentMode === "MANUAL" && intakeData.manualCoachId) {
@@ -596,10 +615,11 @@ export function QuickSubscribeDialog({
         </div>
 
         {/* Categories Filter */}
-        <div className="flex items-center gap-1.5 p-1 bg-[#F2F4F1] rounded-xl text-xs font-bold border border-[#E1E5DF]">
+        <div className="flex flex-wrap items-center gap-1.5 p-1 bg-[#F2F4F1] rounded-xl text-xs font-bold border border-[#E1E5DF]">
           {[
             { id: "ALL", label: "الكل" },
             { id: "GYM", label: "جيم" },
+            { id: "PREMIUM", label: "بريميوم" },
             { id: "PT", label: "برايفت (PT)" },
             { id: "CLASS", label: "حصص" },
           ].map((cat) => (
@@ -607,9 +627,11 @@ export function QuickSubscribeDialog({
               key={cat.id}
               type="button"
               onClick={() => setActiveCategory(cat.id as any)}
-              className={`flex-1 py-1.5 rounded-lg transition-all cursor-pointer ${
+              className={`flex-1 min-w-[70px] py-1.5 px-2 rounded-lg transition-all cursor-pointer ${
                 activeCategory === cat.id
-                  ? "bg-white text-[#14181F] shadow-sm font-black"
+                  ? cat.id === "PREMIUM"
+                    ? "bg-amber-100 text-amber-950 shadow-sm font-black"
+                    : "bg-white text-[#14181F] shadow-sm font-black"
                   : "text-[#5B6470] hover:text-[#14181F]"
               }`}
             >
@@ -654,9 +676,15 @@ export function QuickSubscribeDialog({
                             : ""}
                         </span>
                       </div>
-                      <Badge variant={plan.kind === "PT" ? "g" : plan.kind === "CLASS" ? "w" : "default"}>
-                        {plan.kind}
-                      </Badge>
+                      {isPremiumPlan(plan) ? (
+                        <span className="px-2 py-0.5 rounded-full text-[11px] font-black bg-amber-100 text-amber-900 shrink-0">
+                          بريميوم
+                        </span>
+                      ) : (
+                        <Badge variant={plan.kind === "PT" ? "g" : plan.kind === "CLASS" ? "w" : "default"}>
+                          {plan.kind}
+                        </Badge>
+                      )}
                     </div>
 
                     <div className="flex items-center justify-between pt-1 border-t border-[#E1E5DF]/60">
@@ -709,7 +737,7 @@ export function QuickSubscribeDialog({
                     </span>
                   </div>
 
-                  <select
+                  <SearchableSelect
                     value={selectedCoachId}
                     onChange={(e) => setSelectedCoachId(e.target.value)}
                     className="w-full bg-white border border-[#14181F] rounded-xl px-3 py-2 text-xs font-bold"
@@ -726,7 +754,7 @@ export function QuickSubscribeDialog({
                         الكابتن: {c.name} {suggestedPtCoach?.id === c.id ? "⭐ (المستحق في الدور)" : ""}
                       </option>
                     ))}
-                  </select>
+                  </SearchableSelect>
 
                   {selectedCoachId && (
                     <p className="text-[10px] text-[#5B6470] pt-1">
@@ -777,26 +805,58 @@ export function QuickSubscribeDialog({
                 </div>
               )}
 
-              {/* Class Schedule Selector */}
-              {selectedPlan.kind === "CLASS" && (
-                <div>
-                  <label className="text-[11px] font-bold text-[#5B6470] block mb-1">
-                    جدول الحصة
-                  </label>
-                  <select
-                    value={selectedClassSlotId}
-                    onChange={(e) => setSelectedClassSlotId(e.target.value)}
-                    className="w-full bg-[#F2F4F1] border border-[#E1E5DF] rounded-xl px-3 py-2 text-xs font-bold"
-                  >
-                    <option value="">اختر الحصة المجدولة اليوم</option>
-                    {classSchedules.map((cs) => (
-                      <option key={cs.id} value={cs.id}>
-                        {cs.name} ({cs.effectiveStartTime}) - {cs.coachName}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
+              {/* Class Schedule Info (locked if plan already bound to a class) or Selector (if generic class plan) */}
+              {selectedPlan.kind === "CLASS" && (() => {
+                const effectiveSlotId = selectedPlan.classScheduleId || selectedClassSlotId;
+                const selectedCls = classSchedules.find((cs) => cs.id === effectiveSlotId);
+                if (selectedPlan.classScheduleId) {
+                  return (
+                    <div className="space-y-1.5">
+                      <label className="text-[11px] font-bold text-[#5B6470] block">
+                        الكلاس والكابتن المرتبطان بالباقة
+                      </label>
+                      <div className="p-2.5 bg-amber-50/70 border border-amber-200 rounded-xl text-xs space-y-1">
+                        <div className="font-bold text-[#14181F]">
+                          {selectedCls?.name || (selectedPlan as any).classScheduleName || selectedPlan.name}
+                          {selectedCls && (selectedCls as any).dayName
+                            ? ` (${(selectedCls as any).dayName} ${selectedCls.effectiveStartTime || ""})`
+                            : ""}
+                        </div>
+                        {selectedCls && (
+                          <div className="text-[11px] text-amber-900">
+                            الكابتن المسؤول: <b>كابتن {selectedCls.coachName}</b> · تُحسب عمولة الكلاس له تلقائياً.
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div className="space-y-1.5">
+                    <label className="text-[11px] font-bold text-[#14181F] block">
+                      الكلاس المجدول (يربط العضو بالكلاس والكابتن)
+                    </label>
+                    <SearchableSelect
+                      value={selectedClassSlotId}
+                      onChange={(e) => setSelectedClassSlotId(e.target.value)}
+                      className="w-full bg-[#F2F4F1] border border-[#14181F] rounded-xl px-3 py-2 text-xs font-bold"
+                    >
+                      <option value="">اختر الكلاس المجدول</option>
+                      {classSchedules.map((cs) => (
+                        <option key={cs.id} value={cs.id}>
+                          {cs.name} {(cs as any).dayName ? `(${(cs as any).dayName} ${cs.effectiveStartTime || ""})` : cs.effectiveStartTime ? `(${cs.effectiveStartTime})` : ""} · كابتن {cs.coachName}
+                        </option>
+                      ))}
+                    </SearchableSelect>
+                    {selectedCls && (
+                      <p className="text-[10px] font-semibold text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                        الكابتن المسؤول: <b>كابتن {selectedCls.coachName}</b> · سيتم ربط العضو بالكلاس واحتساب عمولة الكلاس للكابتن تلقائياً.
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Payment Method & Amount Options */}

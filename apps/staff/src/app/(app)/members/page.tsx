@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchableSelect } from "@gym/ui";
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import Link from "next/link";
 import {
@@ -14,10 +15,12 @@ import {
   Phone,
   CheckCircle2,
   Clock,
+  Edit3,
 } from "lucide-react";
 import { formatMoney } from "../../../lib/money";
 import { membersApi } from "../../../features/members/api";
 import { CreateMemberDialog } from "../../../features/members/components/create-member-dialog";
+import { EditMemberDialog } from "../../../features/members/components/edit-member-dialog";
 import { BlockMemberDialog } from "../../../features/members/components/block-member-dialog";
 import { FreezeDialog } from "../../../features/members/components/freeze-dialog";
 import { UnfreezeDialog } from "../../../features/members/components/unfreeze-dialog";
@@ -45,6 +48,7 @@ export default function MembersListPage() {
 
   // Modal states
   const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [selectedMemberForEdit, setSelectedMemberForEdit] = useState<Member | null>(null);
   const [selectedMemberForBlock, setSelectedMemberForBlock] = useState<Member | null>(null);
   const [selectedSubForFreeze, setSelectedSubForFreeze] = useState<{ sub: Subscription; member: Member } | null>(null);
   const [selectedSubForUnfreeze, setSelectedSubForUnfreeze] = useState<{ sub: Subscription; member: Member } | null>(null);
@@ -338,7 +342,7 @@ export default function MembersListPage() {
           </div>
 
           {/* Plan Kind Filter */}
-          <select
+          <SearchableSelect
             value={planKindFilter}
             onChange={(e) => setPlanKindFilter(e.target.value)}
             className="px-3.5 py-2.5 rounded-xl border border-gray-200 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#C6F24E] focus:border-black bg-white"
@@ -347,10 +351,10 @@ export default function MembersListPage() {
             <option value="GYM">جيم (Floor Access)</option>
             <option value="PT">تدريب خاص (PT)</option>
             <option value="CLASS">حصص جماعية (Classes)</option>
-          </select>
+          </SearchableSelect>
 
           {/* Coach Filter */}
-          <select
+          <SearchableSelect
             value={coachFilter}
             onChange={(e) => setCoachFilter(e.target.value)}
             className="px-3.5 py-2.5 rounded-xl border border-gray-200 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#C6F24E] focus:border-black bg-white"
@@ -361,10 +365,10 @@ export default function MembersListPage() {
                 {c.name}
               </option>
             ))}
-          </select>
+          </SearchableSelect>
 
           {/* Expiring In Days Filter */}
-          <select
+          <SearchableSelect
             value={onlyExpiredUnrenewed || statusFilter === "EXPIRED" ? "EXPIRED" : expiringInDays}
             onChange={(e) => {
               const val = e.target.value;
@@ -385,7 +389,7 @@ export default function MembersListPage() {
             <option value="7">ينتهي خلال 7 أيام</option>
             <option value="14">ينتهي خلال 14 يوم</option>
             <option value="30">ينتهي خلال 30 يوم</option>
-          </select>
+          </SearchableSelect>
 
           {/* Quick Filter: منتهية لم تُجدد */}
           <button
@@ -663,6 +667,15 @@ export default function MembersListPage() {
                             عرض الملف
                           </Link>
 
+                          <button
+                            type="button"
+                            onClick={() => setSelectedMemberForEdit(member)}
+                            className="p-1.5 rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-100 transition-colors cursor-pointer"
+                            title="تعديل بيانات العضو والباركود"
+                          >
+                            <Edit3 className="h-4 w-4" />
+                          </button>
+
                           <Link
                             href={`/pos?memberId=${member.id}`}
                             className="p-1.5 rounded-lg border border-gray-200 text-gray-700 hover:bg-[#C6F24E]/30 transition-colors"
@@ -719,6 +732,19 @@ export default function MembersListPage() {
           loadOverviewStats();
         }}
       />
+
+      {selectedMemberForEdit && (
+        <EditMemberDialog
+          member={selectedMemberForEdit}
+          isOpen={true}
+          onClose={() => setSelectedMemberForEdit(null)}
+          onSuccess={() => {
+            fetchMembers();
+            loadOverviewStats();
+            setSelectedMemberForEdit(null);
+          }}
+        />
+      )}
 
       {selectedMemberForBlock && (
         <BlockMemberDialog

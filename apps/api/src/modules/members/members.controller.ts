@@ -48,7 +48,8 @@ export class MembersController {
     @Query("blocked") blocked?: string,
     @Query("expiredUnrenewed") expiredUnrenewed?: string,
     @Query("page") page?: string,
-    @Query("limit") limit?: string
+    @Query("limit") limit?: string,
+    @Query("compact") compact?: string
   ) {
     return this.membersService.list({
       gymId: req.gymId,
@@ -64,6 +65,7 @@ export class MembersController {
       expiredUnrenewed: expiredUnrenewed === "true",
       page: page ? parseInt(page, 10) : 1,
       limit: limit ? parseInt(limit, 10) : 20,
+      compact: compact === "true",
     });
   }
 

@@ -138,8 +138,10 @@ export const scanApi = {
         id: string;
         name: string;
         phone: string;
+        nationalId?: string | null;
         notes: string | null;
         createdAt: string;
+        _count?: { attendances: number };
       }>
     >(`/visitors${query ? `?${query}` : ""}`);
   },

@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchableSelect } from "@gym/ui";
 import React, { useState, useEffect, useMemo } from "react";
 import {
   RotateCcw,
@@ -408,7 +409,7 @@ export function QuickRenewDialog({
                 </button>
               </div>
 
-              <select
+              <SearchableSelect
                 value={selectedPlanId}
                 onChange={(e) => handlePlanChange(e.target.value)}
                 className="w-full text-xs font-bold p-3 border border-[#14181F] rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-[#C6F24E] shadow-xs cursor-pointer"
@@ -435,7 +436,7 @@ export function QuickRenewDialog({
                     {subscription.plan?.name || "الباقة الحالية"} - {formatMoney(subscription.price)}
                   </option>
                 )}
-              </select>
+              </SearchableSelect>
             </div>
 
             {/* Coach selection for PT subscriptions */}
@@ -444,7 +445,7 @@ export function QuickRenewDialog({
                 <label className="block text-xs font-bold text-[#14181F] mb-1.5">
                   المدرب المعين للتدريب الخاص:
                 </label>
-                <select
+                <SearchableSelect
                   value={selectedCoachId}
                   onChange={(e) => setSelectedCoachId(e.target.value)}
                   className="w-full text-xs font-bold p-2.5 border border-[#14181F] rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-[#C6F24E]"
@@ -455,7 +456,7 @@ export function QuickRenewDialog({
                       كابتن {c.name}
                     </option>
                   ))}
-                </select>
+                </SearchableSelect>
               </div>
             )}
 

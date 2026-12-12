@@ -45,10 +45,13 @@ export interface CoachBreakItem {
 export interface CoachQueueItem {
   id: string;
   coachId: string;
+  queueKind?: "FITNESS_PROFILE" | "PT";
   position: number;
   onShift?: boolean;
   onBreak?: boolean;
   activeTraineesCount?: number;
+  fitnessRotationCount?: number;
+  ptRotationCount?: number;
   coach: {
     id: string;
     name: string;
@@ -183,8 +186,8 @@ export const coachOpsApi = {
   },
 
   // Rotation & Assignments
-  getRotationQueue: () => {
-    return http.get<CoachQueueItem[]>("/coach-rotation-queue");
+  getRotationQueue: (queueKind: "FITNESS_PROFILE" | "PT" = "FITNESS_PROFILE") => {
+    return http.get<CoachQueueItem[]>(`/coach-rotation-queue?queueKind=${queueKind}`);
   },
 
   suggestPtCoach: (memberId?: string) => {

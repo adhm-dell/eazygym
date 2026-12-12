@@ -27,12 +27,16 @@ import {
   X,
   Loader2,
   Lock,
+  Phone,
+  IdCard,
+  Ticket,
 } from "lucide-react";
 import {
   useToast,
   Button,
   Dialog,
   Badge,
+  SearchableSelect,
 } from "@gym/ui";
 import { useTranslation } from "@gym/i18n";
 import {
@@ -50,6 +54,7 @@ import {
   type Minor,
 } from "@gym/domain";
 import { sellApi } from "../../../features/sell/api";
+import { scanApi } from "../../../features/scan/api";
 import { coachOpsApi } from "../../../features/coach-ops/api";
 import { CreateMemberDialog } from "../../../features/members/components/create-member-dialog";
 import { CashVoucherDialog } from "../../../features/shift/components/cash-voucher-dialog";
@@ -112,12 +117,32 @@ export default function PosSellPage() {
 
   // Active view & filters
   const [activeTab, setActiveTab] = useState<"plans" | "services" | "products">("plans");
+  const [planKindFilter, setPlanKindFilter] = useState<"ALL" | "GYM" | "PREMIUM" | "PT" | "CLASS">("ALL");
   const [catalogSearch, setCatalogSearch] = useState("");
 
   // Customer selection
   const [selectedMember, setSelectedMember] = useState<Member | null>(null);
   const [memberWallet, setMemberWallet] = useState<Wallet | null>(null);
   const [isWalkIn, setIsWalkIn] = useState(false);
+
+  // Walk-in / Single-session guest details (Name + Phone + National ID + Auto Check-in)
+  const [walkInVisitorId, setWalkInVisitorId] = useState<string | null>(null);
+  const [walkInName, setWalkInName] = useState("");
+  const [walkInPhone, setWalkInPhone] = useState("");
+  const [walkInNationalId, setWalkInNationalId] = useState("");
+  const [walkInAutoCheckIn, setWalkInAutoCheckIn] = useState(true);
+  const [walkInSearch, setWalkInSearch] = useState("");
+  const [walkInSearchResults, setWalkInSearchResults] = useState<
+    Array<{
+      id: string;
+      name: string;
+      phone: string;
+      nationalId?: string | null;
+      notes: string | null;
+      _count?: { attendances: number };
+    }>
+  >([]);
+  const [isSearchingWalkIn, setIsSearchingWalkIn] = useState(false);
 
   // Barcode scanner & customer search state
   const [memberBarcodeQuery, setMemberBarcodeQuery] = useState("");
@@ -234,7 +259,7 @@ export default function PosSellPage() {
         sellApi.listPromotions(),
         sellApi.listCoaches(),
         sellApi.listClassSchedules(),
-        sellApi.listMembersPage(1, 20),
+        sellApi.listMembersPage(1, 20, undefined, true),
       ]);
       setPlans(p);
       setServices(s);
@@ -341,7 +366,7 @@ export default function PosSellPage() {
     const timer = setTimeout(async () => {
       setIsSearchingMember(true);
       try {
-        const res = await sellApi.listMembersPage(1, 20, q);
+        const res = await sellApi.listMembersPage(1, 20, q, true);
         setMemberSearchResults(res.items);
         setSearchPage(res.page);
         setSearchTotal(res.total);
@@ -363,7 +388,7 @@ export default function PosSellPage() {
       setIsLoadingMoreSearch(true);
       try {
         const nextPage = searchPage + 1;
-        const res = await sellApi.listMembersPage(nextPage, 20, q);
+        const res = await sellApi.listMembersPage(nextPage, 20, q, true);
         setMemberSearchResults((prev) => {
           const seen = new Set(prev.map((m) => m.id));
           return [...prev, ...res.items.filter((m) => !seen.has(m.id))];
@@ -383,7 +408,7 @@ export default function PosSellPage() {
     setIsLoadingMoreMembers(true);
     try {
       const nextPage = membersPage + 1;
-      const res = await sellApi.listMembersPage(nextPage, 20);
+      const res = await sellApi.listMembersPage(nextPage, 20, undefined, true);
       setMembers((prev) => {
         const seen = new Set(prev.map((m) => m.id));
         return [...prev, ...res.items.filter((m) => !seen.has(m.id))];
@@ -397,6 +422,31 @@ export default function PosSellPage() {
       setIsLoadingMoreMembers(false);
     }
   };
+
+  // Debounced search for returning walk-in / day-pass visitors
+  useEffect(() => {
+    if (!isWalkIn) return;
+    const q = walkInSearch.trim();
+    if (q.length < 2) {
+      setWalkInSearchResults([]);
+      setIsSearchingWalkIn(false);
+      return;
+    }
+
+    const timer = setTimeout(async () => {
+      setIsSearchingWalkIn(true);
+      try {
+        const rows = await scanApi.searchVisitors(q);
+        setWalkInSearchResults(rows);
+      } catch {
+        setWalkInSearchResults([]);
+      } finally {
+        setIsSearchingWalkIn(false);
+      }
+    }, 220);
+
+    return () => clearTimeout(timer);
+  }, [walkInSearch, isWalkIn]);
 
   // Click outside listener to dismiss member suggestions dropdown
   useEffect(() => {
@@ -449,7 +499,8 @@ export default function PosSellPage() {
     // 3. Query API for exact/matching search
     setIsSearchingMember(true);
     try {
-      const results = await sellApi.searchMembers(raw);
+      const pageRes = await sellApi.listMembersPage(1, 20, raw, true);
+      const results = pageRes.items;
       // Check for exact code in results
       const exactInApi = results.find(
         (m) => m.code.toLowerCase() === raw.toLowerCase()
@@ -479,6 +530,9 @@ export default function PosSellPage() {
 
       if (results.length > 1) {
         setMemberSearchResults(results);
+        setSearchPage(pageRes.page);
+        setSearchTotal(pageRes.total);
+        setHasMoreSearchMembers(pageRes.hasMore);
         setShowMemberDropdown(true);
         setHighlightedIndex(0);
         return;
@@ -601,6 +655,44 @@ export default function PosSellPage() {
       });
       return;
     }
+    // If CLASS plan is already linked to a specific ClassSchedule, add directly to cart without unnecessary modal
+    if (plan.kind === "CLASS" && plan.classScheduleId) {
+      const linkedCls = classSchedules.find((cs) => cs.id === plan.classScheduleId);
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const clsLabel = linkedCls
+        ? linkedCls.name === plan.name
+          ? `${plan.name} · كابتن ${linkedCls.coachName}`
+          : `${plan.name} · ${linkedCls.name} (كابتن ${linkedCls.coachName})`
+        : plan.name;
+
+      setCart((prev) => [
+        ...prev,
+        {
+          cartId: "line_" + Math.random().toString(36).slice(2, 9),
+          kind: "SUBSCRIPTION",
+          title: clsLabel,
+          planId: plan.id,
+          unitPrice: plan.price,
+          quantity: 1,
+          startDate: todayStr,
+          coachId: undefined,
+          coachName: linkedCls?.coachName,
+          classSlotId: plan.classScheduleId!,
+          className: linkedCls?.name || (plan as any).classScheduleName || plan.name,
+          freezeMaxCount: plan.freezeMaxCount,
+          freezeMaxTotalDays: plan.freezeMaxTotalDays,
+          durationDays: plan.durationDays,
+          minUpfrontPercent: plan.minUpfrontPercent ?? 50,
+        },
+      ]);
+
+      toast({
+        title: "تم إضافة اشتراك الكلاس للسلة",
+        description: `${clsLabel} (${formatMoney(plan.price)})`,
+      });
+      return;
+    }
+
     setConfiguringPlan(plan);
     setPlanStartDate(new Date().toISOString().slice(0, 10));
     setPlanCoachId(coaches[0]?.id || "");
@@ -658,12 +750,22 @@ export default function PosSellPage() {
       return;
     }
 
-    const isPtRotation = configuringPlan.kind === "PT" && ptAssignMode === "ROTATION";
-    const resolvedCoachId = isPtRotation
-      ? suggestedPtCoach?.id || "AUTO"
-      : planCoachId;
+    if (configuringPlan.kind === "CLASS" && !planClassSlotId && classSchedules.length > 0) {
+      toast({
+        title: "يرجى اختيار الكلاس",
+        description: "يرجى تحديد الكلاس المجدول لربط العضو بالكلاس والكابتن المسؤول عنه.",
+        variant: "warning",
+      });
+      return;
+    }
 
-    const coach = coaches.find((c) => c.id === resolvedCoachId) || (suggestedPtCoach?.id === resolvedCoachId ? suggestedPtCoach : null);
+    const isPtRotation = configuringPlan.kind === "PT" && ptAssignMode === "ROTATION";
+    const previewCoachId = isPtRotation ? suggestedPtCoach?.id : planCoachId;
+    const resolvedCoachId = isPtRotation ? "AUTO" : planCoachId;
+
+    const coach =
+      coaches.find((c) => c.id === previewCoachId) ||
+      (suggestedPtCoach?.id === previewCoachId ? suggestedPtCoach : null);
     const cls = classSchedules.find((cs) => cs.id === planClassSlotId);
 
     const coachDisplayName = isPtRotation
@@ -674,7 +776,7 @@ export default function PosSellPage() {
       configuringPlan.kind === "PT"
         ? `${configuringPlan.name} · ${coachDisplayName}`
         : configuringPlan.kind === "CLASS"
-        ? `${configuringPlan.name} · ${cls ? cls.name : "حصة محددة"}`
+        ? `${configuringPlan.name} · ${cls ? `${cls.name} (كابتن ${cls.coachName})` : "حصة محددة"}`
         : configuringPlan.name;
 
     setCart((prev) => [
@@ -990,20 +1092,38 @@ export default function PosSellPage() {
   }, [cart, discountCalculation, totalCollected]);
 
   // Core Invoice Checkout Execution
-  const executeInvoiceCheckout = async (): Promise<InvoiceDetail> => {
+  const executeInvoiceCheckout = async (opts?: { skipFitnessRotation?: boolean }): Promise<InvoiceDetail> => {
     const paymentRows: { method: "CASH" | "INSTAPAY" | "CARD"; amount: Minor; reference?: string }[] = [];
     if (cashPiasters > 0) paymentRows.push({ method: "CASH", amount: cashPiasters });
     if (instapayPiasters > 0)
       paymentRows.push({ method: "INSTAPAY", amount: instapayPiasters, reference: instapayRef });
     if (cardPiasters > 0) paymentRows.push({ method: "CARD", amount: cardPiasters });
 
+    const hasWalkInGuestData =
+      !selectedMember &&
+      Boolean(walkInName.trim() || walkInPhone.trim() || walkInNationalId.trim());
+
     const invoice = await sellApi.createInvoice({
       memberId: selectedMember?.id || null,
+      visitor: hasWalkInGuestData
+        ? {
+            id: walkInVisitorId,
+            name: walkInName.trim(),
+            phone: walkInPhone.trim(),
+            nationalId: walkInNationalId.trim() || null,
+          }
+        : null,
+      checkInVisitor: hasWalkInGuestData ? walkInAutoCheckIn : false,
       items: cart.map((i) => ({
         kind: i.kind,
         planId: i.planId,
         serviceId: i.serviceId,
         productId: i.productId,
+        coachId: i.kind === "SERVICE" ? i.coachId || null : undefined,
+        description:
+          i.kind === "SERVICE" && i.coachName
+            ? `${i.title} · ${i.coachName}`
+            : undefined,
         quantity: i.quantity,
         unitPrice: i.unitPrice,
         subscription:
@@ -1014,6 +1134,7 @@ export default function PosSellPage() {
                 classSlotIds: i.classSlotId ? [i.classSlotId] : undefined,
                 freezeMaxCount: i.freezeMaxCount,
                 freezeMaxTotalDays: i.freezeMaxTotalDays,
+                skipFitnessRotation: opts?.skipFitnessRotation,
               }
             : undefined,
       })),
@@ -1027,19 +1148,37 @@ export default function PosSellPage() {
         : null,
       payments: paymentRows,
       useWallet,
-      note: invoiceNote || null,
+      note:
+        invoiceNote ||
+        (hasWalkInGuestData
+          ? `سيشن / زائر: ${walkInName.trim()} (${walkInPhone.trim()})${
+              walkInNationalId.trim() ? ` · قومي: ${walkInNationalId.trim()}` : ""
+            }`
+          : null),
     });
 
     setCompletedInvoice(invoice);
     setPrintModalOpen(true);
     clearCart();
+    if (hasWalkInGuestData) {
+      setWalkInVisitorId(null);
+      setWalkInName("");
+      setWalkInPhone("");
+      setWalkInNationalId("");
+      setWalkInSearch("");
+      setWalkInSearchResults([]);
+    }
     if (selectedMember) {
       handleSelectMember(selectedMember);
     }
 
     toast({
-      title: "تم إصدار الفاتورة بنجاح!",
-      description: `فاتورة رقم #${invoice.number} · تم تحصيل ${formatMoney(invoice.collectedAmount)}`,
+      title: (invoice as any).checkedIn
+        ? "تم الدفع وتسجيل الدخول للصالة بنجاح!"
+        : "تم إصدار الفاتورة بنجاح!",
+      description: `فاتورة رقم #${invoice.number} · تم تحصيل ${formatMoney(invoice.collectedAmount)}${
+        (invoice as any).checkedIn ? " · تم تسجيل دخول العميل في سجل الصالة" : ""
+      }`,
       variant: "success",
     });
 
@@ -1090,6 +1229,34 @@ export default function PosSellPage() {
         variant: "error",
       });
       return;
+    }
+
+    // Validate walk-in guest fields when any guest detail is entered
+    if (!selectedMember && (walkInName.trim() || walkInPhone.trim() || walkInNationalId.trim())) {
+      if (walkInName.trim().length < 2) {
+        toast({
+          title: "اسم الزائر مطلوب",
+          description: "يرجى إدخال الاسم بالكامل لعميل السيشن / الزائر",
+          variant: "warning",
+        });
+        return;
+      }
+      if (walkInPhone.trim().length < 10) {
+        toast({
+          title: "رقم الموبايل غير صالح",
+          description: "يرجى إدخال رقم موبايل صحيح (10 أرقام على الأقل)",
+          variant: "warning",
+        });
+        return;
+      }
+      if (walkInNationalId.trim().length < 6) {
+        toast({
+          title: "الرقم القومي مطلوب",
+          description: "يرجى إدخال الرقم القومي لتسجيل بيانات الزائر والدخول",
+          variant: "warning",
+        });
+        return;
+      }
     }
 
     if (manualDiscountActive) {
@@ -1189,8 +1356,10 @@ export default function PosSellPage() {
         notes: finalNotes,
       });
 
-      // 2. Execute Checkout
-      await executeInvoiceCheckout();
+      // 2. Execute Checkout (skip automatic rotation when MANUAL override is chosen so no coach loses a turn!)
+      await executeInvoiceCheckout({
+        skipFitnessRotation: intakeData.assignmentMode === "MANUAL" && Boolean(intakeData.manualCoachId),
+      });
 
       // 3. If Manual Override was chosen, immediately assign the chosen coach
       if (intakeData.assignmentMode === "MANUAL" && intakeData.manualCoachId) {
@@ -1481,37 +1650,146 @@ export default function PosSellPage() {
                 </div>
               </div>
             ) : isWalkIn ? (
-              /* State 2: Walk-In Customer Selected */
-              <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
-                <div className="flex items-center gap-3.5 flex-1 min-w-0">
-                  <div className="h-12 w-12 rounded-full bg-slate-100 border border-slate-300 text-slate-700 flex items-center justify-center font-black shrink-0">
-                    <ShoppingBag className="h-5 w-5" />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <b className="text-[15px] font-black text-[#14181F]">عميل زائر (Walk-in)</b>
-                      <span className="text-[11px] bg-slate-100 text-slate-700 px-2 py-0.5 rounded-full border border-slate-200 font-bold">
-                        خدمات ومنتجات فقط
-                      </span>
+              /* State 2: Walk-In / Single-Session Guest Selected */
+              <div className="space-y-3">
+                <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
+                  <div className="flex items-center gap-3.5 flex-1 min-w-0">
+                    <div className="h-12 w-12 rounded-full bg-[#14181F] text-[#C6F24E] flex items-center justify-center font-black shrink-0">
+                      <Ticket className="h-5 w-5" />
                     </div>
-                    <p className="text-xs text-[#5B6470] mt-0.5">
-                      لا يمكن بيع باقات اشتراك لعميل زائر. لمسح أو اختيار عضو اضغط على زر المسح.
-                    </p>
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <b className="text-[15px] font-black text-[#14181F]">عميل زائر / سيشن واحدة (Walk-in)</b>
+                        <span className="text-[11px] bg-slate-100 text-slate-700 px-2 py-0.5 rounded-full border border-slate-200 font-bold">
+                          خدمات ومنتجات فقط
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#5B6470] mt-0.5">
+                        أدخل بيانات العميل (الاسم، الهاتف، الرقم القومي) لتسجيله تلقائياً وعمل تسجيل دخول فوري عند الدفع، أو اتركها فارغة للبيع السريع.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0 self-end md:self-center">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsWalkIn(false);
+                        setTimeout(() => memberSearchInputRef.current?.focus(), 50);
+                      }}
+                      className="h-9 px-3.5 bg-[#14181F] text-[#C6F24E] hover:bg-black rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <Barcode className="h-4 w-4" />
+                      <span>مسح باركود عضو</span>
+                    </button>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0 self-end md:self-center">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsWalkIn(false);
-                      setTimeout(() => memberSearchInputRef.current?.focus(), 50);
-                    }}
-                    className="h-9 px-3.5 bg-[#14181F] text-[#C6F24E] hover:bg-black rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
-                  >
-                    <Barcode className="h-4 w-4" />
-                    <span>مسح باركود عضو</span>
-                  </button>
+                {/* Guest registration & returning visitor lookup */}
+                <div className="p-3 bg-[#F6F8F5] border border-[#E1E5DF] rounded-xl space-y-2.5">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="relative flex-1 max-w-sm">
+                      <Search className="absolute start-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#5B6470]" />
+                      <input
+                        type="text"
+                        value={walkInSearch}
+                        onChange={(e) => setWalkInSearch(e.target.value)}
+                        placeholder="استرجاع زائر سابق (بالهاتف / الاسم / الرقم القومي)..."
+                        className="w-full h-8 ps-8 pe-7 bg-white border border-[#E1E5DF] rounded-lg text-xs focus:outline-none focus:border-[#14181F]"
+                      />
+                      {isSearchingWalkIn && (
+                        <Loader2 className="absolute end-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 animate-spin text-[#5B6470]" />
+                      )}
+
+                      {walkInSearchResults.length > 0 && (
+                        <div className="absolute top-full start-0 end-0 mt-1 bg-white border border-[#E1E5DF] rounded-xl shadow-xl z-40 max-h-44 overflow-y-auto divide-y divide-gray-100">
+                          {walkInSearchResults.map((v) => (
+                            <button
+                              key={v.id}
+                              type="button"
+                              onClick={() => {
+                                setWalkInVisitorId(v.id);
+                                setWalkInName(v.name);
+                                setWalkInPhone(v.phone);
+                                setWalkInNationalId(v.nationalId || "");
+                                setWalkInSearch("");
+                                setWalkInSearchResults([]);
+                              }}
+                              className="w-full text-start px-3 py-2 hover:bg-[#F2F4F1] flex items-center justify-between gap-2 text-xs cursor-pointer"
+                            >
+                              <div className="min-w-0">
+                                <span className="font-bold text-[#14181F] block truncate">{v.name}</span>
+                                <span className="text-[11px] text-[#5B6470] font-mono">
+                                  {v.phone}
+                                  {v.nationalId ? ` · قومي: ${v.nationalId}` : ""}
+                                </span>
+                              </div>
+                              {v._count?.attendances ? (
+                                <span className="text-[10px] font-bold bg-[#C6F24E]/40 text-[#14181F] px-2 py-0.5 rounded-full shrink-0">
+                                  {v._count.attendances} زيارة
+                                </span>
+                              ) : null}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <label className="inline-flex items-center gap-2 text-xs font-bold text-[#14181F] cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={walkInAutoCheckIn}
+                        onChange={(e) => setWalkInAutoCheckIn(e.target.checked)}
+                        className="w-4 h-4 rounded border-gray-300 text-[#14181F] focus:ring-0"
+                      />
+                      <span>تسجيل دخول فوري للصالة بعد الدفع</span>
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                    <div className="relative">
+                      <User className="absolute start-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#5B6470]" />
+                      <input
+                        type="text"
+                        value={walkInName}
+                        onChange={(e) => {
+                          setWalkInName(e.target.value);
+                          if (walkInVisitorId) setWalkInVisitorId(null);
+                        }}
+                        placeholder="الاسم بالكامل..."
+                        className="w-full h-9 ps-8 pe-3 bg-white border border-[#E1E5DF] rounded-lg text-xs font-semibold text-[#14181F] focus:outline-none focus:border-[#14181F]"
+                      />
+                    </div>
+
+                    <div className="relative">
+                      <Phone className="absolute start-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#5B6470]" />
+                      <input
+                        type="tel"
+                        value={walkInPhone}
+                        onChange={(e) => {
+                          setWalkInPhone(e.target.value);
+                          if (walkInVisitorId) setWalkInVisitorId(null);
+                        }}
+                        placeholder="رقم التليفون (01xxxxxxxxx)"
+                        className="w-full h-9 ps-8 pe-3 bg-white border border-[#E1E5DF] rounded-lg text-xs font-mono font-semibold text-[#14181F] focus:outline-none focus:border-[#14181F]"
+                      />
+                    </div>
+
+                    <div className="relative">
+                      <IdCard className="absolute start-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#5B6470]" />
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={20}
+                        value={walkInNationalId}
+                        onChange={(e) =>
+                          setWalkInNationalId(e.target.value.replace(/[^\d]/g, ""))
+                        }
+                        placeholder="الرقم القومي (14 رقم)"
+                        className="w-full h-9 ps-8 pe-3 bg-white border border-[#E1E5DF] rounded-lg text-xs font-mono font-semibold text-[#14181F] focus:outline-none focus:border-[#14181F]"
+                      />
+                    </div>
+                  </div>
                 </div>
               </div>
             ) : (
@@ -1705,12 +1983,15 @@ export default function PosSellPage() {
                       setSelectedMember(null);
                       setMemberWallet(null);
                       setShowMemberDropdown(false);
+                      if (activeTab === "plans") {
+                        setActiveTab("services");
+                      }
                     }}
                     className="h-11 px-3.5 bg-white border border-[#E1E5DF] hover:bg-[#F2F4F1] rounded-xl text-xs font-bold text-[#14181F] flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
-                    title="مبيعات سريعة للمنتجات والخدمات لعميل غير مشترك"
+                    title="سيشن واحدة أو مبيعات سريعة للمنتجات والخدمات لعميل غير مشترك"
                   >
-                    <ShoppingBag className="h-4 w-4 text-[#5B6470]" />
-                    <span>عميل زائر (Walk-in)</span>
+                    <Ticket className="h-4 w-4 text-[#5B6470]" />
+                    <span>عميل زائر / سيشن</span>
                   </button>
 
                   <button
@@ -1778,6 +2059,50 @@ export default function PosSellPage() {
             </div>
           </div>
 
+          {/* Plan Kind Sub-Filter Pills (visible on Subscriptions tab) */}
+          {activeTab === "plans" && (() => {
+            const activePlans = plans.filter((p) => p.isActive !== false);
+            const gymCount = activePlans.filter((p) => p.kind === "GYM").length;
+            const premiumCount = activePlans.filter((p) => p.kind === "PT" && Boolean(p.grantsFloorAccess)).length;
+            const ptCount = activePlans.filter((p) => p.kind === "PT" && !p.grantsFloorAccess).length;
+            const classCount = activePlans.filter((p) => p.kind === "CLASS").length;
+            const pills: Array<{ id: "ALL" | "GYM" | "PREMIUM" | "PT" | "CLASS"; label: string; count: number; activeCls: string }> = [
+              { id: "ALL", label: "الكل", count: activePlans.length, activeCls: "bg-[#14181F] text-[#C6F24E] border-[#14181F]" },
+              { id: "GYM", label: "جيم", count: gymCount, activeCls: "bg-emerald-600 text-white border-emerald-600" },
+              { id: "PREMIUM", label: "بريميوم", count: premiumCount, activeCls: "bg-amber-500 text-white border-amber-500" },
+              { id: "PT", label: "برايفت (PT)", count: ptCount, activeCls: "bg-purple-600 text-white border-purple-600" },
+              { id: "CLASS", label: "كلاسيس", count: classCount, activeCls: "bg-blue-600 text-white border-blue-600" },
+            ];
+            return (
+              <div className="flex flex-wrap items-center gap-2">
+                {pills.map((pill) => {
+                  const isActive = planKindFilter === pill.id;
+                  return (
+                    <button
+                      key={pill.id}
+                      type="button"
+                      onClick={() => setPlanKindFilter(pill.id)}
+                      className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer flex items-center gap-1.5 ${
+                        isActive
+                          ? `${pill.activeCls} shadow-sm`
+                          : "bg-white text-[#5B6470] border-[#E1E5DF] hover:border-[#14181F]/40 hover:text-[#14181F]"
+                      }`}
+                    >
+                      <span>{pill.label}</span>
+                      <span
+                        className={`text-[11px] font-mono px-1.5 py-0.2 rounded-md ${
+                          isActive ? "bg-white/20" : "bg-[#F2F4F1] text-[#14181F]"
+                        }`}
+                      >
+                        {pill.count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            );
+          })()}
+
           {/* Catalog Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
             {loading && (
@@ -1786,10 +2111,26 @@ export default function PosSellPage() {
               </div>
             )}
             {/* PLANS TAB */}
-            {activeTab === "plans" &&
-              plans
-                .filter((p) => p.isActive !== false && p.name.toLowerCase().includes(catalogSearch.toLowerCase()))
-                .map((plan) => (
+            {activeTab === "plans" && (() => {
+              const filteredPlans = plans.filter((p) => {
+                if (p.isActive === false) return false;
+                if (!p.name.toLowerCase().includes(catalogSearch.toLowerCase())) return false;
+                if (planKindFilter === "GYM") return p.kind === "GYM";
+                if (planKindFilter === "PREMIUM") return p.kind === "PT" && Boolean(p.grantsFloorAccess);
+                if (planKindFilter === "PT") return p.kind === "PT" && !p.grantsFloorAccess;
+                if (planKindFilter === "CLASS") return p.kind === "CLASS";
+                return true;
+              });
+
+              if (!loading && filteredPlans.length === 0) {
+                return (
+                  <div className="col-span-full py-12 text-center bg-white rounded-2xl border border-dashed border-[#E1E5DF] text-sm text-[#5B6470]">
+                    لا توجد اشتراكات مطابقة للفلتر الحالي
+                  </div>
+                );
+              }
+
+              return filteredPlans.map((plan) => (
                   <div
                     key={plan.id}
                     className="bg-white rounded-2xl border border-[#E1E5DF] p-4 flex flex-col justify-between hover:border-[#14181F] transition-all shadow-subtle group"
@@ -1798,14 +2139,22 @@ export default function PosSellPage() {
                       <div className="flex items-center justify-between gap-2 mb-2">
                         <span
                           className={`text-[11px] font-black px-2.5 py-0.5 rounded-full ${
-                            plan.kind === "PT"
+                            plan.kind === "PT" && plan.grantsFloorAccess
+                              ? "bg-amber-100 text-amber-900"
+                              : plan.kind === "PT"
                               ? "bg-purple-100 text-purple-800"
                               : plan.kind === "CLASS"
                               ? "bg-blue-100 text-blue-800"
                               : "bg-emerald-100 text-emerald-800"
                           }`}
                         >
-                          {plan.kind === "PT" ? "تدريب شخصي PT" : plan.kind === "CLASS" ? "حصص جماعية" : "جيم عام"}
+                          {plan.kind === "PT" && plan.grantsFloorAccess
+                            ? "بريميوم · جيم + برايفت"
+                            : plan.kind === "PT"
+                            ? "تدريب شخصي PT"
+                            : plan.kind === "CLASS"
+                            ? "حصص جماعية"
+                            : "جيم عام"}
                         </span>
                         <span className="text-[12px] font-bold text-[#5B6470]">
                           {plan.durationDays} يوم
@@ -1839,7 +2188,8 @@ export default function PosSellPage() {
                       </Button>
                     </div>
                   </div>
-                ))}
+                ));
+            })()}
 
             {/* SERVICES TAB */}
             {activeTab === "services" &&
@@ -1964,49 +2314,85 @@ export default function PosSellPage() {
                   return (
                     <div
                       key={item.cartId}
-                      className="p-3 rounded-xl border border-[#E1E5DF] bg-[#F2F4F1]/50 flex items-center justify-between gap-3 text-[13px]"
+                      className="p-3 rounded-xl border border-[#E1E5DF] bg-[#F2F4F1]/50 flex flex-col gap-2 text-[13px]"
                     >
-                      <div className="flex-1 min-w-0">
-                        <div className="font-bold text-[#14181F] truncate">{item.title}</div>
-                        <div className="text-[12px] text-[#5B6470] flex items-center gap-2 mt-0.5">
-                          <span>{formatMoney(item.unitPrice)}</span>
-                          {itemDisc > 0 && (
-                            <span className="text-emerald-700 font-bold">
-                              (خصم -{formatMoney(itemDisc)})
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex-1 min-w-0">
+                          <div className="font-bold text-[#14181F] truncate">{item.title}</div>
+                          <div className="text-[12px] text-[#5B6470] flex items-center gap-2 mt-0.5">
+                            <span>{formatMoney(item.unitPrice)}</span>
+                            {itemDisc > 0 && (
+                              <span className="text-emerald-700 font-bold">
+                                (خصم -{formatMoney(itemDisc)})
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Quantity & Actions */}
+                        <div className="flex items-center gap-2 shrink-0">
+                          <div className="flex items-center border border-[#E1E5DF] rounded-lg bg-white overflow-hidden">
+                            <button
+                              type="button"
+                              onClick={() => updateQuantity(item.cartId, -1)}
+                              className="p-1 hover:bg-[#F2F4F1] text-[#14181F]"
+                            >
+                              <Minus className="h-3 w-3" />
+                            </button>
+                            <span className="px-2 font-mono font-bold text-[12px]">
+                              {item.quantity}
                             </span>
-                          )}
+                            <button
+                              type="button"
+                              onClick={() => updateQuantity(item.cartId, 1)}
+                              className="p-1 hover:bg-[#F2F4F1] text-[#14181F]"
+                            >
+                              <Plus className="h-3 w-3" />
+                            </button>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => removeCartItem(item.cartId)}
+                            className="text-red-500 hover:text-red-700 p-1"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
                         </div>
                       </div>
 
-                      {/* Quantity & Actions */}
-                      <div className="flex items-center gap-2 shrink-0">
-                        <div className="flex items-center border border-[#E1E5DF] rounded-lg bg-white overflow-hidden">
-                          <button
-                            type="button"
-                            onClick={() => updateQuantity(item.cartId, -1)}
-                            className="p-1 hover:bg-[#F2F4F1] text-[#14181F]"
-                          >
-                            <Minus className="h-3 w-3" />
-                          </button>
-                          <span className="px-2 font-mono font-bold text-[12px]">
-                            {item.quantity}
+                      {item.kind === "SERVICE" && coaches.length > 0 && (
+                        <div className="flex items-center gap-2 pt-1.5 border-t border-[#E1E5DF]/70">
+                          <span className="text-[11px] font-bold text-[#5B6470] shrink-0">
+                            كابتن (PT):
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => updateQuantity(item.cartId, 1)}
-                            className="p-1 hover:bg-[#F2F4F1] text-[#14181F]"
+                          <SearchableSelect
+                            value={item.coachId || ""}
+                            onChange={(e) => {
+                              const nextId = e.target.value;
+                              const coachObj = coaches.find((c) => c.id === nextId);
+                              setCart((prev) =>
+                                prev.map((line) =>
+                                  line.cartId === item.cartId
+                                    ? {
+                                        ...line,
+                                        coachId: nextId || undefined,
+                                        coachName: coachObj?.name || undefined,
+                                      }
+                                    : line
+                                )
+                              );
+                            }}
+                            className="flex-1 h-7 px-2 rounded-lg border border-[#E1E5DF] bg-white text-[11px] font-semibold text-[#14181F] focus:outline-none focus:border-[#14181F]"
                           >
-                            <Plus className="h-3 w-3" />
-                          </button>
+                            <option value="">بدون كابتن (خدمة عامة)</option>
+                            {coaches.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.name} (كوميشن)
+                              </option>
+                            ))}
+                          </SearchableSelect>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => removeCartItem(item.cartId)}
-                          className="text-red-500 hover:text-red-700 p-1"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </div>
+                      )}
                     </div>
                   );
                 })}
@@ -2077,14 +2463,14 @@ export default function PosSellPage() {
                 {manualDiscountActive && (
                   <div className="mt-2.5 p-3 rounded-xl bg-[#F2F4F1] border border-[#E1E5DF] flex flex-col gap-2">
                     <div className="flex gap-2">
-                      <select
+                      <SearchableSelect
                         value={manualDiscountType}
                         onChange={(e) => setManualDiscountType(e.target.value as any)}
                         className="h-8 px-2 bg-white border border-[#E1E5DF] rounded-lg text-[12px] font-bold"
                       >
                         <option value="fixed">مبلغ ثابت (ج.م)</option>
                         <option value="percent">نسبة مئوية (%)</option>
-                      </select>
+                      </SearchableSelect>
                       <input
                         type="number"
                         placeholder="قيمة الخصم..."
@@ -2472,7 +2858,7 @@ export default function PosSellPage() {
                       </button>
                     )}
                   </div>
-                  <select
+                  <SearchableSelect
                     value={planCoachId}
                     onChange={(e) => setPlanCoachId(e.target.value)}
                     className="w-full px-3 py-2 bg-white border border-[#14181F] rounded-xl text-[13px] font-bold focus:outline-none focus:ring-2 focus:ring-[#C6F24E]"
@@ -2482,7 +2868,7 @@ export default function PosSellPage() {
                         كابتن {c.name} {suggestedPtCoach?.id === c.id ? "⭐ (المستحق في الدور)" : ""}
                       </option>
                     ))}
-                  </select>
+                  </SearchableSelect>
                   <p className="text-[11px] text-[#5B6470] pt-1">
                     📌 ملاحظة: اختيار المدرب يدوياً (بناءً على رغبة العضو) لا يُحسب كدور في الروتيشن، ويبقى ترتيب المدرب في الطابور كما هو دون تغيير.
                   </p>
@@ -2491,22 +2877,58 @@ export default function PosSellPage() {
             </div>
           )}
 
-          {configuringPlan?.kind === "CLASS" && (
-            <div>
-              <label className="font-bold block mb-1">الحصة المجدولة (Class Schedule):</label>
-              <select
-                value={planClassSlotId}
-                onChange={(e) => setPlanClassSlotId(e.target.value)}
-                className="w-full px-3 py-2 bg-[#F2F4F1] border border-[#E1E5DF] rounded-xl text-[14px] font-bold"
-              >
-                {classSchedules.map((cs) => (
-                  <option key={cs.id} value={cs.id}>
-                    {cs.name} ({cs.coachName})
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
+          {configuringPlan?.kind === "CLASS" && (() => {
+            const selectedCls = classSchedules.find((cs) => cs.id === planClassSlotId);
+            const isLockedToPlan = Boolean(configuringPlan.classScheduleId);
+            return (
+              <div className="space-y-2.5 bg-amber-50/50 p-3.5 rounded-2xl border border-amber-200">
+                {isLockedToPlan && selectedCls ? (
+                  <div className="space-y-1.5">
+                    <div className="text-xs font-bold text-[#14181F]">
+                      الكلاس المرتبط بالباقة: {selectedCls.name}
+                    </div>
+                    <div className="p-2.5 bg-white rounded-xl border border-amber-200 text-xs flex items-center justify-between gap-2">
+                      <div>
+                        <span className="text-[#5B6470]">الكابتن المسؤول عن الكلاس: </span>
+                        <b className="text-[#14181F]">كابتن {selectedCls.coachName}</b>
+                      </div>
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">
+                        يُحسب له عمولة الكلاس تلقائياً
+                      </span>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <label className="font-bold block text-xs text-[#14181F]">
+                      اختر الكلاس المجدول (يربط العميل بالكلاس والكابتن المسؤول):
+                    </label>
+                    <SearchableSelect
+                      value={planClassSlotId}
+                      onChange={(e) => setPlanClassSlotId(e.target.value)}
+                      className="w-full px-3 py-2 bg-white border border-[#14181F] rounded-xl text-[13px] font-bold"
+                    >
+                      {classSchedules.map((cs) => (
+                        <option key={cs.id} value={cs.id}>
+                          {cs.name} {(cs as any).dayName ? `(${(cs as any).dayName} ${cs.effectiveStartTime || ""})` : ""} · كابتن {cs.coachName}
+                        </option>
+                      ))}
+                    </SearchableSelect>
+                    {selectedCls && (
+                      <div className="p-2.5 bg-white rounded-xl border border-amber-200 text-xs flex items-center justify-between gap-2">
+                        <div>
+                          <span className="text-[#5B6470]">الكابتن المسؤول عن الكلاس: </span>
+                          <b className="text-[#14181F]">كابتن {selectedCls.coachName}</b>
+                        </div>
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">
+                          يُحسب له عمولة الكلاس تلقائياً
+                        </span>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            );
+          })()}
         </div>
       </Dialog>
 
@@ -2619,11 +3041,20 @@ export default function PosSellPage() {
                   <div>فاتورة رقم: #{completedInvoice?.number}</div>
                   <div>التاريخ: {new Date().toLocaleString("ar-EG")}</div>
                   <div>الكاشير: {currentUser?.name || "الكاشير"}</div>
-                  {completedInvoice?.member && (
+                  {completedInvoice?.member ? (
                     <div>
                       العميل: {completedInvoice.member.name} ({completedInvoice.member.code})
                     </div>
-                  )}
+                  ) : (completedInvoice as any)?.visitor ? (
+                    <>
+                      <div>
+                        الزائر: {(completedInvoice as any).visitor.name} ({(completedInvoice as any).visitor.phone})
+                      </div>
+                      {(completedInvoice as any).visitor.nationalId && (
+                        <div>الرقم القومي: {(completedInvoice as any).visitor.nationalId}</div>
+                      )}
+                    </>
+                  ) : null}
                 </div>
 
                 <div className="my-2 border-t border-dashed border-[#14181F]" />
@@ -2689,7 +3120,7 @@ export default function PosSellPage() {
                   </div>
                 </div>
 
-                {completedInvoice?.member && (
+                {completedInvoice?.member ? (
                   <div className="bg-[#F2F4F1] p-3 rounded-xl flex justify-between">
                     <div>
                       <span className="text-[#5B6470] block text-[11px]">بيانات العضو:</span>
@@ -2704,7 +3135,24 @@ export default function PosSellPage() {
                       <b>{completedInvoice.member.phone}</b>
                     </div>
                   </div>
-                )}
+                ) : (completedInvoice as any)?.visitor ? (
+                  <div className="bg-[#F2F4F1] p-3 rounded-xl flex justify-between">
+                    <div>
+                      <span className="text-[#5B6470] block text-[11px]">عميل زائر / سيشن واحدة:</span>
+                      <b>{(completedInvoice as any).visitor.name}</b>
+                    </div>
+                    <div>
+                      <span className="text-[#5B6470] block text-[11px]">رقم الهاتف:</span>
+                      <b>{(completedInvoice as any).visitor.phone}</b>
+                    </div>
+                    {(completedInvoice as any).visitor.nationalId && (
+                      <div>
+                        <span className="text-[#5B6470] block text-[11px]">الرقم القومي:</span>
+                        <b className="font-mono">{(completedInvoice as any).visitor.nationalId}</b>
+                      </div>
+                    )}
+                  </div>
+                ) : null}
 
                 <table className="w-full text-start border-collapse text-[13px]">
                   <thead>
@@ -2793,7 +3241,7 @@ export default function PosSellPage() {
             <label className="text-xs font-bold text-[#14181F] block mb-1">
               الكابتن المكلّف:
             </label>
-            <select
+            <SearchableSelect
               value={selectedManualCoachId}
               onChange={(e) => setSelectedManualCoachId(e.target.value)}
               className="w-full text-xs font-bold p-2.5 bg-white border border-[#E1E5DF] rounded-xl outline-none focus:ring-2 focus:ring-[#C6F24E]"
@@ -2804,7 +3252,7 @@ export default function PosSellPage() {
                   {c.name} {c.isActive ? "" : "(غير نشط)"}
                 </option>
               ))}
-            </select>
+            </SearchableSelect>
           </div>
         </div>
       </Dialog>
@@ -2863,7 +3311,7 @@ export default function PosSellPage() {
             <>
               <div>
                 <label className="font-bold block mb-1">اختر الفاتورة للتحصيل:</label>
-                <select
+                <SearchableSelect
                   value={selectedInvoiceToPay?.id || ""}
                   onChange={(e) => {
                     const inv = recentInvoicesList.find((x) => x.id === e.target.value);
@@ -2878,7 +3326,7 @@ export default function PosSellPage() {
                       {formatMoney(inv.remainingAmount)})
                     </option>
                   ))}
-                </select>
+                </SearchableSelect>
               </div>
 
               {selectedInvoiceToPay && (
@@ -2903,7 +3351,7 @@ export default function PosSellPage() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="font-bold block mb-1">طريقة السداد:</label>
-                  <select
+                  <SearchableSelect
                     value={collectMethod}
                     onChange={(e) => setCollectMethod(e.target.value as any)}
                     className="w-full px-3 py-2 bg-[#F2F4F1] border border-[#E1E5DF] rounded-xl font-bold"
@@ -2911,7 +3359,7 @@ export default function PosSellPage() {
                     <option value="CASH">كاش (نقداً)</option>
                     <option value="INSTAPAY">إنستاباي</option>
                     <option value="CARD">فيزا / كارت</option>
-                  </select>
+                  </SearchableSelect>
                 </div>
 
                 <div>

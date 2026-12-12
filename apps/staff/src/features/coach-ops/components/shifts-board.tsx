@@ -3,7 +3,9 @@
 import React, { useState, useEffect } from "react";
 import { coachOpsApi, type CoachShiftItem } from "../api";
 import { sellApi } from "../../sell/api";
-import { Button, Input, Badge, useToast } from "@gym/ui";
+import { Button, Input, Badge, useToast,
+  SearchableSelect,
+} from "@gym/ui";
 import {
   Clock,
   Plus,
@@ -383,7 +385,7 @@ export function ShiftsBoard() {
                   <label className="text-xs font-bold text-[#14181F] block mb-1.5">
                     اختر المدرب:
                   </label>
-                  <select
+                  <SearchableSelect
                     value={coachId}
                     onChange={(e) => setCoachId(e.target.value)}
                     className="w-full text-xs font-bold p-2.5 border border-[#14181F] rounded-xl bg-[#F2F4F1] focus:outline-none focus:ring-2 focus:ring-[#C6F24E]"
@@ -395,7 +397,7 @@ export function ShiftsBoard() {
                         كابتن {c.name} {c.email ? `(${c.email})` : ""}
                       </option>
                     ))}
-                  </select>
+                  </SearchableSelect>
                 </div>
 
                 {/* Working Hours & Presets */}
@@ -498,7 +500,7 @@ export function ShiftsBoard() {
                   {/* Dropdown to easily pick day off */}
                   <div className="flex items-center gap-2 pt-1 text-xs">
                     <span className="text-[#5B6470] font-bold shrink-0">أو حدد يوم الإجازة:</span>
-                    <select
+                    <SearchableSelect
                       onChange={(e) => {
                         const val = parseInt(e.target.value, 10);
                         if (!isNaN(val)) handleSetDayOff(val);
@@ -511,7 +513,7 @@ export function ShiftsBoard() {
                           يوم {d}
                         </option>
                       ))}
-                    </select>
+                    </SearchableSelect>
                   </div>
 
                   {/* Day Buttons Grid */}

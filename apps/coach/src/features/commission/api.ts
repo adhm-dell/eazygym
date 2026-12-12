@@ -21,27 +21,39 @@ export interface CoachCommissionData {
     neededRevenue: number;
   } | null;
   commissionAmount: number;
+  ptCommissionableBase?: number;
+  ptCommissionAmount?: number;
+  classCommissionPercent?: number;
+  classCollectedRevenue?: number;
+  classCommissionableBase?: number;
+  classCommissionAmount?: number;
+  classSubscribersCount?: number;
   totalEarnedMilestones: number;
   totalPendingMilestones: number;
   entries: Array<{
     id: string;
-    subscriptionId: string;
+    entryKind?: "CLASS" | "PT";
+    className?: string | null;
+    appliedPercent?: number;
+    estimatedCommission?: number;
+    subscriptionId: string | null;
+    invoiceItemId?: string | null;
     milestoneIndex: number;
     dueDate: string;
     baseAmount: number;
     allocatedBase: number;
     shareBps: number;
     status: "PENDING" | "EARNED" | "PAID" | "VOID";
-    earnedMonth: string | null;
+    earnedMonth?: string | null;
     member: {
       id: string;
       code: string;
       name: string;
-    };
+    } | null;
     plan: {
       id: string;
       name: string;
-    };
+    } | null;
   }>;
 }
 

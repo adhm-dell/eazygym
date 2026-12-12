@@ -56,6 +56,14 @@ export interface SubscriptionItem {
   freezeUsedDays: number;
   activeCoach: { id: string; name: string } | null;
   currentCoach: { id: string; name: string } | null;
+  classSlots?: Array<{
+    classScheduleId: string;
+    name: string;
+    dayOfWeek: number;
+    startTime: string;
+    endTime: string;
+    coach?: { id: string; name: string } | null;
+  }>;
   freezes: any[];
   isOverdue: boolean;
   isFrozen: boolean;

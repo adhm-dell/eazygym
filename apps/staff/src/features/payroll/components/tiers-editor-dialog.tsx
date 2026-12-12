@@ -5,6 +5,7 @@ import {
   Dialog,
   Button,
   useToast,
+  SearchableSelect,
 } from "@gym/ui";
 import { Plus, Trash2, Sliders, AlertTriangle } from "lucide-react";
 import {
@@ -186,7 +187,7 @@ export function TiersEditorDialog({
           <label className="text-xs font-bold text-[#5B6470] mb-1.5 block">
             تطبيق الشرائح على:
           </label>
-          <select
+          <SearchableSelect
             value={selectedCoachId}
             onChange={(e) => setSelectedCoachId(e.target.value)}
             className="w-full bg-[#F2F4F1] border border-[#E1E5DF] rounded-xl px-3 py-2 text-sm font-semibold text-[#14181F] focus:outline-none focus:ring-2 focus:ring-[#C6F24E]"
@@ -197,7 +198,7 @@ export function TiersEditorDialog({
                 تخصيص شريحة خاصة بالكابتن: {c.name}
               </option>
             ))}
-          </select>
+          </SearchableSelect>
         </div>
 
         {/* Validation Alert */}

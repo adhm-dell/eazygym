@@ -8,6 +8,7 @@ import {
   Chip,
   Badge,
   StatCard,
+  SearchableSelect,
 } from "@gym/ui";
 import {
   Lock,
@@ -557,7 +558,7 @@ export default function AdminDashboardPage() {
             {/* Month & Year Picker */}
             <div className="flex flex-wrap items-center gap-2.5">
               <span className="text-xs font-bold text-[#5B6470]">شهر الكشف:</span>
-              <select
+              <SearchableSelect
                 value={selectedMonth}
                 onChange={(e) => setSelectedMonth(parseInt(e.target.value, 10))}
                 className="bg-[#F2F4F1] border border-[#E1E5DF] rounded-xl px-3 py-1.5 text-sm font-bold text-[#14181F]"
@@ -567,9 +568,9 @@ export default function AdminDashboardPage() {
                     شهر {m}
                   </option>
                 ))}
-              </select>
+              </SearchableSelect>
 
-              <select
+              <SearchableSelect
                 value={selectedYear}
                 onChange={(e) => setSelectedYear(parseInt(e.target.value, 10))}
                 className="bg-[#F2F4F1] border border-[#E1E5DF] rounded-xl px-3 py-1.5 text-sm font-bold text-[#14181F]"
@@ -577,7 +578,7 @@ export default function AdminDashboardPage() {
                 <option value={2025}>2025</option>
                 <option value={2026}>2026</option>
                 <option value={2027}>2027</option>
-              </select>
+              </SearchableSelect>
 
               {currentRun && (
                 <div className="flex items-center gap-2 ms-2">
@@ -647,18 +648,27 @@ export default function AdminDashboardPage() {
                   variant="outline"
                   size="sm"
                   onClick={() => {
-                    const rows = currentRun.staff.map((s) => ({
-                      الموظف: s.staff.name,
-                      الوظيفة: s.staff.role,
-                      الأساسي: s.lines.find((l) => l.kind === "BASE_SALARY")?.amount || 0,
-                      المحصل: s.lines.find((l) => l.kind === "COMMISSION")?.collectedRevenue || 0,
-                      الشريحة: s.lines.find((l) => l.kind === "COMMISSION")?.tierPercent || 0,
-                      العمولة: s.lines.find((l) => l.kind === "COMMISSION")?.amount || 0,
-                      التسويات: s.lines.filter((l) => l.kind === "ADJUSTMENT").reduce((acc, l) => acc + l.amount, 0),
-                      المكافآت: s.lines.filter((l) => l.kind === "BONUS").reduce((acc, l) => acc + l.amount, 0),
-                      الخصومات: s.lines.filter((l) => l.kind === "DEDUCTION").reduce((acc, l) => acc + l.amount, 0),
-                      الصافي: s.netTotal,
-                    }));
+                    const rows = currentRun.staff.map((s) => {
+                      const commLines = s.lines.filter((l) => l.kind === "COMMISSION");
+                      const ptLine = commLines.find((l) => !(l.description || "").includes("الحصص الجماعية") && !(l.description || "").includes("Classes"));
+                      const classLine = commLines.find((l) => (l.description || "").includes("الحصص الجماعية") || (l.description || "").includes("Classes"));
+                      return {
+                        الموظف: s.staff.name,
+                        الوظيفة: s.staff.role,
+                        الأساسي: s.lines.find((l) => l.kind === "BASE_SALARY")?.amount || 0,
+                        "محصل PT": ptLine?.collectedRevenue || 0,
+                        "شريحة PT": ptLine?.tierPercent || 0,
+                        "عمولة PT": ptLine?.amount || 0,
+                        "محصل الكلاسيس": classLine?.collectedRevenue || 0,
+                        "نسبة الكلاسيس": classLine?.tierPercent || 0,
+                        "عمولة الكلاسيس": classLine?.amount || 0,
+                        "إجمالي العمولة": commLines.reduce((acc, l) => acc + l.amount, 0),
+                        التسويات: s.lines.filter((l) => l.kind === "ADJUSTMENT").reduce((acc, l) => acc + l.amount, 0),
+                        المكافآت: s.lines.filter((l) => l.kind === "BONUS").reduce((acc, l) => acc + l.amount, 0),
+                        الخصومات: s.lines.filter((l) => l.kind === "DEDUCTION").reduce((acc, l) => acc + l.amount, 0),
+                        الصافي: s.netTotal,
+                      };
+                    });
                     exportToCsv(`payroll_${currentRun.year}_${currentRun.month}`, rows);
                   }}
                   className="border-[#E1E5DF] rounded-xl font-bold text-xs"
@@ -696,8 +706,8 @@ export default function AdminDashboardPage() {
                 <div className="flex items-center gap-2 text-[#5B6470]">
                   <Info className="h-4 w-4 text-[#14181F] shrink-0" />
                   <span>
-                    <strong className="text-[#14181F]">قاعدة عمولات التدريب الشخصي (PT): </strong>
-                    تُحدد الشريحة بإجمالي المبالغ المحصلة فعلاً للتدريب الشخصي خلال الشهر، وتُطبق نسبة الشريحة على كامل مبلغ الشهر المستحق.
+                    <strong className="text-[#14181F]">قواعد العمولات: </strong>
+                    عمولات التدريب الشخصي (PT) تُحدد بشريحة إجمالي المحصل خلال الشهر، وعمولات الحصص الجماعية (Classes) تُحسب بنسبة ثابتة قابلة للتعديل من الإعدادات (الافتراضي 50%) على اشتراكات مشتركين الكلاس.
                   </span>
                 </div>
                 <div className="text-end font-bold text-[#14181F] whitespace-nowrap">
@@ -726,7 +736,22 @@ export default function AdminDashboardPage() {
                     <tbody className="divide-y divide-[#E1E5DF]">
                       {currentRun.staff.map((s) => {
                         const baseSalary = s.lines.find((l) => l.kind === "BASE_SALARY")?.amount || 0;
-                        const commLine = s.lines.find((l) => l.kind === "COMMISSION");
+                        const commLines = s.lines.filter((l) => l.kind === "COMMISSION");
+                        const ptCommLine = commLines.find(
+                          (l) =>
+                            !(l.description || "").includes("الحصص الجماعية") &&
+                            !(l.description || "").includes("Classes")
+                        );
+                        const classCommLine = commLines.find(
+                          (l) =>
+                            (l.description || "").includes("الحصص الجماعية") ||
+                            (l.description || "").includes("Classes")
+                        );
+                        const totalCommissionAmount = commLines.reduce((sum, l) => sum + l.amount, 0);
+                        const totalCollectedRev = commLines.reduce(
+                          (sum, l) => sum + (l.collectedRevenue || 0),
+                          0
+                        );
                         const adjustments = s.lines
                           .filter((l) => l.kind === "ADJUSTMENT")
                           .reduce((sum, l) => sum + l.amount, 0);
@@ -753,21 +778,50 @@ export default function AdminDashboardPage() {
                               {baseSalary > 0 ? `${baseSalary.toLocaleString()} ج.م` : "—"}
                             </td>
                             <td className="py-3 px-3 text-end tabular-nums font-bold text-[#14181F]">
-                              {commLine?.collectedRevenue !== null && commLine?.collectedRevenue !== undefined
-                                ? `${commLine.collectedRevenue.toLocaleString()} ج.م`
-                                : "—"}
+                              {commLines.length > 0 ? (
+                                <div className="space-y-0.5">
+                                  <div>{totalCollectedRev.toLocaleString()} ج.م</div>
+                                  {ptCommLine && classCommLine && (
+                                    <div className="text-[10px] font-normal text-[#5B6470]">
+                                      PT: {(ptCommLine.collectedRevenue || 0).toLocaleString()} · كلاس: {(classCommLine.collectedRevenue || 0).toLocaleString()}
+                                    </div>
+                                  )}
+                                </div>
+                              ) : (
+                                "—"
+                              )}
                             </td>
                             <td className="py-3 px-3 text-center">
-                              {commLine?.tierPercent !== null && commLine?.tierPercent !== undefined ? (
-                                <Badge variant="default" className="font-bold bg-[#14181F] text-white">
-                                  {commLine.tierPercent}%
-                                </Badge>
+                              {commLines.length > 0 ? (
+                                <div className="flex flex-col items-center gap-1">
+                                  {ptCommLine && ptCommLine.tierPercent !== null && ptCommLine.tierPercent !== undefined && (
+                                    <Badge variant="default" className="font-bold bg-[#14181F] text-white">
+                                      PT {ptCommLine.tierPercent}%
+                                    </Badge>
+                                  )}
+                                  {classCommLine && classCommLine.tierPercent !== null && classCommLine.tierPercent !== undefined && (
+                                    <Badge variant="w" className="font-bold">
+                                      كلاس {classCommLine.tierPercent}%
+                                    </Badge>
+                                  )}
+                                </div>
                               ) : (
                                 "—"
                               )}
                             </td>
                             <td className="py-3 px-3 text-end tabular-nums font-bold text-[#14181F]">
-                              {commLine ? `${commLine.amount.toLocaleString()} ج.م` : "—"}
+                              {commLines.length > 0 ? (
+                                <div className="space-y-0.5">
+                                  <div>{totalCommissionAmount.toLocaleString()} ج.م</div>
+                                  {ptCommLine && classCommLine && (
+                                    <div className="text-[10px] font-normal text-[#5B6470]">
+                                      PT: {ptCommLine.amount.toLocaleString()} · كلاس: {classCommLine.amount.toLocaleString()}
+                                    </div>
+                                  )}
+                                </div>
+                              ) : (
+                                "—"
+                              )}
                             </td>
                             <td className="py-3 px-3 text-end tabular-nums font-semibold">
                               {adjustments !== 0 ? (

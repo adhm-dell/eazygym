@@ -2,7 +2,9 @@
 
 import React, { useEffect, useState } from "react";
 import { CalendarDays, Clock, User, Users, Sparkles } from "lucide-react";
-import { Dialog, Button, Switch } from "@gym/ui";
+import { Dialog, Button, Switch,
+  SearchableSelect,
+} from "@gym/ui";
 import { useTranslation } from "@gym/i18n";
 import { classesApi, type ClassScheduleItem } from "../api";
 import type { Staff, CreateClassScheduleDto, UpdateClassScheduleDto } from "@gym/contracts";
@@ -241,7 +243,7 @@ export function ClassScheduleDialog({
             <span>{t("classesTimetable.coach") || "المدرب المسؤول"}</span>
             <span className="text-red-500">*</span>
           </label>
-          <select
+          <SearchableSelect
             value={coachId}
             onChange={(e) => setCoachId(e.target.value)}
             className="w-full h-10 px-3 rounded-xl border border-[#E1E5DF] bg-white text-sm focus:outline-none focus:border-[#C6F24E]"
@@ -253,7 +255,7 @@ export function ClassScheduleDialog({
                 {c.name}
               </option>
             ))}
-          </select>
+          </SearchableSelect>
         </div>
 
         {/* Day of Week */}

@@ -6,6 +6,7 @@ import {
 } from "@nestjs/common";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
+import { CommissionsService } from "../commissions/commissions.service";
 import { canStartClass, localParts } from "@gym/domain";
 import type {
   CreateClassScheduleDto,
@@ -18,7 +19,8 @@ import type {
 export class ClassesService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly auditService: AuditService
+    private readonly auditService: AuditService,
+    private readonly commissionsService: CommissionsService
   ) {}
 
   async listSchedules(gymId: string) {
@@ -469,11 +471,80 @@ export class ClassesService {
       });
     }
 
-    await this.prisma.subscriptionClassSlot.create({
-      data: {
-        subscriptionId: activeSub.id,
-        classScheduleId: scheduleId,
-      },
+    await this.prisma.$transaction(async (tx) => {
+      await tx.subscriptionClassSlot.create({
+        data: {
+          subscriptionId: activeSub.id,
+          classScheduleId: scheduleId,
+        },
+      });
+
+      const allSlots = await tx.subscriptionClassSlot.findMany({
+        where: { subscriptionId: activeSub.id },
+        include: { classSchedule: { select: { id: true, coachId: true } } },
+      });
+
+      const coachShares = this.commissionsService.computeClassCoachShares(
+        allSlots.map((sl) => sl.classSchedule)
+      );
+
+      if (coachShares.length > 0) {
+        const primaryCoachId = coachShares[0]!.coachId;
+        const activeAssign = await tx.coachAssignment.findFirst({
+          where: { subscriptionId: activeSub.id, toDate: null },
+        });
+        if (!activeAssign) {
+          await tx.coachAssignment.create({
+            data: {
+              subscriptionId: activeSub.id,
+              coachId: primaryCoachId,
+              fromDate: new Date(),
+              toDate: null,
+              reason: "CLASS_INSTRUCTOR",
+            },
+          });
+        }
+
+        for (const share of coachShares) {
+          await tx.coachTrainee.upsert({
+            where: {
+              gymId_coachId_memberId: {
+                gymId,
+                coachId: share.coachId,
+                memberId,
+              },
+            },
+            update: { isActive: true },
+            create: {
+              gymId,
+              coachId: share.coachId,
+              memberId,
+              isActive: true,
+              freeSessionsGranted: 0,
+            },
+          });
+        }
+
+        if (activeSub.invoiceItemId) {
+          await tx.invoiceItem.update({
+            where: { id: activeSub.invoiceItemId },
+            data: { coachId: primaryCoachId },
+          });
+        }
+
+        await this.commissionsService.syncClassSubscriptionEntries(
+          tx,
+          gymId,
+          {
+            id: activeSub.id,
+            price: activeSub.price,
+            commissionMilestones: activeSub.commissionMilestones || 1,
+            startDate: activeSub.startDate,
+            durationDays: activeSub.durationDays,
+          },
+          coachShares
+        );
+      }
     });
 
     await this.auditService.log({

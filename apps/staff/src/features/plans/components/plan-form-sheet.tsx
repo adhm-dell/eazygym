@@ -15,7 +15,7 @@ import {
   Plus,
   Calendar,
 } from "lucide-react";
-import { Sheet, Button } from "@gym/ui";
+import { Sheet, Button, SearchableSelect } from "@gym/ui";
 import { plansApi } from "../api";
 import { ClassScheduleDialog } from "../../classes/components/class-schedule-dialog";
 import { classesApi, type ClassScheduleItem } from "../../classes/api";
@@ -45,6 +45,7 @@ interface FormValues {
   maxInvitations: number;
   freePtSessions: number;
   commissionable: boolean;
+  commissionBasePriceEgp: number | string;
   commissionMilestones: number;
   isActive: boolean;
   includedServices: { serviceId: string; quantity: number | string }[];
@@ -94,6 +95,7 @@ export function PlanFormSheet({
       maxInvitations: 0,
       freePtSessions: 0,
       commissionable: false,
+      commissionBasePriceEgp: "",
       commissionMilestones: 1,
       isActive: true,
       includedServices: [],
@@ -131,6 +133,10 @@ export function PlanFormSheet({
         maxInvitations: planToEdit.maxInvitations || 0,
         freePtSessions: planToEdit.freePtSessions || 0,
         commissionable: planToEdit.commissionable,
+        commissionBasePriceEgp:
+          planToEdit.commissionBasePrice !== null && planToEdit.commissionBasePrice !== undefined
+            ? (planToEdit.commissionBasePrice / 100).toString()
+            : "",
         commissionMilestones: planToEdit.commissionMilestones || 1,
         isActive: planToEdit.isActive,
         includedServices: planToEdit.includedServices
@@ -158,6 +164,7 @@ export function PlanFormSheet({
         maxInvitations: 0,
         freePtSessions: 0,
         commissionable: false,
+        commissionBasePriceEgp: "",
         commissionMilestones: 1,
         isActive: true,
         includedServices: [],
@@ -168,8 +175,14 @@ export function PlanFormSheet({
 
   // Watched fields for dynamic calculations and hints
   const currentKind = watch("kind");
+  const currentGrantsFloor = watch("grantsFloorAccess");
   const currentDurationDays = Number(watch("durationDays")) || 30;
   const currentPriceEgp = Number(watch("priceEgp")) || 0;
+  const currentCommBaseRaw = watch("commissionBasePriceEgp");
+  const currentCommBaseEgp =
+    currentCommBaseRaw !== "" && currentCommBaseRaw !== undefined
+      ? Number(currentCommBaseRaw)
+      : null;
   const currentFreezeCount = Number(watch("freezeMaxCount")) || 0;
   const currentFreezeDays = Number(watch("freezeMaxTotalDays")) || 0;
   const currentDueDays = watch("dueAfterDays");
@@ -177,15 +190,23 @@ export function PlanFormSheet({
   const currentMilestones = Number(watch("commissionMilestones")) || 1;
 
   // Keep floorAccess default in sync with kind changes for new plans
-  const handleKindChange = (newKind: "GYM" | "PT" | "CLASS") => {
+  const handleKindChange = (newKind: "GYM" | "PT" | "CLASS" | "BUNDLE_PT") => {
+    if (newKind === "BUNDLE_PT") {
+      setValue("kind", "PT");
+      setValue("grantsFloorAccess", true);
+      setValue("commissionable", true);
+      return;
+    }
     setValue("kind", newKind);
     if (!isEditing) {
       if (newKind === "PT") {
         setValue("grantsFloorAccess", false);
         setValue("commissionable", true);
+        setValue("commissionBasePriceEgp", "");
       } else {
         setValue("grantsFloorAccess", true);
         setValue("commissionable", false);
+        setValue("commissionBasePriceEgp", "");
       }
     }
   };
@@ -195,12 +216,16 @@ export function PlanFormSheet({
     return Math.max(1, Math.ceil(currentDurationDays / 30));
   }, [currentDurationDays]);
 
-  // Live Commission Preview
+  // Live Commission Preview (uses commissionBasePrice when configured for Premium/Bundle plans)
   const commissionPreview = useMemo(() => {
-    if (currentPriceEgp <= 0 || currentMilestones <= 0) return null;
-    const payoutPerMilestone = Math.round(currentPriceEgp / currentMilestones);
-    return `${currentPriceEgp.toLocaleString()} ج.م ← ${currentMilestones} دفعات × ${payoutPerMilestone.toLocaleString()} ج.م`;
-  }, [currentPriceEgp, currentMilestones]);
+    const effectiveBase =
+      currentCommBaseEgp !== null && !isNaN(currentCommBaseEgp) && currentCommBaseEgp >= 0
+        ? currentCommBaseEgp
+        : currentPriceEgp;
+    if (effectiveBase <= 0 || currentMilestones <= 0) return null;
+    const payoutPerMilestone = Math.round(effectiveBase / currentMilestones);
+    return `${effectiveBase.toLocaleString()} ج.م ← ${currentMilestones} دفعات × ${payoutPerMilestone.toLocaleString()} ج.م`;
+  }, [currentPriceEgp, currentCommBaseEgp, currentMilestones]);
 
   // Live Suspension Sentence
   const suspensionSentence = useMemo(() => {
@@ -235,6 +260,28 @@ export function PlanFormSheet({
 
     // Convert EGP to Minor piasters
     const pricePiasters = Math.round(Number(data.priceEgp) * 100);
+    const hasCommBase =
+      data.kind === "PT" &&
+      data.commissionBasePriceEgp !== "" &&
+      data.commissionBasePriceEgp !== undefined &&
+      data.commissionBasePriceEgp !== null;
+    const commissionBasePricePiasters = hasCommBase
+      ? Math.round(Number(data.commissionBasePriceEgp) * 100)
+      : null;
+
+    if (
+      commissionBasePricePiasters !== null &&
+      (isNaN(commissionBasePricePiasters) ||
+        commissionBasePricePiasters < 0 ||
+        commissionBasePricePiasters > pricePiasters)
+    ) {
+      setError("commissionBasePriceEgp", {
+        type: "manual",
+        message: "وعاء عمولة الكابتن يجب أن يكون بين 0 وسعر الباقة الكلي",
+      });
+      setIsSubmitting(false);
+      return;
+    }
 
     const payload: CreatePlanDto = {
       name: data.name.trim(),
@@ -253,6 +300,7 @@ export function PlanFormSheet({
       maxInvitations: Number(data.maxInvitations) || 0,
       freePtSessions: Number(data.freePtSessions) || 0,
       commissionable: data.kind === "PT" ? data.commissionable : false,
+      commissionBasePrice: commissionBasePricePiasters,
       commissionMilestones: data.kind === "PT" ? Number(data.commissionMilestones) || 1 : 1,
       isActive: data.isActive,
       includedServices: data.includedServices
@@ -391,16 +439,17 @@ export function PlanFormSheet({
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div>
                 <label className="block text-xs font-bold text-[#5B6470] mb-1">نوع الباقة</label>
-                <select
-                  value={currentKind}
+                <SearchableSelect
+                  value={currentKind === "PT" && currentGrantsFloor ? "BUNDLE_PT" : currentKind}
                   disabled={isEditing}
                   onChange={(e) => handleKindChange(e.target.value as any)}
                   className="w-full px-3 py-2.5 bg-[#F2F4F1] border border-[#E1E5DF] rounded-xl text-sm font-bold text-[#14181F] focus:outline-none focus:border-[#14181F]"
                 >
                   <option value="GYM">جيم صالة (GYM)</option>
                   <option value="PT">تدريب خاص (PT)</option>
+                  <option value="BUNDLE_PT">بريميوم / Bundle (جيم + برايفت PT)</option>
                   <option value="CLASS">حصص جماعية (CLASS)</option>
-                </select>
+                </SearchableSelect>
                 {isEditing && (
                   <p className="text-[11px] text-[#5B6470] mt-0.5">نوع الباقة لا يمكن تغييره بعد الإنشاء.</p>
                 )}
@@ -545,8 +594,9 @@ export function PlanFormSheet({
                   </button>
                 </div>
 
-                <select
-                  {...register("classScheduleId")}
+                <SearchableSelect
+                  value={watch("classScheduleId") || ""}
+                  onValueChange={(val) => setValue("classScheduleId", val)}
                   className="w-full px-3 py-2.5 bg-[#F2F4F1] border border-[#E1E5DF] rounded-xl text-xs font-bold text-[#14181F] focus:outline-none focus:border-[#14181F]"
                 >
                   <option value="">-- بدون ربط حصة مسبقة (يتم الاختيار يدوي عند البيع) --</option>
@@ -558,7 +608,7 @@ export function PlanFormSheet({
                       </option>
                     );
                   })}
-                </select>
+                </SearchableSelect>
                 <p className="text-[11px] text-[#5B6470]">
                   إذا قمت بربط الباقة بحصة مجدولة، فسيتم إدراج المشترك تلقائياً في هذه الحصة دون الحاجة لاختيارها يدوياً عند كل عملية بيع.
                 </p>
@@ -785,6 +835,50 @@ export function PlanFormSheet({
               <label htmlFor="commissionable" className="text-xs font-bold text-[#14181F] cursor-pointer">
                 خاضعة لعمولة المدرب الشخصي
               </label>
+            </div>
+
+            {/* Optional PT Commission Base Price for Premium / Bundle (Gym + PT) Plans */}
+            <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2">
+              <label className="block text-xs font-bold text-amber-950">
+                وعاء عمولة الكابتن (ج.م) — لباقات البريميوم / الـ Bundle (اختياري)
+              </label>
+              <div className="relative">
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  {...register("commissionBasePriceEgp")}
+                  placeholder="اتركه فارغاً لحساب العمولة على كامل سعر الباقة"
+                  className="w-full px-3.5 py-2.5 bg-white border border-amber-300 rounded-xl text-sm font-mono font-bold text-[#14181F] focus:outline-none focus:border-[#14181F]"
+                />
+                <span className="absolute end-3 top-2.5 text-xs text-[#5B6470] font-bold">ج.م</span>
+              </div>
+              {errors.commissionBasePriceEgp && (
+                <p className="text-xs text-red-600 font-bold">{errors.commissionBasePriceEgp.message}</p>
+              )}
+              <p className="text-[11px] text-amber-900/90 leading-relaxed">
+                مثال: باقة بريميوم بـ <b>1500 ج.م</b> (جيم 500 - خصم 100 = 400 + برايفت 1200 - خصم 100 = 1100):
+                اكتب هنا <b>1100</b> ليُحاسب الكابتن على عمولة وإيراد 1100 ج.م فقط وليس 1500 ج.م. وتندرج هذه الباقة تلقائياً ضمن <b>طابور توزيع البرايفت (PT)</b>.
+              </p>
+              {currentCommBaseEgp !== null &&
+                !isNaN(currentCommBaseEgp) &&
+                currentPriceEgp > 0 &&
+                currentCommBaseEgp <= currentPriceEgp && (
+                  <div className="grid grid-cols-2 gap-2 pt-1 text-xs">
+                    <div className="p-2 rounded-lg bg-white border border-amber-200">
+                      <span className="text-[10px] text-[#5B6470] block">حصة الجيم (بدون عمولة)</span>
+                      <b className="font-mono text-[#14181F]">
+                        {(currentPriceEgp - currentCommBaseEgp).toLocaleString()} ج.م
+                      </b>
+                    </div>
+                    <div className="p-2 rounded-lg bg-purple-50 border border-purple-200">
+                      <span className="text-[10px] text-purple-700 block">حصة البرايفت (وعاء العمولة)</span>
+                      <b className="font-mono text-purple-900">
+                        {currentCommBaseEgp.toLocaleString()} ج.م
+                      </b>
+                    </div>
+                  </div>
+                )}
             </div>
 
             <div>

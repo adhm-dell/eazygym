@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchableSelect } from "@gym/ui";
 import React, { useState, useEffect } from "react";
 import { AlertCircle, CheckCircle2, ArrowRightLeft } from "lucide-react";
 import { formatMoney } from "../../../lib/money";
@@ -139,7 +140,7 @@ export function ChangeCoachDialog({
                 <label className="block text-xs font-semibold text-gray-700 mb-1">
                   المدرب الجديد المختار <span className="text-red-500">*</span>
                 </label>
-                <select
+                <SearchableSelect
                   value={selectedCoachId}
                   onChange={(e) => setSelectedCoachId(e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-purple-600 bg-white"
@@ -150,7 +151,7 @@ export function ChangeCoachDialog({
                       {c.name}
                     </option>
                   ))}
-                </select>
+                </SearchableSelect>
               </div>
 
               <div>

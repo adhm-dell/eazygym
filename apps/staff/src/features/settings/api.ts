@@ -12,6 +12,7 @@ export interface GymSettings {
   defaultDueAfterPercent: number | null;
   classEntryMode: "RECEPTION_STARTS" | "SCHEDULED";
   classCheckinEarlyMinutes: number;
+  classCommissionPercent: number;
   expiryNotifyDays: number[];
   maxCoachBreaksPerDay: number;
   coachBreakDurationMinutes: number;

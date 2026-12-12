@@ -9,6 +9,7 @@ import {
   Upload,
   Trash2,
   User,
+  Barcode,
 } from "lucide-react";
 import { membersApi } from "../api";
 import type { Member } from "@gym/contracts";
@@ -26,10 +27,25 @@ export function EditMemberDialog({ member, isOpen, onClose, onSuccess }: EditMem
   const [email, setEmail] = useState(member.email || "");
   const [gender, setGender] = useState<"MALE" | "FEMALE">(member.gender === "FEMALE" ? "FEMALE" : "MALE");
   const [birthDate, setBirthDate] = useState(member.birthDate ? member.birthDate.slice(0, 10) : "");
+  const [code, setCode] = useState(member.code || "");
   const [notes, setNotes] = useState(member.notes || "");
   const [photoUrl, setPhotoUrl] = useState<string | null>((member as any).photoUrl || null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setName(member.name);
+      setPhone(member.phone);
+      setEmail(member.email || "");
+      setGender(member.gender === "FEMALE" ? "FEMALE" : "MALE");
+      setBirthDate(member.birthDate ? member.birthDate.slice(0, 10) : "");
+      setCode(member.code || "");
+      setNotes(member.notes || "");
+      setPhotoUrl((member as any).photoUrl || null);
+      setError(null);
+    }
+  }, [isOpen, member]);
 
   // Live Camera states
   const [isCameraOpen, setIsCameraOpen] = useState(false);
@@ -161,12 +177,17 @@ export function EditMemberDialog({ member, isOpen, onClose, onSuccess }: EditMem
       setError("رقم الهاتف مطلوب");
       return;
     }
+    if (!code.trim()) {
+      setError("كود العضو / الباركود مطلوب");
+      return;
+    }
 
     setIsSubmitting(true);
     setError(null);
 
     try {
       const updated = await membersApi.updateMember(member.id, {
+        code: code.trim(),
         name: name.trim(),
         phone: phone.trim(),
         email: email.trim() || undefined,
@@ -174,13 +195,19 @@ export function EditMemberDialog({ member, isOpen, onClose, onSuccess }: EditMem
         birthDate: birthDate || undefined,
         notes: notes.trim() || undefined,
         photoUrl: photoUrl !== undefined ? photoUrl : null,
-      } as any);
+      });
 
       stopCamera();
       onSuccess(updated);
       onClose();
     } catch (err: any) {
-      setError(err?.message || "حدث خطأ أثناء تعديل البيانات");
+      if (err?.code === "CODE_EXISTS") {
+        setError("كود العضو / الباركود مستخدم بالفعل لعضو آخر");
+      } else if (err?.code === "PHONE_EXISTS") {
+        setError("رقم الموبايل مسجل بالفعل لعضو آخر");
+      } else {
+        setError(err?.message || "حدث خطأ أثناء تعديل البيانات");
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -397,6 +424,24 @@ export function EditMemberDialog({ member, isOpen, onClose, onSuccess }: EditMem
                   onChange={(e) => setBirthDate(e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#C6F24E] focus:border-black"
                 />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1">
+                  كود العضو / الباركود <span className="text-red-500">*</span>
+                </label>
+                <div className="relative">
+                  <Barcode className="absolute start-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={code}
+                    onChange={(e) => setCode(e.target.value)}
+                    placeholder="أدخل أو امسح الباركود الجديد"
+                    className="w-full ps-9 pe-3.5 py-2.5 rounded-xl border border-gray-200 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[#C6F24E] focus:border-black"
+                    required
+                  />
+                </div>
+                <p className="text-[11px] text-gray-400 mt-1">يمكنك كتابة كود جديد أو مسح كارت باركود بديل للعضو</p>
               </div>
             </div>
 

@@ -19,7 +19,9 @@ import {
   AlertCircle,
 } from "lucide-react";
 import Link from "next/link";
-import { Button, Badge, Dialog, useToast } from "@gym/ui";
+import { Button, Badge, Dialog, useToast,
+  SearchableSelect,
+} from "@gym/ui";
 import { useTranslation } from "@gym/i18n";
 import { platformApi, type PlatformGym, type CreateGymDto } from "../../../features/platform/api";
 import { useShift } from "../../../lib/shift-context";
@@ -399,7 +401,7 @@ export default function PlatformAdminPage() {
               <label className="font-bold text-[#14181F] block mb-1">
                 {t("platformAdmin.timezone")}
               </label>
-              <select
+              <SearchableSelect
                 value={timezone}
                 onChange={(e) => setTimezone(e.target.value)}
                 className="w-full h-10 px-3 bg-white border border-[#E1E5DF] rounded-xl text-xs"
@@ -407,7 +409,7 @@ export default function PlatformAdminPage() {
                 <option value="Africa/Cairo">Africa/Cairo (توقيت القاهرة)</option>
                 <option value="Asia/Riyadh">Asia/Riyadh (توقيت الرياض)</option>
                 <option value="Asia/Dubai">Asia/Dubai (توقيت دبي)</option>
-              </select>
+              </SearchableSelect>
             </div>
 
             {/* First Admin details */}

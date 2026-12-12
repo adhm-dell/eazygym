@@ -25,7 +25,9 @@ import {
   Dumbbell,
   ShieldCheck,
 } from "lucide-react";
-import { useToast, Button } from "@gym/ui";
+import { useToast, Button,
+  SearchableSelect,
+} from "@gym/ui";
 import { formatMoney } from "../../../lib/money";
 import { useShift } from "../../../lib/shift-context";
 import {
@@ -891,7 +893,7 @@ export default function ComprehensiveReportsPage() {
 
               <div className="flex items-center gap-2">
                 {/* Category filter */}
-                <select
+                <SearchableSelect
                   value={expCategoryFilter}
                   onChange={(e) => setExpCategoryFilter(e.target.value)}
                   className="h-10 px-3 rounded-xl bg-[#F2F4F1] border border-[#E1E5DF] text-[12px] font-bold text-[#14181F] focus:outline-none focus:border-[#C6F24E]"
@@ -902,10 +904,10 @@ export default function ComprehensiveReportsPage() {
                       {c}
                     </option>
                   ))}
-                </select>
+                </SearchableSelect>
 
                 {/* Source filter */}
-                <select
+                <SearchableSelect
                   value={expDrawerFilter}
                   onChange={(e) => setExpDrawerFilter(e.target.value)}
                   className="h-10 px-3 rounded-xl bg-[#F2F4F1] border border-[#E1E5DF] text-[12px] font-bold text-[#14181F] focus:outline-none focus:border-[#C6F24E]"
@@ -913,7 +915,7 @@ export default function ComprehensiveReportsPage() {
                   <option value="ALL">كافة جهات الخصم</option>
                   <option value="DRAWER">من كاش الدرج فقط</option>
                   <option value="NON_DRAWER">من حساب الصالة / بنكي</option>
-                </select>
+                </SearchableSelect>
               </div>
             </div>
 

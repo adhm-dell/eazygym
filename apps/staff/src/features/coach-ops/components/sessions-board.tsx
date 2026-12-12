@@ -3,7 +3,9 @@
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import { coachOpsApi, type CoachSessionItem } from "../api";
 import { sellApi } from "../../sell/api";
-import { Button, Input, useToast } from "@gym/ui";
+import { Button, Input, useToast,
+  SearchableSelect,
+} from "@gym/ui";
 import {
   Calendar,
   Plus,
@@ -711,7 +713,7 @@ export function SessionsBoard() {
 
                 <div>
                   <label className="text-xs font-bold text-[#14181F] block mb-1">مصدر الحصة</label>
-                  <select
+                  <SearchableSelect
                     value={participantSource}
                     onChange={(e) => setParticipantSource(e.target.value as any)}
                     className="w-full text-xs p-2.5 border rounded-lg bg-white"
@@ -719,7 +721,7 @@ export function SessionsBoard() {
                     <option value="PT_LINKED">اشتراك PT نشط</option>
                     <option value="FREE_GRANT">حصة مجانية (Free PT)</option>
                     <option value="CLASS_LINKED">اشتراك حصص جماعية</option>
-                  </select>
+                  </SearchableSelect>
                 </div>
               </div>
 

@@ -32,13 +32,17 @@ export const sellApi = {
   listMembersPage: async (
     page = 1,
     limit = 20,
-    search?: string
+    search?: string,
+    compact = false
   ): Promise<{ items: Member[]; total: number; page: number; limit: number; hasMore: boolean }> => {
     const params = new URLSearchParams();
     params.set("page", String(page));
     params.set("limit", String(limit));
     if (search && search.trim()) {
       params.set("search", search.trim());
+    }
+    if (compact) {
+      params.set("compact", "true");
     }
     const res = await http.get<any>(`/members?${params.toString()}`);
     const rawItems = Array.isArray(res) ? res : (res?.items || []);

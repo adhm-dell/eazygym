@@ -66,6 +66,9 @@ export class PayrollService {
                 plan: { select: { id: true, name: true } },
               },
             },
+            invoiceItem: {
+              select: { id: true, description: true },
+            },
           },
         },
       },
@@ -200,6 +203,12 @@ export class PayrollService {
     });
     if (!run) return;
 
+    const gym = await this.prisma.gym.findUnique({
+      where: { id: gymId },
+      select: { classCommissionPercent: true },
+    });
+    const classCommissionPercent = Number((gym as any)?.classCommissionPercent ?? 50);
+
     const { year, month } = run;
     const monthStart = new Date(Date.UTC(year, month - 1, 1, 0, 0, 0));
     const monthEnd = new Date(Date.UTC(year, month, 0, 23, 59, 59, 999));
@@ -236,38 +245,8 @@ export class PayrollService {
         });
       }
 
-      // 2. If COACH: calculate Commission and Adjustments
+      // 2. If COACH: calculate PT Commission, Class Commission, and Adjustments
       if (staff.role === StaffRole.COACH) {
-        // Collected revenue in the month
-        const allocations = await this.prisma.paymentAllocation.findMany({
-          where: {
-            gymId,
-            coachId: staff.id,
-            createdAt: { gte: monthStart, lte: monthEnd },
-          },
-        });
-
-        const collectedMinor = allocations.reduce(
-          (sum, a) => sum + toMinor(Number(a.amount)),
-          0
-        );
-
-        const rawTiers = await this.commissionsService.getTiers(gymId, staff.id);
-        const domainTiers: Tier[] = rawTiers.map((t) => ({
-          minRevenue: toMinor(t.minRevenue),
-          percent: t.percent,
-        }));
-
-        if (domainTiers.length === 0) {
-          throw new BadRequestException({
-            statusCode: 400,
-            code: "NO_TIERS_CONFIGURED",
-            message: `No commission tiers configured for gym or coach ${staff.name}`,
-          });
-        }
-
-        const tier = pickTier(domainTiers, collectedMinor);
-
         // Eligible entries: dueDate <= monthEnd, status != VOID, payrollRunId == null
         const entries = await this.prisma.commissionEntry.findMany({
           where: {
@@ -277,28 +256,101 @@ export class PayrollService {
             payrollRunId: null,
             dueDate: { lte: monthEnd },
           },
+          include: {
+            subscription: {
+              select: { id: true, kind: true, memberId: true },
+            },
+          },
         });
 
-        const domainEntries = entries.map((e) => ({
-          allocatedBase: toMinor(Number(e.allocatedBase)),
-          shareBps: e.shareBps,
+        const ptEntries = entries.filter((e) => e.subscription?.kind !== "CLASS");
+        const classEntries = entries.filter((e) => e.subscription?.kind === "CLASS");
+
+        // Collected revenue in the month (excluding CLASS so PT tiers stay pure)
+        const allocations = await this.prisma.paymentAllocation.findMany({
+          where: {
+            gymId,
+            coachId: staff.id,
+            createdAt: { gte: monthStart, lte: monthEnd },
+          },
+          include: {
+            invoiceItem: {
+              select: {
+                subscription: {
+                  select: { kind: true },
+                },
+              },
+            },
+          },
+        });
+
+        const ptCollectedMinor = allocations
+          .filter((a) => a.invoiceItem?.subscription?.kind !== "CLASS")
+          .reduce((sum, a) => sum + toMinor(Number(a.amount)), 0);
+
+        const rawTiers = await this.commissionsService.getTiers(gymId, staff.id);
+        const domainTiers: Tier[] = rawTiers.map((t) => ({
+          minRevenue: toMinor(t.minRevenue),
+          percent: t.percent,
         }));
 
-        const result = monthlyCommission({
-          entries: domainEntries,
-          tier,
-        });
+        if (domainTiers.length === 0 && ptEntries.length > 0) {
+          throw new BadRequestException({
+            statusCode: 400,
+            code: "NO_TIERS_CONFIGURED",
+            message: `No commission tiers configured for gym or coach ${staff.name}`,
+          });
+        }
 
-        if (entries.length > 0) {
+        if (ptEntries.length > 0) {
+          const tier = pickTier(domainTiers, ptCollectedMinor);
+          const ptDomainEntries = ptEntries.map((e) => ({
+            allocatedBase: toMinor(Number(e.allocatedBase)),
+            shareBps: e.shareBps,
+          }));
+
+          const ptResult = monthlyCommission({
+            entries: ptDomainEntries,
+            tier,
+          });
+
           await this.prisma.payrollLine.create({
             data: {
               payrollRunId: runId,
               staffId: staff.id,
               kind: PayrollLineKind.COMMISSION,
-              amount: fromMinor(result.commission),
-              collectedRevenue: fromMinor(collectedMinor),
+              amount: fromMinor(ptResult.commission),
+              collectedRevenue: fromMinor(ptCollectedMinor),
               tierPercent: tier.percent,
-              description: `عمولة تدريب شخصي PT (إيراد محصل: ${fromMinor(collectedMinor)} ج.م - شريحة: ${tier.percent}%)`,
+              description: `عمولة تدريب شخصي PT (إيراد محصل: ${fromMinor(ptCollectedMinor)} ج.م - شريحة: ${tier.percent}%)`,
+            },
+          });
+        }
+
+        if (classEntries.length > 0) {
+          const classDomainEntries = classEntries.map((e) => ({
+            allocatedBase: toMinor(Number(e.allocatedBase)),
+            shareBps: e.shareBps,
+          }));
+
+          const classResult = monthlyCommission({
+            entries: classDomainEntries,
+            tier: { minRevenue: 0, percent: classCommissionPercent },
+          });
+
+          const classSubscribersCount = new Set(
+            classEntries.map((e) => e.subscription?.memberId || e.subscriptionId || e.id)
+          ).size;
+
+          await this.prisma.payrollLine.create({
+            data: {
+              payrollRunId: runId,
+              staffId: staff.id,
+              kind: PayrollLineKind.COMMISSION,
+              amount: fromMinor(classResult.commission),
+              collectedRevenue: fromMinor(classResult.commissionableBase),
+              tierPercent: classCommissionPercent,
+              description: `عمولة الحصص الجماعية Classes (${classSubscribersCount} مشترك · نسبة ${classCommissionPercent}%)`,
             },
           });
         }
@@ -329,7 +381,9 @@ export class PayrollService {
                 staffId: staff.id,
                 kind: PayrollLineKind.ADJUSTMENT,
                 amount: fromMinor(diffMinor),
-                description: `تسوية عمولة محصلة لاحقاً/مرتجع لاشتراك #${pe.subscriptionId} (محطة ${pe.milestoneIndex})`,
+                description: pe.subscriptionId
+                  ? `تسوية عمولة محصلة لاحقاً/مرتجع لاشتراك #${pe.subscriptionId} (محطة ${pe.milestoneIndex})`
+                  : `تسوية عمولة لحصة برايفت فردية #${pe.invoiceItemId || pe.id}`,
               },
             });
           }
@@ -445,17 +499,37 @@ export class PayrollService {
     const monthStart = new Date(Date.UTC(year, month - 1, 1, 0, 0, 0));
     const monthEnd = new Date(Date.UTC(year, month, 0, 23, 59, 59, 999));
 
+    const gym = await this.prisma.gym.findUnique({
+      where: { id: gymId },
+      select: { classCommissionPercent: true },
+    });
+    const classCommissionPercent = Number((gym as any)?.classCommissionPercent ?? 50);
+
     return this.prisma.$transaction(async (tx) => {
-      // Find all coaches with commission lines
+      // Find all coaches with commission lines (a coach may have a PT line and/or a Classes line)
       const commissionLines = await tx.payrollLine.findMany({
         where: { payrollRunId: run.id, kind: PayrollLineKind.COMMISSION },
       });
 
+      const coachPercents = new Map<string, { ptPercent: number; classPercent: number }>();
       for (const line of commissionLines) {
-        const coachId = line.staffId;
-        const tierPercent = Number(line.tierPercent || 0);
+        const current = coachPercents.get(line.staffId) || {
+          ptPercent: 0,
+          classPercent: classCommissionPercent,
+        };
+        const isClassLine =
+          typeof line.description === "string" &&
+          (line.description.includes("الحصص الجماعية") || line.description.includes("Classes"));
+        if (isClassLine) {
+          current.classPercent = Number(line.tierPercent ?? classCommissionPercent);
+        } else {
+          current.ptPercent = Number(line.tierPercent ?? 0);
+        }
+        coachPercents.set(line.staffId, current);
+      }
 
-        // Find entries included
+      for (const [coachId, percents] of coachPercents.entries()) {
+        // Find entries included (with subscription kind to pick PT vs Class percent accurately)
         const entries = await tx.commissionEntry.findMany({
           where: {
             gymId,
@@ -464,19 +538,26 @@ export class PayrollService {
             status: { not: CommissionEntryStatus.VOID },
             dueDate: { lte: monthEnd },
           },
+          include: {
+            subscription: {
+              select: { kind: true },
+            },
+          },
         });
 
         for (const entry of entries) {
+          const isClass = entry.subscription?.kind === "CLASS";
+          const appliedPercent = isClass ? percents.classPercent : percents.ptPercent;
           const entryAmountMinor = percentOf(
             bpsOf(toMinor(Number(entry.allocatedBase)), entry.shareBps),
-            tierPercent
+            appliedPercent
           );
 
           await tx.commissionEntry.update({
             where: { id: entry.id },
             data: {
               status: CommissionEntryStatus.PAID,
-              tierPercent,
+              tierPercent: appliedPercent,
               amount: fromMinor(entryAmountMinor),
               payrollRunId: run.id,
             },

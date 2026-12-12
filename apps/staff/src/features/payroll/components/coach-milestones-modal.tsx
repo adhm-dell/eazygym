@@ -95,16 +95,24 @@ export function CoachMilestonesModal({
               </div>
 
               <div className="p-3 rounded-xl bg-[#F2F4F1] border border-[#E1E5DF]">
-                <span className="text-[11px] text-[#5B6470] block font-medium">المحصل الفعلي (PT)</span>
+                <span className="text-[11px] text-[#5B6470] block font-medium">عمولة PT (شريحة {data.currentTier?.percent || 0}%)</span>
                 <span className="text-base font-bold text-[#14181F] tabular-nums">
-                  {data.collectedRevenue?.toLocaleString() || 0} ج.م
+                  {(data.ptCommissionAmount ?? data.commissionAmount ?? 0).toLocaleString()} ج.م
+                </span>
+                <span className="text-[10px] text-[#5B6470] block">
+                  محصل: {data.collectedRevenue?.toLocaleString() || 0} ج.م
                 </span>
               </div>
 
-              <div className="p-3 rounded-xl bg-[#F2F4F1] border border-[#E1E5DF]">
-                <span className="text-[11px] text-[#5B6470] block font-medium">الشريحة الحالية</span>
-                <span className="text-base font-bold text-[#14181F] tabular-nums">
-                  {data.currentTier?.percent || 0}%
+              <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200">
+                <span className="text-[11px] text-amber-900 block font-bold">
+                  عمولة الكلاسيس ({data.classCommissionPercent ?? 50}%)
+                </span>
+                <span className="text-base font-bold text-amber-950 tabular-nums">
+                  {(data.classCommissionAmount ?? 0).toLocaleString()} ج.م
+                </span>
+                <span className="text-[10px] text-amber-800 block">
+                  {data.classSubscribersCount ?? 0} مشترك · أساس {(data.classCommissionableBase ?? 0).toLocaleString()} ج.م
                 </span>
               </div>
 
@@ -136,7 +144,9 @@ export function CoachMilestonesModal({
 
             {/* Milestones Schedule Table */}
             <div>
-              <h4 className="text-sm font-bold text-[#14181F] mb-2">جدول المحطات للاشتراكات الشخصية (PT)</h4>
+              <h4 className="text-sm font-bold text-[#14181F] mb-2">
+                جدول المحطات المستحقة (التدريب الشخصي PT والحصص الجماعية Classes)
+              </h4>
 
               {data.entries?.length === 0 ? (
                 <div className="p-6 text-center text-xs text-[#5B6470] bg-[#F2F4F1] rounded-xl">
@@ -148,43 +158,65 @@ export function CoachMilestonesModal({
                     <thead className="bg-[#F2F4F1] border-b border-[#E1E5DF] text-[#5B6470] font-semibold">
                       <tr>
                         <th className="py-2 px-3 text-start">المشترك</th>
-                        <th className="py-2 px-3 text-start">الباقة</th>
+                        <th className="py-2 px-3 text-start">النوع / الباقة</th>
                         <th className="py-2 px-3 text-center">المحطة</th>
-                        <th className="py-2 px-3 text-end">القيمة</th>
                         <th className="py-2 px-3 text-end">المحصل (Base)</th>
-                        <th className="py-2 px-3 text-center">الحصة</th>
-                        <th className="py-2 px-3 text-start">تاريخ الاستحقاق</th>
+                        <th className="py-2 px-3 text-center">النسبة</th>
+                        <th className="py-2 px-3 text-end">العمولة</th>
+                        <th className="py-2 px-3 text-start">الاستحقاق</th>
                         <th className="py-2 px-3 text-center">الحالة</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#E1E5DF]">
-                      {data.entries?.map((entry: any) => (
-                        <tr key={entry.id} className="hover:bg-[#F9FAF9]">
-                          <td className="py-2 px-3 font-bold text-[#14181F]">
-                            {entry.member?.name || "مشترك"}
-                            <span className="block text-[10px] text-[#5B6470] font-normal">
-                              كود: {entry.member?.code || "—"}
-                            </span>
-                          </td>
-                          <td className="py-2 px-3 text-[#5B6470]">{entry.plan?.name || "PT"}</td>
-                          <td className="py-2 px-3 text-center font-bold text-[#14181F]">
-                            #{entry.milestoneIndex}
-                          </td>
-                          <td className="py-2 px-3 text-end font-medium tabular-nums">
-                            {entry.baseAmount?.toLocaleString()} ج.م
-                          </td>
-                          <td className="py-2 px-3 text-end font-bold text-[#14181F] tabular-nums">
-                            {entry.allocatedBase?.toLocaleString()} ج.م
-                          </td>
-                          <td className="py-2 px-3 text-center font-semibold text-[#5B6470]">
-                            {Math.round(entry.shareBps / 100)}%
-                          </td>
-                          <td className="py-2 px-3 text-start text-[#5B6470] tabular-nums">
-                            {new Date(entry.dueDate).toLocaleDateString("ar-EG")}
-                          </td>
-                          <td className="py-2 px-3 text-center">{getStatusBadge(entry.status)}</td>
-                        </tr>
-                      ))}
+                      {data.entries?.map((entry: any) => {
+                        const isClass = entry.entryKind === "CLASS";
+                        return (
+                          <tr key={entry.id} className="hover:bg-[#F9FAF9]">
+                            <td className="py-2 px-3 font-bold text-[#14181F]">
+                              {entry.member?.name || "مشترك"}
+                              <span className="block text-[10px] text-[#5B6470] font-normal">
+                                كود: {entry.member?.code || "—"}
+                              </span>
+                            </td>
+                            <td className="py-2 px-3 text-[#5B6470]">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <Badge variant={isClass ? "w" : "default"} className="text-[10px]">
+                                  {isClass ? "كلاس" : "PT"}
+                                </Badge>
+                                <span className="font-semibold text-[#14181F]">
+                                  {entry.plan?.name || (isClass ? "كلاس" : "PT")}
+                                </span>
+                              </div>
+                              {isClass && entry.className && (
+                                <span className="block text-[10px] text-amber-800 mt-0.5 font-medium">
+                                  الكلاس: {entry.className}
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2 px-3 text-center font-bold text-[#14181F]">
+                              #{entry.milestoneIndex}
+                              {entry.shareBps < 10000 && (
+                                <span className="block text-[10px] text-[#5B6470] font-normal">
+                                  ({Math.round(entry.shareBps / 100)}%)
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2 px-3 text-end font-bold text-[#14181F] tabular-nums">
+                              {entry.allocatedBase?.toLocaleString()} ج.م
+                            </td>
+                            <td className="py-2 px-3 text-center font-bold text-[#14181F] tabular-nums">
+                              {entry.appliedPercent ?? (isClass ? data.classCommissionPercent ?? 50 : data.currentTier?.percent ?? 0)}%
+                            </td>
+                            <td className="py-2 px-3 text-end font-black text-emerald-700 tabular-nums">
+                              {(entry.estimatedCommission ?? 0).toLocaleString()} ج.م
+                            </td>
+                            <td className="py-2 px-3 text-start text-[#5B6470] tabular-nums">
+                              {new Date(entry.dueDate).toLocaleDateString("ar-EG")}
+                            </td>
+                            <td className="py-2 px-3 text-center">{getStatusBadge(entry.status)}</td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

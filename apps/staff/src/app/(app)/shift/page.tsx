@@ -19,7 +19,9 @@ import {
   Check,
   ShieldCheck,
 } from "lucide-react";
-import { useToast, Button, Dialog } from "@gym/ui";
+import { useToast, Button, Dialog,
+  SearchableSelect,
+} from "@gym/ui";
 import { useShift } from "../../../lib/shift-context";
 import { shiftApi } from "../../../features/shift/api";
 import { formatMoney } from "../../../lib/money";
@@ -929,7 +931,7 @@ export default function ShiftManagementPage() {
 
               {/* Filters */}
               <div className="flex flex-wrap items-center gap-3">
-                <select
+                <SearchableSelect
                   value={historyStaffFilter}
                   onChange={(e) => setHistoryStaffFilter(e.target.value)}
                   className="px-3 py-1.5 bg-[#F2F4F1] border border-[#E1E5DF] rounded-xl text-[12px] font-bold text-[#14181F]"
@@ -940,9 +942,9 @@ export default function ShiftManagementPage() {
                       {s.name}
                     </option>
                   ))}
-                </select>
+                </SearchableSelect>
 
-                <select
+                <SearchableSelect
                   value={historySettlementFilter}
                   onChange={(e) => setHistorySettlementFilter(e.target.value as any)}
                   className="px-3 py-1.5 bg-[#F2F4F1] border border-[#E1E5DF] rounded-xl text-[12px] font-bold text-[#14181F]"
@@ -950,7 +952,7 @@ export default function ShiftManagementPage() {
                   <option value="all">كل حالات الاستلام والتسوية</option>
                   <option value="unsettled">بانتظار استلام الإدارة</option>
                   <option value="settled">مستلمة ومسواة من الإدارة</option>
-                </select>
+                </SearchableSelect>
 
                 <label className="flex items-center gap-2 cursor-pointer text-[12px] font-bold text-[#14181F] bg-[#F2F4F1] px-3 py-1.5 rounded-xl border border-[#E1E5DF]">
                   <input

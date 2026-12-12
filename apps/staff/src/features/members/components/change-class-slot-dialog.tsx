@@ -2,7 +2,9 @@
 
 import React, { useState, useEffect } from "react";
 import { AlertCircle, Calendar, Sparkles } from "lucide-react";
-import { Dialog, Button } from "@gym/ui";
+import { Dialog, Button,
+  SearchableSelect,
+} from "@gym/ui";
 import { classesApi, type ClassScheduleItem } from "../../classes/api";
 import { subscriptionsApi } from "../../subscriptions/api";
 
@@ -136,7 +138,7 @@ export function ChangeClassSlotDialog({
           <label className="font-bold text-[#14181F] block mb-1.5">
             اختر الحصة المجدولة المطلوبة:
           </label>
-          <select
+          <SearchableSelect
             value={selectedSlotId}
             onChange={(e) => setSelectedSlotId(e.target.value)}
             disabled={isLoading || isSubmitting}
@@ -147,7 +149,7 @@ export function ChangeClassSlotDialog({
                 {cs.name} · {daysAr[cs.dayOfWeek] || ""} ({cs.startTime} - {cs.endTime}) · كابتن {cs.coach?.name || "غير محدد"} (سعة {cs.capacity})
               </option>
             ))}
-          </select>
+          </SearchableSelect>
         </div>
 
         {selectedSchedule && (

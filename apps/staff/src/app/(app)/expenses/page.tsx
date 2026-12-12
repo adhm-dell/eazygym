@@ -8,7 +8,9 @@ import {
   Ban,
   ShieldAlert,
 } from "lucide-react";
-import { useToast, Button, Dialog } from "@gym/ui";
+import { useToast, Button, Dialog,
+  SearchableSelect,
+} from "@gym/ui";
 import { useShift } from "../../../lib/shift-context";
 import { shiftApi } from "../../../features/shift/api";
 import { formatMoney } from "../../../lib/money";
@@ -256,7 +258,7 @@ export default function ExpensesPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            <select
+            <SearchableSelect
               value={selectedCategory}
               onChange={(e) => setSelectedCategory(e.target.value)}
               className="px-3 py-2 bg-[#F2F4F1] border border-[#E1E5DF] rounded-xl text-[12px] font-bold text-[#14181F]"
@@ -267,7 +269,7 @@ export default function ExpensesPage() {
               <option value="مطبوعات وأدوات مكتبية">مطبوعات وأدوات مكتبية</option>
               <option value="مياه ومشروبات">مياه ومشروبات</option>
               <option value="أخرى">أخرى</option>
-            </select>
+            </SearchableSelect>
 
             <div className="flex items-center gap-1 bg-[#F2F4F1] p-1 rounded-xl text-[12px]">
               <button

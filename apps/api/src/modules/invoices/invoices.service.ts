@@ -17,7 +17,7 @@ import {
   settleTender,
   type CartItem,
 } from "@gym/domain";
-import { decimalToPiasters, piastersToDecimal } from "@gym/db";
+import { CommissionEntryStatus, decimalToPiasters, piastersToDecimal } from "@gym/db";
 import type { CreateInvoiceDto, CollectPaymentDto } from "@gym/contracts";
 
 interface PricedItem {
@@ -25,6 +25,7 @@ interface PricedItem {
   planId?: string | null;
   serviceId?: string | null;
   productId?: string | null;
+  coachId?: string | null;
   description: string;
   quantity: number;
   unitPricePiasters: number;
@@ -132,36 +133,65 @@ export class InvoicesService {
           subscriptionOptions: item.subscription || (item as any).subscriptionOptions,
         });
       } else if (item.kind === "SERVICE") {
-        if (!item.serviceId) {
+        let resolvedCoachId: string | null = null;
+        if (item.coachId) {
+          const coach = await this.prisma.staff.findFirst({
+            where: { id: item.coachId, gymId, isActive: true },
+            select: { id: true },
+          });
+          if (!coach) {
+            throw new NotFoundException({
+              statusCode: 404,
+              code: "COACH_NOT_FOUND",
+              message: "الكابتن المختار غير موجود أو غير نشط",
+            });
+          }
+          resolvedCoachId = coach.id;
+        }
+
+        if (item.serviceId) {
+          const service = await this.prisma.service.findFirst({
+            where: { id: item.serviceId, gymId, isActive: true },
+          });
+          if (!service) {
+            throw new NotFoundException({
+              statusCode: 404,
+              code: "SERVICE_NOT_FOUND",
+              message: `Service ${item.serviceId} not found or inactive`,
+            });
+          }
+          const unitPrice =
+            item.unitPrice !== undefined
+              ? item.unitPrice
+              : decimalToPiasters(service.price);
+
+          pricedItems.push({
+            kind: "SERVICE",
+            serviceId: service.id,
+            coachId: resolvedCoachId,
+            description: item.description?.trim() || service.name,
+            quantity: item.quantity,
+            unitPricePiasters: unitPrice,
+            grossTotalPiasters: unitPrice * item.quantity,
+          });
+        } else if (item.description && item.unitPrice !== undefined) {
+          // Ad-hoc single session / day-pass service item (e.g. when no catalog service is configured yet)
+          pricedItems.push({
+            kind: "SERVICE",
+            serviceId: null,
+            coachId: resolvedCoachId,
+            description: item.description.trim(),
+            quantity: item.quantity,
+            unitPricePiasters: item.unitPrice,
+            grossTotalPiasters: item.unitPrice * item.quantity,
+          });
+        } else {
           throw new BadRequestException({
             statusCode: 400,
             code: "INVALID_ITEM",
-            message: "serviceId is required for service items",
+            message: "serviceId or description+unitPrice is required for service items",
           });
         }
-        const service = await this.prisma.service.findFirst({
-          where: { id: item.serviceId, gymId, isActive: true },
-        });
-        if (!service) {
-          throw new NotFoundException({
-            statusCode: 404,
-            code: "SERVICE_NOT_FOUND",
-            message: `Service ${item.serviceId} not found or inactive`,
-          });
-        }
-        const unitPrice =
-          item.unitPrice !== undefined
-            ? item.unitPrice
-            : decimalToPiasters(service.price);
-
-        pricedItems.push({
-          kind: "SERVICE",
-          serviceId: service.id,
-          description: service.name,
-          quantity: item.quantity,
-          unitPricePiasters: unitPrice,
-          grossTotalPiasters: unitPrice * item.quantity,
-        });
       } else if (item.kind === "PRODUCT") {
         if (!item.productId) {
           throw new BadRequestException({
@@ -364,6 +394,45 @@ export class InvoicesService {
 
     // Execute atomic serializable transaction
     const result = await this.prisma.runInTransaction(async (tx) => {
+      // 0. Upsert Walk-in / Day-Pass Visitor if provided
+      let resolvedVisitor: any = null;
+      if (!dto.memberId && dto.visitor) {
+        const vName = dto.visitor.name.trim();
+        const vPhone = dto.visitor.phone.trim();
+        const vNationalId = dto.visitor.nationalId?.trim() || null;
+        const vNotes = dto.visitor.notes?.trim() || null;
+
+        let existingVisitor = dto.visitor.id
+          ? await tx.visitor.findFirst({ where: { id: dto.visitor.id, gymId } })
+          : null;
+        if (!existingVisitor) {
+          existingVisitor = await tx.visitor.findFirst({
+            where: { gymId, phone: vPhone },
+          });
+        }
+
+        if (existingVisitor) {
+          resolvedVisitor = await tx.visitor.update({
+            where: { id: existingVisitor.id },
+            data: {
+              name: vName || existingVisitor.name,
+              nationalId: vNationalId || existingVisitor.nationalId,
+              notes: vNotes !== null ? vNotes : existingVisitor.notes,
+            },
+          });
+        } else {
+          resolvedVisitor = await tx.visitor.create({
+            data: {
+              gymId,
+              name: vName,
+              phone: vPhone,
+              nationalId: vNationalId,
+              notes: vNotes,
+            },
+          });
+        }
+      }
+
       // 1. Invoice
       const invoiceCount = await tx.invoice.count({ where: { gymId } });
       const invoiceNumber = invoiceCount + 1;
@@ -373,6 +442,7 @@ export class InvoicesService {
           gymId,
           number: invoiceNumber,
           memberId: dto.memberId || null,
+          visitorId: resolvedVisitor?.id || null,
           status: actualCollected >= netInvoiceTotal ? "PAID" : "OPEN",
           subtotal: piastersToDecimal(subtotal),
           discount: piastersToDecimal(totalDiscount),
@@ -389,10 +459,19 @@ export class InvoicesService {
       // 2. InvoiceItems & Subscriptions
       const createdItems: any[] = [];
       const createdSubscriptions: any[] = [];
+      const itemSubMap = new Map<string, any>();
 
       for (let i = 0; i < pricedItems.length; i++) {
         const pItem = pricedItems[i]!;
         const netTotal = netItemTotals[i] ?? 0;
+
+        const initialCoachId =
+          pItem.coachId ||
+          (pItem.subscriptionOptions?.coachId &&
+          pItem.subscriptionOptions.coachId !== "AUTO" &&
+          pItem.subscriptionOptions.coachId !== "ROTATION"
+            ? pItem.subscriptionOptions.coachId
+            : null);
 
         const invItem = await tx.invoiceItem.create({
           data: {
@@ -405,6 +484,7 @@ export class InvoicesService {
             planId: pItem.planId || null,
             serviceId: pItem.serviceId || null,
             productId: pItem.productId || null,
+            coachId: initialCoachId,
           },
         });
         createdItems.push(invItem);
@@ -427,6 +507,17 @@ export class InvoicesService {
             createdById: actorId,
           });
           createdSubscriptions.push(sub);
+          itemSubMap.set(invItem.id, sub);
+
+          // Persist resolved PT coach (important when coachId was AUTO/ROTATION)
+          const resolvedCoachId = (sub as any).resolvedCoachId || null;
+          if (resolvedCoachId && resolvedCoachId !== invItem.coachId) {
+            await tx.invoiceItem.update({
+              where: { id: invItem.id },
+              data: { coachId: resolvedCoachId },
+            });
+            invItem.coachId = resolvedCoachId;
+          }
         } else if (pItem.kind === "PRODUCT") {
           await tx.product.update({
             where: { id: pItem.productId! },
@@ -480,16 +571,68 @@ export class InvoicesService {
 
         for (let j = 0; j < createdItems.length; j++) {
           const allocAmount = itemAllocations[j];
+          const itemRow = createdItems[j]!;
+          const netTotal = netItemTotals[j] ?? 0;
           if (allocAmount && allocAmount > 0) {
-            await tx.paymentAllocation.create({
-              data: {
-                gymId,
-                paymentId: paymentRow.id,
-                invoiceItemId: createdItems[j]!.id,
-                amount: piastersToDecimal(allocAmount),
-                coachId: pricedItems[j]?.subscriptionOptions?.coachId || null,
-              },
-            });
+            const linkedSub = itemSubMap.get(itemRow.id);
+            const effectiveCoachId =
+              (linkedSub as any)?.resolvedCoachId ||
+              itemRow.coachId ||
+              pricedItems[j]?.coachId ||
+              null;
+            const commBasePiasters: number | null =
+              linkedSub && (linkedSub as any).commissionBasePiasters !== undefined
+                ? (linkedSub as any).commissionBasePiasters
+                : null;
+
+            // For Bundle/Premium plans where coach commission base < total plan price
+            // (e.g. 1500 total = 400 Gym + 1100 PT), split PaymentAllocation into
+            // coach-attributed PT slice + non-commissionable Gym slice.
+            if (
+              effectiveCoachId &&
+              commBasePiasters !== null &&
+              netTotal > 0 &&
+              commBasePiasters < netTotal
+            ) {
+              const coachPortion = Math.min(
+                allocAmount,
+                Math.max(0, Math.round((allocAmount * commBasePiasters) / netTotal))
+              );
+              const gymPortion = allocAmount - coachPortion;
+
+              if (coachPortion > 0) {
+                await tx.paymentAllocation.create({
+                  data: {
+                    gymId,
+                    paymentId: paymentRow.id,
+                    invoiceItemId: itemRow.id,
+                    amount: piastersToDecimal(coachPortion),
+                    coachId: effectiveCoachId,
+                  },
+                });
+              }
+              if (gymPortion > 0) {
+                await tx.paymentAllocation.create({
+                  data: {
+                    gymId,
+                    paymentId: paymentRow.id,
+                    invoiceItemId: itemRow.id,
+                    amount: piastersToDecimal(gymPortion),
+                    coachId: null,
+                  },
+                });
+              }
+            } else {
+              await tx.paymentAllocation.create({
+                data: {
+                  gymId,
+                  paymentId: paymentRow.id,
+                  invoiceItemId: itemRow.id,
+                  amount: piastersToDecimal(allocAmount),
+                  coachId: effectiveCoachId,
+                },
+              });
+            }
           }
         }
       }
@@ -532,6 +675,39 @@ export class InvoicesService {
         await this.commissionsService.recomputeAllocation(tx, gymId, sub.id);
       }
 
+      // Create immediate EARNED CommissionEntry for single PT service items with a coachId
+      const saleTime = new Date();
+      for (let i = 0; i < createdItems.length; i++) {
+        const pItem = pricedItems[i]!;
+        const invItem = createdItems[i]!;
+        const netTotal = netItemTotals[i] ?? 0;
+        if (pItem.kind === "SERVICE" && pItem.coachId && netTotal > 0) {
+          const allocsForItem = await tx.paymentAllocation.findMany({
+            where: { invoiceItemId: invItem.id },
+          });
+          const itemCollectedPiasters = allocsForItem.reduce(
+            (sum: number, a: any) => sum + decimalToPiasters(a.amount),
+            0
+          );
+
+          await tx.commissionEntry.create({
+            data: {
+              gymId,
+              subscriptionId: null,
+              invoiceItemId: invItem.id,
+              coachId: pItem.coachId,
+              milestoneIndex: 1,
+              periodStart: saleTime,
+              dueDate: saleTime,
+              baseAmount: piastersToDecimal(netTotal),
+              shareBps: 10000,
+              allocatedBase: piastersToDecimal(Math.min(netTotal, itemCollectedPiasters)),
+              status: CommissionEntryStatus.EARNED,
+            },
+          });
+        }
+      }
+
       let invoiceRotation: any = null;
       for (const sub of createdSubscriptions) {
         if ((sub as any).rotation) {
@@ -540,8 +716,44 @@ export class InvoicesService {
         }
       }
 
+      // Auto check-in walk-in / single-session guest when requested
+      let visitorCheckedIn = false;
+      const shouldCheckInVisitor =
+        Boolean(resolvedVisitor) &&
+        (dto.checkInVisitor === true ||
+          (dto.checkInVisitor !== false &&
+            pricedItems.some((p) => p.kind === "SERVICE")));
+
+      if (resolvedVisitor && shouldCheckInVisitor) {
+        await tx.visitorAttendance.create({
+          data: {
+            gymId,
+            visitorId: resolvedVisitor.id,
+            invitedByMemberId: null,
+            subscriptionId: null,
+            invoiceId: invoice.id,
+          },
+        });
+
+        await tx.accessLog.create({
+          data: {
+            gymId,
+            memberId: null,
+            visitorId: resolvedVisitor.id,
+            subscriptionId: null,
+            allowed: true,
+            reason: "DAY_PASS",
+            scannedById: actorId,
+          },
+        });
+
+        visitorCheckedIn = true;
+      }
+
       return {
         ...invoice,
+        visitor: resolvedVisitor,
+        checkedIn: visitorCheckedIn,
         items: createdItems,
         payments: createdPayments,
         subscriptions: createdSubscriptions,
@@ -566,12 +778,15 @@ export class InvoicesService {
         number: result.number,
         total: netInvoiceTotal,
         discount: totalDiscount,
+        visitorId: result.visitor?.id || null,
+        checkedIn: result.checkedIn,
       },
     });
 
     const fullInvoice = await this.getById(gymId, result.id);
     return {
       ...fullInvoice,
+      checkedIn: result.checkedIn,
       rotation: result.rotation,
     };
   }
@@ -586,6 +801,7 @@ export class InvoicesService {
       orderBy: { createdAt: "desc" },
       include: {
         member: { select: { id: true, name: true, phone: true, code: true } },
+        visitor: { select: { id: true, name: true, phone: true, nationalId: true } },
         items: true,
         payments: true,
       },
@@ -604,6 +820,7 @@ export class InvoicesService {
         number: inv.number,
         status: inv.status,
         member: inv.member,
+        visitor: inv.visitor,
         subtotal: decimalToPiasters(inv.subtotal),
         discount: decimalToPiasters(inv.discount),
         total,
@@ -621,6 +838,7 @@ export class InvoicesService {
       where: { id, gymId },
       include: {
         member: { select: { id: true, name: true, phone: true, code: true } },
+        visitor: { select: { id: true, name: true, phone: true, nationalId: true } },
         items: {
           include: {
             allocations: true,
@@ -656,6 +874,7 @@ export class InvoicesService {
       number: inv.number,
       status: inv.status,
       member: inv.member,
+      visitor: inv.visitor,
       subtotal: decimalToPiasters(inv.subtotal),
       discount: decimalToPiasters(inv.discount),
       total,
@@ -671,6 +890,7 @@ export class InvoicesService {
         quantity: it.quantity,
         unitPrice: decimalToPiasters(it.unitPrice),
         total: decimalToPiasters(it.total),
+        coachId: it.coachId || null,
         subscriptionId: it.subscription?.id || null,
       })),
       payments: inv.payments.map((p) => ({
@@ -689,7 +909,20 @@ export class InvoicesService {
     const inv = await this.prisma.invoice.findFirst({
       where: { id, gymId },
       include: {
-        items: true,
+        items: {
+          include: {
+            subscription: {
+              include: {
+                assignments: { where: { toDate: null } },
+                classSlots: {
+                  include: {
+                    classSchedule: { select: { coachId: true } },
+                  },
+                },
+              },
+            },
+          },
+        },
         payments: true,
       },
     });
@@ -743,15 +976,65 @@ export class InvoicesService {
 
         for (let j = 0; j < inv.items.length; j++) {
           const alloc = allocations[j];
+          const itemRow = inv.items[j]!;
           if (alloc && alloc > 0) {
-            await tx.paymentAllocation.create({
-              data: {
-                gymId,
-                paymentId: paymentRow.id,
-                invoiceItemId: inv.items[j]!.id,
-                amount: piastersToDecimal(alloc),
-              },
-            });
+            const sub = (itemRow as any).subscription;
+            const effectiveCoachId =
+              sub?.assignments?.[0]?.coachId ||
+              sub?.classSlots?.[0]?.classSchedule?.coachId ||
+              itemRow.coachId ||
+              null;
+            const itemTotalPiasters = itemTotals[j] ?? 0;
+            const commBasePiasters =
+              sub && sub.commissionBasePrice !== null && sub.commissionBasePrice !== undefined
+                ? decimalToPiasters(sub.commissionBasePrice)
+                : null;
+
+            if (
+              effectiveCoachId &&
+              commBasePiasters !== null &&
+              itemTotalPiasters > 0 &&
+              commBasePiasters < itemTotalPiasters
+            ) {
+              const coachPortion = Math.min(
+                alloc,
+                Math.max(0, Math.round((alloc * commBasePiasters) / itemTotalPiasters))
+              );
+              const gymPortion = alloc - coachPortion;
+
+              if (coachPortion > 0) {
+                await tx.paymentAllocation.create({
+                  data: {
+                    gymId,
+                    paymentId: paymentRow.id,
+                    invoiceItemId: itemRow.id,
+                    amount: piastersToDecimal(coachPortion),
+                    coachId: effectiveCoachId,
+                  },
+                });
+              }
+              if (gymPortion > 0) {
+                await tx.paymentAllocation.create({
+                  data: {
+                    gymId,
+                    paymentId: paymentRow.id,
+                    invoiceItemId: itemRow.id,
+                    amount: piastersToDecimal(gymPortion),
+                    coachId: null,
+                  },
+                });
+              }
+            } else {
+              await tx.paymentAllocation.create({
+                data: {
+                  gymId,
+                  paymentId: paymentRow.id,
+                  invoiceItemId: itemRow.id,
+                  amount: piastersToDecimal(alloc),
+                  coachId: effectiveCoachId,
+                },
+              });
+            }
           }
         }
       }
@@ -793,6 +1076,28 @@ export class InvoicesService {
 
       for (const sub of subs) {
         await this.commissionsService.recomputeAllocation(tx, gymId, sub.id);
+      }
+
+      // Recompute commission allocatedBase for any single PT service items on this invoice
+      for (const item of inv.items) {
+        if (item.kind === "SERVICE" && item.coachId) {
+          const itemAllocs = await tx.paymentAllocation.findMany({
+            where: { invoiceItemId: item.id },
+          });
+          const itemCollectedPiasters = itemAllocs.reduce(
+            (sum: number, a: any) => sum + decimalToPiasters(a.amount),
+            0
+          );
+          const itemTotalPiasters = decimalToPiasters(item.total);
+          await tx.commissionEntry.updateMany({
+            where: { invoiceItemId: item.id },
+            data: {
+              allocatedBase: piastersToDecimal(
+                Math.max(0, Math.min(itemTotalPiasters, itemCollectedPiasters))
+              ),
+            },
+          });
+        }
       }
     });
 
@@ -921,6 +1226,15 @@ export class InvoicesService {
           await tx.product.update({
             where: { id: item.productId },
             data: { stock: { increment: item.quantity } },
+          });
+        } else if (item.kind === "SERVICE" && item.coachId) {
+          await tx.commissionEntry.updateMany({
+            where: { invoiceItemId: item.id },
+            data: { allocatedBase: 0 },
+          });
+          await tx.commissionEntry.updateMany({
+            where: { invoiceItemId: item.id, payrollRunId: null },
+            data: { status: CommissionEntryStatus.VOID },
           });
         } else if (item.kind === "SUBSCRIPTION") {
           const subs = await tx.subscription.findMany({

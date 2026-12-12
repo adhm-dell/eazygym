@@ -32,6 +32,7 @@ export interface MemberListQuery {
   expiredUnrenewed?: boolean;
   page?: number;
   limit?: number;
+  compact?: boolean;
 }
 
 export function extractMemberPhoto(notes: string | null | undefined): { photoUrl: string | null; cleanNotes: string | null } {
@@ -71,12 +72,16 @@ export class MembersService {
       gymId: params.gymId,
     };
 
+    const andFilters: any[] = [];
+
     // If COACH, limit to assigned trainees
     if (params.userRole === "COACH" && params.userId) {
-      where.OR = [
-        { coachTrainees: { some: { coachId: params.userId } } },
-        { subscriptions: { some: { assignments: { some: { coachId: params.userId, toDate: null } } } } },
-      ];
+      andFilters.push({
+        OR: [
+          { coachTrainees: { some: { coachId: params.userId } } },
+          { subscriptions: { some: { assignments: { some: { coachId: params.userId, toDate: null } } } } },
+        ],
+      });
     }
 
     if (params.blocked !== undefined) {
@@ -85,11 +90,19 @@ export class MembersService {
 
     if (params.search) {
       const q = params.search.trim();
-      where.OR = [
-        { name: { contains: q, mode: "insensitive" } },
-        { phone: { contains: q } },
-        { code: { contains: q } },
-      ];
+      if (q) {
+        andFilters.push({
+          OR: [
+            { name: { contains: q, mode: "insensitive" } },
+            { phone: { contains: q } },
+            { code: { contains: q, mode: "insensitive" } },
+          ],
+        });
+      }
+    }
+
+    if (andFilters.length > 0) {
+      where.AND = [...(where.AND || []), ...andFilters];
     }
 
     if (params.coachId) {
@@ -138,6 +151,49 @@ export class MembersService {
       ];
     }
 
+    // Fast compact mode for paginated autocomplete dropdowns (POS & Check-in Scan):
+    // skips heavy wallet/subscription/allocation joins for low-latency lookup.
+    if (params.compact && !params.status && !params.expiredUnrenewed && !params.overdue && !params.expiringInDays) {
+      const [compactMembers, total] = await Promise.all([
+        this.prisma.member.findMany({
+          where,
+          orderBy: { createdAt: "desc" },
+          skip,
+          take: limit,
+          select: {
+            id: true,
+            gymId: true,
+            code: true,
+            name: true,
+            phone: true,
+            notes: true,
+            isBlocked: true,
+            createdAt: true,
+          },
+        }),
+        this.prisma.member.count({ where }),
+      ]);
+
+      return {
+        items: compactMembers.map((member) => {
+          const photoMeta = extractMemberPhoto(member.notes);
+          return {
+            id: member.id,
+            gymId: member.gymId,
+            code: member.code,
+            name: member.name,
+            phone: member.phone,
+            photoUrl: photoMeta.photoUrl,
+            isBlocked: member.isBlocked,
+            createdAt: member.createdAt.toISOString(),
+          };
+        }),
+        total,
+        page,
+        limit,
+      };
+    }
+
     const [members, total] = await Promise.all([
       this.prisma.member.findMany({
         where,
@@ -154,25 +210,39 @@ export class MembersService {
     const memberIds = members.map((m) => m.id);
 
     // Batch load subscriptions for these members (No N+1)
-    const subscriptions = await this.prisma.subscription.findMany({
-      where: {
-        memberId: { in: memberIds },
-        gymId: params.gymId,
-      },
-      include: {
-        plan: true,
-        freezes: { where: { endedAt: null } },
-        assignments: {
-          where: { toDate: null },
-          include: { coach: { select: { id: true, name: true } } },
-        },
-        invoiceItem: {
-          include: {
-            allocations: true,
-          },
-        },
-      },
-    });
+    const subscriptions =
+      memberIds.length > 0
+        ? await this.prisma.subscription.findMany({
+            where: {
+              memberId: { in: memberIds },
+              gymId: params.gymId,
+            },
+            include: {
+              plan: true,
+              freezes: { where: { endedAt: null } },
+              assignments: {
+                where: { toDate: null },
+                include: { coach: { select: { id: true, name: true } } },
+              },
+              classSlots: {
+                include: {
+                  classSchedule: {
+                    select: {
+                      id: true,
+                      name: true,
+                      coach: { select: { id: true, name: true } },
+                    },
+                  },
+                },
+              },
+              invoiceItem: {
+                include: {
+                  allocations: true,
+                },
+              },
+            },
+          })
+        : [];
 
     const subsByMember = new Map<string, typeof subscriptions>();
     for (const sub of subscriptions) {
@@ -240,7 +310,13 @@ export class MembersService {
         planName: s.plan.name,
         kind: s.plan.kind,
         status: s.status,
-        coachName: (s as any).assignments?.[0]?.coach?.name || null,
+        coachName:
+          (s as any).assignments?.[0]?.coach?.name ||
+          (s as any).classSlots?.[0]?.classSchedule?.coach?.name ||
+          null,
+        classNames: ((s as any).classSlots || [])
+          .map((cs: any) => cs.classSchedule?.name)
+          .filter(Boolean),
         daysLeft: Math.max(0, Math.ceil((s.endDate.getTime() - now.getTime()) / 86400000)),
       }));
 
@@ -279,7 +355,10 @@ export class MembersService {
         lastPlanName: lastEndedSub?.plan?.name || null,
         lastPlanKind: lastEndedSub?.plan?.kind || null,
         lastEndedAt: lastEndedSub?.endDate?.toISOString() || null,
-        currentCoachName: (activeSub as any)?.assignments?.[0]?.coach?.name || null,
+        currentCoachName:
+          (activeSub as any)?.assignments?.[0]?.coach?.name ||
+          (activeSub as any)?.classSlots?.[0]?.classSchedule?.coach?.name ||
+          null,
         activeSubscriptions,
         daysLeft: decision.daysLeft ?? null,
         walletBalance: member.wallet ? decimalToPiasters(member.wallet.balance) : 0,
@@ -337,6 +416,20 @@ export class MembersService {
             freezes: true,
             assignments: {
               include: { coach: { select: { id: true, name: true } } },
+            },
+            classSlots: {
+              include: {
+                classSchedule: {
+                  select: {
+                    id: true,
+                    name: true,
+                    dayOfWeek: true,
+                    startTime: true,
+                    endTime: true,
+                    coach: { select: { id: true, name: true } },
+                  },
+                },
+              },
             },
             invoiceItem: {
               include: {
@@ -467,7 +560,18 @@ export class MembersService {
         price: decimalToPiasters(s.price),
         sessionsLeft: s.totalSessions !== null ? Math.max(0, s.totalSessions - s.usedSessions) : null,
         totalSessions: s.totalSessions,
-        activeCoach: s.assignments.find((ca) => ca.toDate === null)?.coach || null,
+        activeCoach:
+          s.assignments.find((ca) => ca.toDate === null)?.coach ||
+          (s as any).classSlots?.[0]?.classSchedule?.coach ||
+          null,
+        classSlots: ((s as any).classSlots || []).map((cs: any) => ({
+          classScheduleId: cs.classScheduleId,
+          name: cs.classSchedule.name,
+          dayOfWeek: cs.classSchedule.dayOfWeek,
+          startTime: cs.classSchedule.startTime,
+          endTime: cs.classSchedule.endTime,
+          coach: cs.classSchedule.coach,
+        })),
         freezes: s.freezes,
       })),
       createdAt: member.createdAt.toISOString(),
@@ -496,7 +600,26 @@ export class MembersService {
       });
     }
 
-    const code = await this.numberingService.generateMemberCode(gymId);
+    const manualCode = dto.code?.trim();
+    let code: string;
+    if (manualCode) {
+      const existingCode = await this.prisma.member.findFirst({
+        where: {
+          gymId,
+          code: { equals: manualCode, mode: "insensitive" },
+        },
+      });
+      if (existingCode) {
+        throw new ConflictException({
+          statusCode: 409,
+          code: "CODE_EXISTS",
+          message: "كود العضو / الباركود مستخدم بالفعل لعضو آخر في هذا الجيم",
+        });
+      }
+      code = manualCode;
+    } else {
+      code = await this.numberingService.generateMemberCode(gymId);
+    }
     const initialPasswordHash = await this.authService.hashPassword(code);
     const packedNotes = packMemberPhoto(dto.notes, dto.photoUrl);
 
@@ -590,6 +713,33 @@ export class MembersService {
     }
 
     const data: any = {};
+    if (dto.code !== undefined) {
+      const trimmedCode = dto.code.trim();
+      if (!trimmedCode) {
+        throw new BadRequestException({
+          statusCode: 400,
+          code: "CODE_REQUIRED",
+          message: "كود العضو / الباركود مطلوب",
+        });
+      }
+      if (trimmedCode.toLowerCase() !== member.code.toLowerCase()) {
+        const existingCode = await this.prisma.member.findFirst({
+          where: {
+            gymId,
+            id: { not: memberId },
+            code: { equals: trimmedCode, mode: "insensitive" },
+          },
+        });
+        if (existingCode) {
+          throw new ConflictException({
+            statusCode: 409,
+            code: "CODE_EXISTS",
+            message: "كود العضو / الباركود مستخدم بالفعل لعضو آخر في هذا الجيم",
+          });
+        }
+      }
+      data.code = trimmedCode;
+    }
     if (dto.name !== undefined) data.name = dto.name;
     if (dto.phone !== undefined) data.phone = dto.phone.trim();
     if (dto.email !== undefined) data.email = dto.email;

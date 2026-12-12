@@ -20,7 +20,9 @@ import {
   Lock,
   AlertTriangle,
 } from "lucide-react";
-import { Button, Badge, Dialog } from "@gym/ui";
+import { Button, Badge, Dialog,
+  SearchableSelect,
+} from "@gym/ui";
 import { coachOpsApi } from "../api";
 import type { Member, Staff } from "@gym/contracts";
 
@@ -321,7 +323,7 @@ export function FitnessProfileIntakeDialog({
                 <Target className="h-4 w-4 text-[#5B6470]" />
                 <span>الهدف الرئيسي من الاشتراك:</span>
               </label>
-              <select
+              <SearchableSelect
                 value={goals}
                 onChange={(e) => setGoals(e.target.value)}
                 className="w-full text-xs p-2.5 bg-white border border-[#E1E5DF] rounded-xl font-bold focus:outline-none focus:ring-2 focus:ring-[#C6F24E]"
@@ -332,7 +334,7 @@ export function FitnessProfileIntakeDialog({
                 <option value="تأهيل بدني وعلاج طبيعي وتعديل قوام">تأهيل بدني وعلاج طبيعي وتعديل قوام</option>
                 <option value="زيادة الوزن وعلاج النحافة">زيادة الوزن وعلاج النحافة</option>
                 <option value="أخرى">هدف مخصص (اكتب أدناه)</option>
-              </select>
+              </SearchableSelect>
               <input
                 type="text"
                 value={customGoal}
@@ -348,7 +350,7 @@ export function FitnessProfileIntakeDialog({
                 <Briefcase className="h-4 w-4 text-[#5B6470]" />
                 <span>طبيعة العمل ونمط الحياة:</span>
               </label>
-              <select
+              <SearchableSelect
                 value={jobNature}
                 onChange={(e) => setJobNature(e.target.value)}
                 className="w-full text-xs p-2.5 bg-white border border-[#E1E5DF] rounded-xl font-bold focus:outline-none focus:ring-2 focus:ring-[#C6F24E]"
@@ -357,7 +359,7 @@ export function FitnessProfileIntakeDialog({
                 <option value="حركي ونشاط يومي معتدل">حركي ونشاط يومي معتدل</option>
                 <option value="عمل بدني شاق ومجهد">عمل بدني شاق ومجهد</option>
                 <option value="طالب / عمل حر">طالب / عمل حر</option>
-              </select>
+              </SearchableSelect>
 
               <label className="text-[11px] font-bold text-[#5B6470] mt-1 flex items-center gap-1">
                 <FileText className="h-3.5 w-3.5" />
@@ -512,7 +514,7 @@ export function FitnessProfileIntakeDialog({
 
                 <div className="mt-3 pt-2 border-t border-[#E1E5DF]">
                   {assignmentMode === "MANUAL" ? (
-                    <select
+                    <SearchableSelect
                       value={manualCoachId}
                       onChange={(e) => setManualCoachId(e.target.value)}
                       className="w-full text-xs font-bold p-1.5 bg-[#F2F4F1] border border-[#14181F] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#C6F24E]"
@@ -523,7 +525,7 @@ export function FitnessProfileIntakeDialog({
                           كابتن {c.name}
                         </option>
                       ))}
-                    </select>
+                    </SearchableSelect>
                   ) : (
                     <span className="text-[11px] text-[#5B6470]">اضغط هنا لتحديد مدرب معين بالاسم للعضو</span>
                   )}

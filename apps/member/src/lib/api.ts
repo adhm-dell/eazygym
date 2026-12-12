@@ -247,6 +247,43 @@ export const memberApi = {
         note: note || "فك التجميد بواسطة العضو عبر البوابة",
       }),
     }),
+
+  getTrainingOverview: () => memberRequest<any>("/training/my/overview"),
+
+  logWorkoutSession: (payload: {
+    workoutDayId?: string | null;
+    dayName: string;
+    startedAt?: string;
+    finishedAt?: string;
+    totalDuration?: number;
+    notes?: string | null;
+    exercises: Array<{
+      workoutDayExerciseId?: string | null;
+      exerciseName: string;
+      orderIndex: number;
+      sets: Array<{
+        setNumber: number;
+        reps: number;
+        weight: number;
+        rir?: number | null;
+      }>;
+    }>;
+  }) =>
+    memberRequest<any>("/training/my/workout-logs", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  logBodyWeight: (payload: {
+    weight: number;
+    smm?: number | null;
+    pbf?: number | null;
+    notes?: string | null;
+  }) =>
+    memberRequest<any>("/training/my/body-weight", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 };
 
 export const apiClient = memberApi;

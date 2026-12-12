@@ -176,13 +176,29 @@ export function CreateMemberDialog({ isOpen, onClose, onSuccess }: CreateMemberD
         code: code.trim() || undefined,
         notes: notes.trim() || undefined,
         photoUrl: photoUrl || undefined,
-      } as any);
+      });
+
+      setName("");
+      setPhone("");
+      setEmail("");
+      setGender("MALE");
+      setBirthDate("");
+      setCode("");
+      setNotes("");
+      setPhotoUrl(null);
+      setError(null);
 
       stopCamera();
       onSuccess(created);
       onClose();
     } catch (err: any) {
-      setError(err?.message || "حدث خطأ أثناء إضافة العضو");
+      if (err?.code === "CODE_EXISTS") {
+        setError("كود العضو / الباركود مستخدم بالفعل لعضو آخر");
+      } else if (err?.code === "PHONE_EXISTS") {
+        setError("رقم الموبايل مسجل بالفعل لعضو آخر");
+      } else {
+        setError(err?.message || "حدث خطأ أثناء إضافة العضو");
+      }
     } finally {
       setIsSubmitting(false);
     }

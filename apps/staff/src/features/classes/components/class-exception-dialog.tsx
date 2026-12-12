@@ -11,7 +11,9 @@ import {
   ShieldAlert,
   Sparkles,
 } from "lucide-react";
-import { Dialog, Button } from "@gym/ui";
+import { Dialog, Button,
+  SearchableSelect,
+} from "@gym/ui";
 import { useTranslation } from "@gym/i18n";
 import { classesApi } from "../api";
 import type { Staff, CreateClassExceptionDto } from "@gym/contracts";
@@ -280,7 +282,7 @@ export function ClassExceptionDialog({
             <label className="text-xs font-bold text-[#14181F]">
               {t("classesTimetable.substituteCoach") || "الكابتن البديل المسؤول عن حصة اليوم"}
             </label>
-            <select
+            <SearchableSelect
               value={substituteCoachId}
               onChange={(e) => setSubstituteCoachId(e.target.value)}
               className="w-full h-10 px-3 rounded-xl border border-[#E1E5DF] bg-white text-sm"
@@ -292,7 +294,7 @@ export function ClassExceptionDialog({
                   {c.name} {c.id === schedule.coach?.id ? "(المدرب الأساسي)" : ""}
                 </option>
               ))}
-            </select>
+            </SearchableSelect>
           </div>
         )}
 

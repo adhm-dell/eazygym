@@ -22,7 +22,9 @@ import {
   Calendar,
   Sparkles,
 } from "lucide-react";
-import { Button, Badge, Dialog, useToast } from "@gym/ui";
+import { Button, Badge, Dialog, useToast,
+  SearchableSelect,
+} from "@gym/ui";
 import { useTranslation } from "@gym/i18n";
 import Link from "next/link";
 import { formatMoney } from "../../../lib/money";
@@ -334,7 +336,7 @@ export default function StaffManagementPage() {
         </div>
 
         <div className="flex items-center gap-2 w-full sm:w-auto">
-          <select
+          <SearchableSelect
             value={roleFilter}
             onChange={(e) => setRoleFilter(e.target.value)}
             className="h-10 px-3 text-xs bg-white border border-[#E1E5DF] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#C6F24E]"
@@ -344,7 +346,7 @@ export default function StaffManagementPage() {
             <option value="RECEPTION">{t("staffManagement.roles.RECEPTION")}</option>
             <option value="COACH">{t("staffManagement.roles.COACH")}</option>
             <option value="BAR_CASHIER">{t("staffManagement.roles.BAR_CASHIER")}</option>
-          </select>
+          </SearchableSelect>
         </div>
       </div>
 
@@ -566,7 +568,7 @@ export default function StaffManagementPage() {
                 <label className="font-bold text-[#14181F] block mb-1">
                   {t("staffManagement.role")} *
                 </label>
-                <select
+                <SearchableSelect
                   value={role}
                   onChange={(e) => setRole(e.target.value as StaffRole)}
                   className="w-full h-10 px-3 bg-white border border-[#E1E5DF] rounded-xl text-xs"
@@ -575,7 +577,7 @@ export default function StaffManagementPage() {
                   <option value="COACH">{t("staffManagement.roles.COACH")}</option>
                   <option value="BAR_CASHIER">{t("staffManagement.roles.BAR_CASHIER")}</option>
                   <option value="GYM_ADMIN">{t("staffManagement.roles.GYM_ADMIN")}</option>
-                </select>
+                </SearchableSelect>
               </div>
 
               <div>
@@ -735,7 +737,7 @@ export default function StaffManagementPage() {
                       <label className="text-[11px] font-bold text-[#5B6470] block mb-1">
                         يوم الإجازة الأسبوعي:
                       </label>
-                      <select
+                      <SearchableSelect
                         value={staffDayOff}
                         onChange={(e) => handleDayOffChange(Number(e.target.value))}
                         className="w-full h-9 px-3 bg-white border border-[#E1E5DF] rounded-xl text-xs"
@@ -748,7 +750,7 @@ export default function StaffManagementPage() {
                         <option value={3}>الأربعاء (إجازة الأربعاء)</option>
                         <option value={4}>الخميس (إجازة الخميس)</option>
                         <option value={-1}>بدون إجازة (يعمل طوال الأسبوع 7 أيام)</option>
-                      </select>
+                      </SearchableSelect>
                     </div>
 
                     {/* Days Pills */}

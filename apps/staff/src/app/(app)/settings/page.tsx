@@ -17,7 +17,9 @@ import {
   Clock,
   ShieldAlert,
 } from "lucide-react";
-import { Button, useToast } from "@gym/ui";
+import { Button, useToast,
+  SearchableSelect,
+} from "@gym/ui";
 import { useTranslation } from "@gym/i18n";
 import Link from "next/link";
 import { settingsApi, type GymSettings } from "../../../features/settings/api";
@@ -44,6 +46,7 @@ export default function SettingsPage() {
   const [manualDiscountLimit, setManualDiscountLimit] = useState(10);
   const [classEntryMode, setClassEntryMode] = useState<"RECEPTION_STARTS" | "SCHEDULED">("RECEPTION_STARTS");
   const [classCheckinEarlyMinutes, setClassCheckinEarlyMinutes] = useState(15);
+  const [classCommissionPercent, setClassCommissionPercent] = useState(50);
   const [expiryNotifyDays, setExpiryNotifyDays] = useState<number[]>([7, 3, 1]);
   const [newDayInput, setNewDayInput] = useState("");
   const [maxCoachBreaks, setMaxCoachBreaks] = useState(2);
@@ -63,6 +66,7 @@ export default function SettingsPage() {
       setManualDiscountLimit(data.manualDiscountLimitPercent ?? 10);
       setClassEntryMode(data.classEntryMode || "RECEPTION_STARTS");
       setClassCheckinEarlyMinutes(data.classCheckinEarlyMinutes ?? 15);
+      setClassCommissionPercent(data.classCommissionPercent ?? 50);
       setExpiryNotifyDays(data.expiryNotifyDays || [7, 3, 1]);
       setMaxCoachBreaks(data.maxCoachBreaksPerDay ?? 2);
       setCoachBreakDuration(data.coachBreakDurationMinutes ?? 30);
@@ -380,6 +384,35 @@ export default function SettingsPage() {
                   </div>
                 </div>
               )}
+
+              {/* Class Coach Commission Percentage */}
+              <div className="p-3.5 bg-[#F6F8F5] border border-[#E1E5DF] rounded-xl space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="font-bold text-[#14181F] text-xs">
+                    نسبة عمولة الكابتن على الحصص الجماعية (Classes %)
+                  </label>
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#14181F] text-[#C6F24E]">
+                    الافتراضي: 50%
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="0.5"
+                    value={classCommissionPercent}
+                    onChange={(e) =>
+                      setClassCommissionPercent(Math.max(0, Math.min(100, Number(e.target.value) || 0)))
+                    }
+                    className="w-full h-10 px-3 bg-white border border-[#E1E5DF] rounded-xl text-sm font-bold font-mono focus:outline-none focus:ring-2 focus:ring-[#C6F24E]"
+                  />
+                  <span className="font-bold text-[#14181F] text-sm">%</span>
+                </div>
+                <p className="text-[11px] text-[#5B6470] leading-relaxed">
+                  يستحق الكابتن المسؤول عن الكلاس هذه النسبة من إجمالي اشتراكات المشتركين المسجلين في الكلاس (منفصلة عن شرائح عمولة التدريب الخاص PT). ضع 0 لإيقاف عمولة الكلاسيس.
+                </p>
+              </div>
             </div>
           </div>
 
@@ -389,9 +422,10 @@ export default function SettingsPage() {
               size="sm"
               disabled={isSaving}
               onClick={() =>
-                handleSaveCard("إعدادات دخول الحصص", {
+                handleSaveCard("إعدادات الحصص الجماعية والعمولة", {
                   classEntryMode,
                   classCheckinEarlyMinutes,
+                  classCommissionPercent,
                 })
               }
               className="font-bold flex items-center gap-1.5"
@@ -602,7 +636,7 @@ export default function SettingsPage() {
                 <label className="font-semibold text-[#14181F] block mb-1">
                   {t("settings.timezone")}
                 </label>
-                <select
+                <SearchableSelect
                   value={timezone}
                   onChange={(e) => setTimezone(e.target.value)}
                   className="w-full h-10 px-3 bg-[#F6F8F5] border border-[#E1E5DF] rounded-xl text-sm font-bold"
@@ -611,7 +645,7 @@ export default function SettingsPage() {
                   <option value="Asia/Riyadh">Asia/Riyadh (توقيت الرياض - GMT+3)</option>
                   <option value="Asia/Dubai">Asia/Dubai (توقيت دبي - GMT+4)</option>
                   <option value="UTC">UTC (التوقيت العالمي الموحد)</option>
-                </select>
+                </SearchableSelect>
               </div>
             </div>
           </div>

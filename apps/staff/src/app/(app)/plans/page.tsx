@@ -17,7 +17,9 @@ import { PlanFormSheet } from "../../../features/plans/components/plan-form-shee
 import { PlanDetailDrawer } from "../../../features/plans/components/plan-detail-drawer";
 import { ArchivePlanDialog } from "../../../features/plans/components/archive-plan-dialog";
 import { RestorePlanDialog } from "../../../features/plans/components/restore-plan-dialog";
-import { Button } from "@gym/ui";
+import { Button,
+  SearchableSelect,
+} from "@gym/ui";
 import { useShift } from "../../../lib/shift-context";
 import Link from "next/link";
 import type { Plan } from "@gym/contracts";
@@ -48,8 +50,14 @@ export default function PlansPage() {
     try {
       const activeParam =
         statusFilter === "ACTIVE" ? true : statusFilter === "ARCHIVED" ? false : undefined;
+      const apiKind =
+        kindFilter === "PREMIUM"
+          ? "PT"
+          : kindFilter !== "ALL"
+          ? kindFilter
+          : undefined;
       const data = await plansApi.listPlans({
-        kind: kindFilter !== "ALL" ? kindFilter : undefined,
+        kind: apiKind,
         active: activeParam,
       });
       setPlans(data);
@@ -73,22 +81,26 @@ export default function PlansPage() {
     fetchPlans();
   }, [kindFilter, statusFilter]);
 
-  // Client search filter
+  // Client search & Premium/PT sub-filter
   const filteredPlans = useMemo(() => {
     return plans.filter((p) => {
       const matchSearch =
         !searchQuery.trim() ||
         p.name.toLowerCase().includes(searchQuery.trim().toLowerCase());
-      return matchSearch;
+      if (!matchSearch) return false;
+      if (kindFilter === "PREMIUM") return p.kind === "PT" && Boolean(p.grantsFloorAccess);
+      if (kindFilter === "PT") return p.kind === "PT" && !p.grantsFloorAccess;
+      return true;
     });
-  }, [plans, searchQuery]);
+  }, [plans, searchQuery, kindFilter]);
 
-  // Group plans by kind
+  // Group plans by kind (separating Premium/Bundle Gym+PT from pure PT)
   const groupedPlans = useMemo(() => {
     const gym = filteredPlans.filter((p) => p.kind === "GYM");
-    const pt = filteredPlans.filter((p) => p.kind === "PT");
+    const premium = filteredPlans.filter((p) => p.kind === "PT" && Boolean(p.grantsFloorAccess));
+    const pt = filteredPlans.filter((p) => p.kind === "PT" && !p.grantsFloorAccess);
     const cls = filteredPlans.filter((p) => p.kind === "CLASS");
-    return { GYM: gym, PT: pt, CLASS: cls };
+    return { GYM: gym, PREMIUM: premium, PT: pt, CLASS: cls };
   }, [filteredPlans]);
 
   // Summary statistics
@@ -134,6 +146,12 @@ export default function PlansPage() {
         return (
           <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-[#14181F] text-[#C6F24E]">
             صالة جيم (GYM)
+          </span>
+        );
+      case "PREMIUM":
+        return (
+          <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-amber-100 text-amber-900">
+            بريميوم · جيم + برايفت
           </span>
         );
       case "PT":
@@ -242,7 +260,14 @@ export default function PlansPage() {
                     </td>
 
                     <td className="py-3.5 px-4 font-black font-mono text-[#14181F] text-sm">
-                      {formatMoney(plan.price)}
+                      <div>{formatMoney(plan.price)}</div>
+                      {plan.kind === "PT" &&
+                        plan.commissionBasePrice !== null &&
+                        plan.commissionBasePrice !== undefined && (
+                          <div className="text-[10px] font-bold text-purple-700 mt-0.5">
+                            وعاء العمولة: {formatMoney(plan.commissionBasePrice)}
+                          </div>
+                        )}
                     </td>
 
                     <td className="py-3.5 px-4 font-bold text-[#14181F] font-mono">
@@ -416,21 +441,22 @@ export default function PlansPage() {
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="flex items-center gap-1.5">
             <span className="text-xs font-bold text-[#5B6470]">النوع:</span>
-            <select
+            <SearchableSelect
               value={kindFilter}
               onChange={(e) => setKindFilter(e.target.value)}
               className="px-3 py-1.5 bg-[#F2F4F1] border border-[#E1E5DF] rounded-xl text-xs font-bold text-[#14181F] focus:outline-none"
             >
               <option value="ALL">جميع الأنواع</option>
               <option value="GYM">صالة جيم (GYM)</option>
+              <option value="PREMIUM">بريميوم / Bundle (جيم + برايفت)</option>
               <option value="PT">تدريب خاص (PT)</option>
               <option value="CLASS">حصص جماعية (CLASS)</option>
-            </select>
+            </SearchableSelect>
           </div>
 
           <div className="flex items-center gap-1.5">
             <span className="text-xs font-bold text-[#5B6470]">الحالة:</span>
-            <select
+            <SearchableSelect
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
               className="px-3 py-1.5 bg-[#F2F4F1] border border-[#E1E5DF] rounded-xl text-xs font-bold text-[#14181F] focus:outline-none"
@@ -438,7 +464,7 @@ export default function PlansPage() {
               <option value="ALL">الكل</option>
               <option value="ACTIVE">النشطة فقط</option>
               <option value="ARCHIVED">المؤرشفة فقط</option>
-            </select>
+            </SearchableSelect>
           </div>
         </div>
       </div>
@@ -471,6 +497,7 @@ export default function PlansPage() {
       ) : (
         <div className="space-y-2">
           {renderPlansTable(groupedPlans.GYM, "باقات صالة الجيم العامة (GYM)", "GYM")}
+          {renderPlansTable(groupedPlans.PREMIUM, "باقات البريميوم الشاملة — جيم + برايفت (Bundle)", "PREMIUM")}
           {renderPlansTable(groupedPlans.PT, "باقات التدريب الخاص (PT)", "PT")}
           {renderPlansTable(groupedPlans.CLASS, "باقات الحصص الجماعية (CLASS)", "CLASS")}
         </div>

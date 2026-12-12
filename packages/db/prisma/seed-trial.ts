@@ -176,11 +176,13 @@ async function seedTrial() {
         if (s.shift) {
           coachShiftsToSeed.push({ coachId: staff.id, shift: s.shift });
         }
-        await prisma.coachRotationQueue.upsert({
-          where: { gymId_coachId: { gymId, coachId: staff.id } },
-          update: { position: rotationPosition },
-          create: { gymId, coachId: staff.id, position: rotationPosition },
-        });
+        for (const queueKind of ["FITNESS_PROFILE", "PT"] as const) {
+          await prisma.coachRotationQueue.upsert({
+            where: { gymId_coachId_queueKind: { gymId, coachId: staff.id, queueKind } },
+            update: { position: rotationPosition },
+            create: { gymId, coachId: staff.id, queueKind, position: rotationPosition },
+          });
+        }
         rotationPosition += 1;
       }
     }

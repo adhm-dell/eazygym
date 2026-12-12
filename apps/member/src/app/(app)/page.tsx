@@ -1,5 +1,6 @@
 "use client";
 
+import { SearchableSelect } from "@gym/ui";
 import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -10,6 +11,7 @@ import {
   type StoredOfflineMember,
 } from "../../lib/api";
 import { formatMoney } from "../../lib/money";
+import { MemberTrainingHub } from "../../components/member-training-hub";
 import {
   QrCode,
   Calendar,
@@ -45,7 +47,7 @@ export default function MemberPortalPage() {
   const router = useRouter();
 
   // Navigation tab
-  const [activeTab, setActiveTab] = useState<"home" | "subscriptions" | "freeze" | "wallet" | "classes">("home");
+  const [activeTab, setActiveTab] = useState<"home" | "program" | "subscriptions" | "freeze" | "wallet" | "classes">("home");
 
   // State
   const [member, setMember] = useState<any>(null);
@@ -495,12 +497,28 @@ export default function MemberPortalPage() {
               {subscriptions.find((s) => s.kind === "PT") && (
                 <section className="bg-white border border-[#E1E5DF] rounded-2xl p-4 shadow-subtle space-y-2">
                   {(() => {
-                    const ptSub = subscriptions.find((s) => s.kind === "PT");
+                    const ptSub =
+                      subscriptions.find((s) => s.kind === "PT" && s.status === "ACTIVE") ||
+                      subscriptions.find((s) => s.kind === "PT");
+                    const isPtExpired =
+                      ptSub?.status === "EXPIRED" ||
+                      (ptSub?.daysLeft !== undefined && ptSub.daysLeft <= 0);
+                    const isPtDepleted =
+                      ptSub?.totalSessions !== null &&
+                      ptSub?.totalSessions !== undefined &&
+                      (ptSub?.sessionsLeft ?? 0) <= 0;
+                    const isPtAlert = isPtExpired || isPtDepleted || ptSub?.status === "SUSPENDED_UNPAID";
+                    const totalSess = ptSub?.totalSessions || 1;
+                    const usedPercent = Math.min(
+                      100,
+                      Math.max(0, Math.round(((totalSess - (ptSub?.sessionsLeft ?? 0)) / totalSess) * 100))
+                    );
+
                     return (
                       <>
                         <div className="flex items-center justify-between">
                           <div className="flex items-center gap-2">
-                            <div className="h-8 w-8 rounded-lg bg-[#14181F] text-[#C6F24E] flex items-center justify-center font-bold">
+                            <div className={`h-8 w-8 rounded-lg flex items-center justify-center font-bold ${isPtAlert ? "bg-amber-500 text-white" : "bg-[#14181F] text-[#C6F24E]"}`}>
                               <Dumbbell className="h-4 w-4" />
                             </div>
                             <div>
@@ -512,18 +530,33 @@ export default function MemberPortalPage() {
                               </span>
                             </div>
                           </div>
-                          <span className="text-xs font-bold text-emerald-700 bg-[#E3F5EA] px-2 py-0.5 rounded-md">
-                            {ptSub?.sessionsLeft} جلسات متبقية
-                          </span>
+                          {isPtAlert ? (
+                            <span className="text-xs font-bold text-red-700 bg-red-50 border border-red-200 px-2 py-0.5 rounded-md">
+                              {isPtDepleted ? "نفدت الجلسات" : "منتهي"}
+                            </span>
+                          ) : (
+                            <span className="text-xs font-bold text-emerald-700 bg-[#E3F5EA] px-2 py-0.5 rounded-md">
+                              {ptSub?.sessionsLeft} جلسات متبقية
+                            </span>
+                          )}
                         </div>
+
+                        {isPtAlert && (
+                          <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs font-bold flex items-center gap-2">
+                            <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+                            <span>
+                              {isPtDepleted
+                                ? "نفدت جميع جلسات التدريب الشخصي (PT). يرجى التوجه للاستقبال للتجديد."
+                                : "انتهى اشتراك التدريب الشخصي (PT). يرجى التوجه للاستقبال لتجديد الباقة."}
+                            </span>
+                          </div>
+                        )}
 
                         {/* Sessions Bar */}
                         <div className="h-2 bg-[#E1E5DF] rounded-full overflow-hidden">
                           <div
-                            className="h-full bg-emerald-600 rounded-full"
-                            style={{
-                              width: `${Math.round(((ptSub?.totalSessions - ptSub?.sessionsLeft) / ptSub?.totalSessions) * 100)}%`,
-                            }}
+                            className={`h-full rounded-full ${isPtAlert ? "bg-amber-500" : "bg-emerald-600"}`}
+                            style={{ width: `${usedPercent}%` }}
                           />
                         </div>
                       </>
@@ -565,6 +598,16 @@ export default function MemberPortalPage() {
                 )}
               </section>
             </div>
+          )}
+
+          {/* 1B. MY WORKOUT & NUTRITION PROGRAM TAB */}
+          {activeTab === "program" && (
+            <MemberTrainingHub
+              onFeedback={(text, isError) => {
+                setActionMessage({ text, isError });
+                setTimeout(() => setActionMessage(null), 5000);
+              }}
+            />
           )}
 
           {/* 2. SUBSCRIPTIONS TAB */}
@@ -803,7 +846,7 @@ export default function MemberPortalPage() {
 
                       <div className="space-y-1">
                         <label className="text-xs font-bold text-[#5B6470] block">سبب التجميد:</label>
-                        <select
+                        <SearchableSelect
                           value={freezeReason}
                           onChange={(e) => setFreezeReason(e.target.value)}
                           className="w-full bg-[#F2F4F1] border border-[#E1E5DF] rounded-xl p-2.5 text-xs text-[#14181F] focus:outline-none"
@@ -812,7 +855,7 @@ export default function MemberPortalPage() {
                           <option value="وعكة صحية أو إصابة">وعكة صحية أو إصابة</option>
                           <option value="امتحانات أو دراسة">امتحانات أو دراسة</option>
                           <option value="ظروف عمل">ظروف عمل</option>
-                        </select>
+                        </SearchableSelect>
                       </div>
 
                       <button
@@ -1042,22 +1085,33 @@ export default function MemberPortalPage() {
         </div>
 
         {/* Bottom Fixed Navigation Bar (Phone-first Mobile Nav) */}
-        <nav className="absolute bottom-0 left-0 right-0 bg-[#14181F] text-white p-2 px-3 flex items-center justify-around rounded-t-3xl border-t border-white/10 shadow-2xl z-20">
+        <nav className="absolute bottom-0 left-0 right-0 bg-[#14181F] text-white p-2 px-1.5 grid grid-cols-6 gap-0.5 rounded-t-3xl border-t border-white/10 shadow-2xl z-20">
           <button
             type="button"
             onClick={() => setActiveTab("home")}
-            className={`flex flex-col items-center gap-1 py-1.5 px-3 rounded-2xl text-[11px] font-bold transition-all cursor-pointer ${
+            className={`flex flex-col items-center gap-1 py-1.5 px-1 rounded-2xl text-[10px] font-bold transition-all cursor-pointer ${
               activeTab === "home" ? "bg-[#262D38] text-[#C6F24E]" : "text-[#C9CFD6] hover:text-white"
             }`}
           >
             <QrCode className="h-4 w-4" />
-            <span>كود الدخول</span>
+            <span>الدخول</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("program")}
+            className={`flex flex-col items-center gap-1 py-1.5 px-1 rounded-2xl text-[10px] font-bold transition-all cursor-pointer ${
+              activeTab === "program" ? "bg-[#262D38] text-[#C6F24E]" : "text-[#C9CFD6] hover:text-white"
+            }`}
+          >
+            <Sparkles className="h-4 w-4" />
+            <span>برنامجي</span>
           </button>
 
           <button
             type="button"
             onClick={() => setActiveTab("subscriptions")}
-            className={`flex flex-col items-center gap-1 py-1.5 px-3 rounded-2xl text-[11px] font-bold transition-all cursor-pointer ${
+            className={`flex flex-col items-center gap-1 py-1.5 px-1 rounded-2xl text-[10px] font-bold transition-all cursor-pointer ${
               activeTab === "subscriptions" ? "bg-[#262D38] text-[#C6F24E]" : "text-[#C9CFD6] hover:text-white"
             }`}
           >
@@ -1068,7 +1122,7 @@ export default function MemberPortalPage() {
           <button
             type="button"
             onClick={() => setActiveTab("freeze")}
-            className={`flex flex-col items-center gap-1 py-1.5 px-3 rounded-2xl text-[11px] font-bold transition-all cursor-pointer ${
+            className={`flex flex-col items-center gap-1 py-1.5 px-1 rounded-2xl text-[10px] font-bold transition-all cursor-pointer ${
               activeTab === "freeze" ? "bg-[#262D38] text-[#C6F24E]" : "text-[#C9CFD6] hover:text-white"
             }`}
           >
@@ -1079,7 +1133,7 @@ export default function MemberPortalPage() {
           <button
             type="button"
             onClick={() => setActiveTab("wallet")}
-            className={`flex flex-col items-center gap-1 py-1.5 px-3 rounded-2xl text-[11px] font-bold transition-all cursor-pointer ${
+            className={`flex flex-col items-center gap-1 py-1.5 px-1 rounded-2xl text-[10px] font-bold transition-all cursor-pointer ${
               activeTab === "wallet" ? "bg-[#262D38] text-[#C6F24E]" : "text-[#C9CFD6] hover:text-white"
             }`}
           >
@@ -1090,7 +1144,7 @@ export default function MemberPortalPage() {
           <button
             type="button"
             onClick={() => setActiveTab("classes")}
-            className={`flex flex-col items-center gap-1 py-1.5 px-3 rounded-2xl text-[11px] font-bold transition-all cursor-pointer ${
+            className={`flex flex-col items-center gap-1 py-1.5 px-1 rounded-2xl text-[10px] font-bold transition-all cursor-pointer ${
               activeTab === "classes" ? "bg-[#262D38] text-[#C6F24E]" : "text-[#C9CFD6] hover:text-white"
             }`}
           >

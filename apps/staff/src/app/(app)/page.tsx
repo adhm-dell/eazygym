@@ -1,6 +1,12 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, {
+  useState,
+  useEffect,
+  useRef,
+  useCallback,
+  useMemo,
+} from "react";
 import { useRouter } from "next/navigation";
 import { useToast, Button, Chip, Badge, Dialog } from "@gym/ui";
 import {
@@ -16,6 +22,7 @@ import { QuickSubscribeDialog } from "../../features/scan/components/quick-subsc
 import { CreateMemberDialog } from "../../features/members/components/create-member-dialog";
 import { CollectBalanceDialog } from "../../features/members/components/collect-balance-dialog";
 import { ServiceAttendanceDialog } from "../../features/scan/components/service-attendance-dialog";
+import { SingleSessionDialog } from "../../features/scan/components/single-session-dialog";
 import { CashVoucherDialog } from "../../features/shift/components/cash-voucher-dialog";
 import {
   Search,
@@ -41,6 +48,9 @@ import {
   ArrowUpRight,
   CreditCard,
   Zap,
+  Barcode,
+  Loader2,
+  Ticket,
 } from "lucide-react";
 
 // Table of exact Arabic messages & next action mappings per Phase 2 specification
@@ -66,6 +76,11 @@ const REASON_CONFIG: Record<
   }
 > = {
   ACTIVE: { message: "تفضل بالدخول", actionLabel: null, actionType: "none" },
+  DAY_PASS: {
+    message: "دخول يومي · سيشن واحدة",
+    actionLabel: null,
+    actionType: "none",
+  },
   MEMBER_NOT_FOUND: {
     message: "العضو غير مسجل في النظام",
     actionLabel: "تسجيل عضو جديد",
@@ -172,8 +187,30 @@ export default function ReceptionScanPage() {
 
   // Always focused input ref
   const inputRef = useRef<HTMLInputElement>(null);
+  const memberDropdownRef = useRef<HTMLDivElement>(null);
+  const searchRequestIdRef = useRef(0);
+  const hasLoadedInitialMembersRef = useRef(false);
   const [scanQuery, setScanQuery] = useState("");
   const [isEvaluating, setIsEvaluating] = useState(false);
+
+  // Paginated member search dropdown state (matching POS UX & performance)
+  const [dropdownMembers, setDropdownMembers] = useState<any[]>([]);
+  const [isLoadingInitialMembers, setIsLoadingInitialMembers] = useState(false);
+  const [membersPage, setMembersPage] = useState(1);
+  const [membersTotal, setMembersTotal] = useState(0);
+  const [hasMoreMembers, setHasMoreMembers] = useState(false);
+  const [isLoadingMoreMembers, setIsLoadingMoreMembers] = useState(false);
+
+  const [memberSearchResults, setMemberSearchResults] = useState<any[]>([]);
+  const [settledSearchQuery, setSettledSearchQuery] = useState("");
+  const [isSearchingMember, setIsSearchingMember] = useState(false);
+  const [searchPage, setSearchPage] = useState(1);
+  const [searchTotal, setSearchTotal] = useState(0);
+  const [hasMoreSearchMembers, setHasMoreSearchMembers] = useState(false);
+  const [isLoadingMoreSearch, setIsLoadingMoreSearch] = useState(false);
+
+  const [showMemberDropdown, setShowMemberDropdown] = useState(false);
+  const [highlightedIndex, setHighlightedIndex] = useState(-1);
 
   // Full Screen / Interactive Result Overlay state
   const [activeResult, setActiveResult] = useState<ScanResult | null>(null);
@@ -215,8 +252,12 @@ export default function ReceptionScanPage() {
 
   // Cash Voucher Dialog state
   const [isVoucherDialogOpen, setIsVoucherDialogOpen] = useState(false);
-  const [voucherDialogType, setVoucherDialogType] = useState<"RECEIPT" | "DISBURSEMENT">("RECEIPT");
-  const [voucherDialogMember, setVoucherDialogMember] = useState<any | null>(null);
+  const [voucherDialogType, setVoucherDialogType] = useState<
+    "RECEIPT" | "DISBURSEMENT"
+  >("RECEIPT");
+  const [voucherDialogMember, setVoucherDialogMember] = useState<any | null>(
+    null,
+  );
 
   // Info Details Dialog state
   const [infoDialog, setInfoDialog] = useState<{
@@ -238,12 +279,18 @@ export default function ReceptionScanPage() {
     useState(false);
 
   // Service & Invitation attendance states
-  const [attendanceLogTab, setAttendanceLogTab] = useState<"access" | "services">("access");
+  const [attendanceLogTab, setAttendanceLogTab] = useState<
+    "access" | "services"
+  >("access");
   const [serviceUsages, setServiceUsages] = useState<any[]>([]);
   const [visitorAttendances, setVisitorAttendances] = useState<any[]>([]);
-  const [isServiceAttendanceDialogOpen, setIsServiceAttendanceDialogOpen] = useState(false);
-  const [serviceAttendanceInitialMember, setServiceAttendanceInitialMember] = useState<any | null>(null);
-  const [serviceAttendanceInitialTab, setServiceAttendanceInitialTab] = useState<"services" | "invitations">("services");
+  const [isServiceAttendanceDialogOpen, setIsServiceAttendanceDialogOpen] =
+    useState(false);
+  const [isSingleSessionOpen, setIsSingleSessionOpen] = useState(false);
+  const [serviceAttendanceInitialMember, setServiceAttendanceInitialMember] =
+    useState<any | null>(null);
+  const [serviceAttendanceInitialTab, setServiceAttendanceInitialTab] =
+    useState<"services" | "invitations">("services");
 
   // Helper to ensure shift is open before financial or attendance actions
   const requireOpenShift = (actionName: string): boolean => {
@@ -270,7 +317,7 @@ export default function ReceptionScanPage() {
       const unpaid = invoices.find(
         (inv) =>
           inv.status === "OPEN" &&
-          ((inv.remainingAmount ?? inv.remaining ?? 0) > 0),
+          (inv.remainingAmount ?? inv.remaining ?? 0) > 0,
       );
       if (unpaid && member) {
         const remainingVal = unpaid.remainingAmount ?? unpaid.remaining ?? 0;
@@ -346,7 +393,9 @@ export default function ReceptionScanPage() {
           description: "تم حذف العملية بنجاح وتحديث السجلات",
           variant: "success",
         });
-        const updatedLogs = await scanApi.listAccessLogs({ date: selectedDate });
+        const updatedLogs = await scanApi.listAccessLogs({
+          date: selectedDate,
+        });
         setAccessLogs(updatedLogs);
       }
       setLogToDelete(null);
@@ -373,29 +422,231 @@ export default function ReceptionScanPage() {
   }, [focusInput, activeResult]);
 
   // Load data on mount & when date filter changes
-  const loadData = useCallback(async (dateFilter?: string) => {
-    try {
-      const targetDate = dateFilter || selectedDate;
-      const [logs, classes, services, visitors] = await Promise.all([
-        scanApi.listAccessLogs({ date: targetDate }),
-        scanApi.listTodayClassSchedules(),
-        scanApi.listServiceUsages({ date: targetDate }).catch(() => []),
-        scanApi.listVisitorAttendances({ date: targetDate }).catch(() => []),
-      ]);
-      setAccessLogs(logs);
-      setTodayClasses(classes);
-      setServiceUsages(services);
-      setVisitorAttendances(visitors);
-    } catch {
-      // ignore
-    } finally {
-      setIsLoadingClasses(false);
-    }
-  }, [selectedDate]);
+  const loadData = useCallback(
+    async (dateFilter?: string) => {
+      try {
+        const targetDate = dateFilter || selectedDate;
+        const [logs, classes, services, visitors] = await Promise.all([
+          scanApi.listAccessLogs({ date: targetDate }),
+          scanApi.listTodayClassSchedules(),
+          scanApi.listServiceUsages({ date: targetDate }).catch(() => []),
+          scanApi.listVisitorAttendances({ date: targetDate }).catch(() => []),
+        ]);
+        setAccessLogs(logs);
+        setTodayClasses(classes);
+        setServiceUsages(services);
+        setVisitorAttendances(visitors);
+      } catch {
+        // ignore
+      } finally {
+        setIsLoadingClasses(false);
+      }
+    },
+    [selectedDate],
+  );
 
   useEffect(() => {
     loadData(selectedDate);
   }, [selectedDate, loadData]);
+
+  // Lazy-load first page of members (20 compact rows) on first dropdown open
+  const ensureInitialMembersLoaded = useCallback(async () => {
+    if (hasLoadedInitialMembersRef.current) return;
+    hasLoadedInitialMembersRef.current = true;
+    setIsLoadingInitialMembers(true);
+    try {
+      const res = await membersApi.listMembersPage({
+        page: 1,
+        limit: 20,
+        compact: true,
+      });
+      setDropdownMembers(res.items);
+      setMembersPage(res.page);
+      setMembersTotal(res.total);
+      setHasMoreMembers(res.hasMore);
+    } catch {
+      hasLoadedInitialMembersRef.current = false;
+    } finally {
+      setIsLoadingInitialMembers(false);
+    }
+  }, []);
+
+  // Debounced server-side paginated search when typing name, code, or phone
+  useEffect(() => {
+    const q = scanQuery.trim();
+    if (!q) {
+      searchRequestIdRef.current += 1;
+      setMemberSearchResults([]);
+      setSettledSearchQuery("");
+      setSearchPage(1);
+      setSearchTotal(0);
+      setHasMoreSearchMembers(false);
+      setIsSearchingMember(false);
+      return;
+    }
+
+    const requestId = ++searchRequestIdRef.current;
+    const timer = setTimeout(async () => {
+      setIsSearchingMember(true);
+      try {
+        const res = await membersApi.listMembersPage({
+          page: 1,
+          limit: 20,
+          query: q,
+          compact: true,
+        });
+        if (searchRequestIdRef.current !== requestId) return;
+        setMemberSearchResults(res.items);
+        setSettledSearchQuery(q);
+        setSearchPage(res.page);
+        setSearchTotal(res.total);
+        setHasMoreSearchMembers(res.hasMore);
+      } catch {
+        // ignore transient search network errors
+      } finally {
+        if (searchRequestIdRef.current === requestId) {
+          setIsSearchingMember(false);
+        }
+      }
+    }, 220);
+
+    return () => clearTimeout(timer);
+  }, [scanQuery]);
+
+  // Infinite scroll loader for dropdown (20 per page)
+  const loadMoreDropdownMembers = useCallback(async () => {
+    const q = scanQuery.trim();
+    if (q) {
+      if (
+        isLoadingMoreSearch ||
+        !hasMoreSearchMembers ||
+        settledSearchQuery !== q
+      )
+        return;
+      setIsLoadingMoreSearch(true);
+      const requestId = searchRequestIdRef.current;
+      try {
+        const nextPage = searchPage + 1;
+        const res = await membersApi.listMembersPage({
+          page: nextPage,
+          limit: 20,
+          query: q,
+          compact: true,
+        });
+        if (searchRequestIdRef.current !== requestId) return;
+        setMemberSearchResults((prev) => {
+          const seen = new Set(prev.map((m) => m.id));
+          return [...prev, ...res.items.filter((m: any) => !seen.has(m.id))];
+        });
+        setSearchPage(res.page);
+        setSearchTotal(res.total);
+        setHasMoreSearchMembers(res.hasMore);
+      } catch {
+        // ignore
+      } finally {
+        setIsLoadingMoreSearch(false);
+      }
+      return;
+    }
+
+    if (isLoadingMoreMembers || !hasMoreMembers) return;
+    setIsLoadingMoreMembers(true);
+    try {
+      const nextPage = membersPage + 1;
+      const res = await membersApi.listMembersPage({
+        page: nextPage,
+        limit: 20,
+        compact: true,
+      });
+      setDropdownMembers((prev) => {
+        const seen = new Set(prev.map((m) => m.id));
+        return [...prev, ...res.items.filter((m: any) => !seen.has(m.id))];
+      });
+      setMembersPage(res.page);
+      setMembersTotal(res.total);
+      setHasMoreMembers(res.hasMore);
+    } catch {
+      // ignore
+    } finally {
+      setIsLoadingMoreMembers(false);
+    }
+  }, [
+    scanQuery,
+    isLoadingMoreSearch,
+    hasMoreSearchMembers,
+    settledSearchQuery,
+    searchPage,
+    isLoadingMoreMembers,
+    hasMoreMembers,
+    membersPage,
+  ]);
+
+  // Options to render in dropdown: exact server page when settled, instant local filter while debouncing
+  const displayMemberOptions = useMemo(() => {
+    const raw = scanQuery.trim();
+    if (!raw) {
+      return dropdownMembers;
+    }
+    if (settledSearchQuery === raw) {
+      return memberSearchResults;
+    }
+    const q = raw.toLowerCase();
+    const matched = dropdownMembers.filter(
+      (m) =>
+        m.code?.toLowerCase().includes(q) ||
+        m.name?.toLowerCase().includes(q) ||
+        (m.phone && m.phone.includes(raw)),
+    );
+    const merged = [...matched];
+    for (const item of memberSearchResults) {
+      if (
+        !merged.some((m) => m.id === item.id) &&
+        (item.code?.toLowerCase().includes(q) ||
+          item.name?.toLowerCase().includes(q) ||
+          (item.phone && item.phone.includes(raw)))
+      ) {
+        merged.push(item);
+      }
+    }
+    return merged;
+  }, [dropdownMembers, memberSearchResults, scanQuery, settledSearchQuery]);
+
+  const activeTotalCount = useMemo(() => {
+    const raw = scanQuery.trim();
+    if (!raw) return membersTotal;
+    if (settledSearchQuery === raw) return searchTotal;
+    return displayMemberOptions.length;
+  }, [
+    scanQuery,
+    membersTotal,
+    settledSearchQuery,
+    searchTotal,
+    displayMemberOptions.length,
+  ]);
+
+  const hasMoreActiveDropdown = useMemo(() => {
+    const raw = scanQuery.trim();
+    if (!raw) return hasMoreMembers;
+    if (settledSearchQuery === raw) return hasMoreSearchMembers;
+    return false;
+  }, [scanQuery, hasMoreMembers, settledSearchQuery, hasMoreSearchMembers]);
+
+  // Click-outside listener to dismiss member suggestions dropdown
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (
+        memberDropdownRef.current &&
+        !memberDropdownRef.current.contains(e.target as Node) &&
+        inputRef.current &&
+        !inputRef.current.contains(e.target as Node)
+      ) {
+        setShowMemberDropdown(false);
+        setHighlightedIndex(-1);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
 
   // Handle Door Scan
   const handleScanSubmit = async (
@@ -406,6 +657,9 @@ export default function ReceptionScanPage() {
     const raw = queryToScan || scanQuery;
     const query = raw.trim();
     if (!query) return;
+
+    setShowMemberDropdown(false);
+    setHighlightedIndex(-1);
 
     // Shift check
     if (!isShiftOpen) {
@@ -475,6 +729,93 @@ export default function ReceptionScanPage() {
     }
   };
 
+  // Pick a member from the dropdown and evaluate check-in immediately
+  const handleSelectDropdownMember = async (member: any) => {
+    setShowMemberDropdown(false);
+    setHighlightedIndex(-1);
+    setScanQuery(member.code);
+    await handleScanSubmit(member.code);
+  };
+
+  // Handle Form Submit / Enter / Barcode Scanner safely for both barcodes & name searches
+  const handleSearchOrScanSubmit = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (isEvaluating) return;
+
+    // If user explicitly navigated to an option via Arrow keys, scan that member directly
+    if (
+      showMemberDropdown &&
+      highlightedIndex >= 0 &&
+      displayMemberOptions[highlightedIndex]
+    ) {
+      await handleSelectDropdownMember(displayMemberOptions[highlightedIndex]);
+      return;
+    }
+
+    const raw = scanQuery.trim();
+    if (!raw) return;
+
+    // 1. Fast path: exact code or exact phone in loaded memory
+    const lower = raw.toLowerCase();
+    const cachedPool = [...dropdownMembers, ...memberSearchResults];
+    const exactInMemory = cachedPool.find(
+      (m) => m.code?.toLowerCase() === lower || m.phone === raw,
+    );
+    if (exactInMemory) {
+      await handleScanSubmit(exactInMemory.code);
+      return;
+    }
+
+    // 2. Paginated compact API lookup so name searches show disambiguation dropdown
+    //    instead of logging a false MEMBER_NOT_FOUND, while exact barcodes/single matches scan immediately
+    setIsSearchingMember(true);
+    const requestId = ++searchRequestIdRef.current;
+    try {
+      const res = await membersApi.listMembersPage({
+        page: 1,
+        limit: 20,
+        query: raw,
+        compact: true,
+      });
+
+      if (searchRequestIdRef.current === requestId) {
+        setMemberSearchResults(res.items);
+        setSettledSearchQuery(raw);
+        setSearchPage(res.page);
+        setSearchTotal(res.total);
+        setHasMoreSearchMembers(res.hasMore);
+      }
+
+      const exactInApi = res.items.find(
+        (m: any) => m.code?.toLowerCase() === lower || m.phone === raw,
+      );
+      if (exactInApi) {
+        await handleScanSubmit(exactInApi.code);
+        return;
+      }
+
+      if (res.items.length === 1 && res.total === 1 && res.items[0]) {
+        await handleScanSubmit(res.items[0].code);
+        return;
+      }
+
+      if (res.items.length > 1) {
+        setShowMemberDropdown(true);
+        setHighlightedIndex(0);
+        return;
+      }
+
+      // 0 matches: run normal door scan so the standard MEMBER_NOT_FOUND card & create-member action appear
+      await handleScanSubmit(raw);
+    } catch {
+      await handleScanSubmit(raw);
+    } finally {
+      if (searchRequestIdRef.current === requestId) {
+        setIsSearchingMember(false);
+      }
+    }
+  };
+
   const handleSelectSubscription = async (
     query: string,
     subscriptionId: string,
@@ -495,17 +836,30 @@ export default function ReceptionScanPage() {
   // Keyboard shortcut listener for hands-free workflow
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // If modal is open, Esc or Enter dismisses it
-      if (activeResult) {
-        if (e.key === "Escape" || e.key === "Enter") {
-          e.preventDefault();
-          dismissResult();
+      if (!activeResult) return;
+      if (e.key === "Escape") {
+        if (showMemberDropdown) {
+          setShowMemberDropdown(false);
+          setHighlightedIndex(-1);
+          return;
         }
+        e.preventDefault();
+        dismissResult();
+      } else if (e.key === "Enter") {
+        // Never intercept Enter when user is typing a query or selecting from the dropdown
+        if (
+          scanQuery.trim().length > 0 ||
+          (showMemberDropdown && highlightedIndex >= 0)
+        ) {
+          return;
+        }
+        e.preventDefault();
+        dismissResult();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [activeResult]);
+  }, [activeResult, showMemberDropdown, scanQuery, highlightedIndex]);
 
   // Execute Action from Next Action Table
   const handleNextAction = async (actionType: string) => {
@@ -795,6 +1149,20 @@ export default function ReceptionScanPage() {
             variant="outline"
             size="sm"
             onClick={() => {
+              if (!requireOpenShift("تحصيل سيشن واحدة وتسجيل دخول زائر"))
+                return;
+              setIsSingleSessionOpen(true);
+            }}
+            className="text-xs font-black flex items-center gap-1.5 h-8 px-3 border-[#14181F] bg-[#C6F24E]/35 text-[#14181F] hover:bg-[#C6F24E]/60"
+          >
+            <Ticket className="h-3.5 w-3.5 text-[#14181F]" />
+            <span>سيشن واحدة (زائر)</span>
+          </Button>
+
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
               if (!requireOpenShift("تسجيل الخدمات ودعوات الزوار")) return;
               setServiceAttendanceInitialMember(
                 activeResult?.member && activeResult.member.id !== "unknown"
@@ -811,46 +1179,235 @@ export default function ReceptionScanPage() {
           </Button>
         </div>
 
-        {/* Scan Input Form (Keyboard / Barcode Scanner) */}
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            handleScanSubmit();
-          }}
-          className="flex flex-col gap-1.5"
-        >
+        {/* Scan Input Form (Keyboard / Barcode Scanner + Paginated Name/Code/Phone Autocomplete) */}
+        <div className="flex flex-col gap-1.5 relative">
           <div className="flex items-center justify-between">
             <label
               htmlFor="scan-input"
               className="text-[13px] text-[#5B6470] font-medium"
             >
-              امسح الباركود أو اكتب كود العضو أو رقم الهاتف (جاهز للمسح دائماً)
+              امسح الباركود أو اكتب الاسم أو كود العضو أو رقم الهاتف (جاهز للمسح
+              دائماً)
             </label>
           </div>
 
-          <div className="relative flex items-center">
+          <form
+            onSubmit={handleSearchOrScanSubmit}
+            className="relative flex items-center"
+          >
+            <Barcode className="absolute start-4 top-1/2 -translate-y-1/2 h-6 w-6 text-[#14181F] pointer-events-none" />
             <input
               id="scan-input"
               ref={inputRef}
               type="text"
               value={scanQuery}
-              onChange={(e) => setScanQuery(e.target.value)}
-              placeholder="امسح الباركود أو اكتب كود العضو أو رقم الهاتف..."
+              onClick={() => {
+                setShowMemberDropdown(true);
+                ensureInitialMembersLoaded();
+              }}
+              onChange={(e) => {
+                const nextVal = e.target.value;
+                setScanQuery(nextVal);
+                setShowMemberDropdown(true);
+                setHighlightedIndex(-1);
+                if (!nextVal.trim()) {
+                  ensureInitialMembersLoaded();
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  if (!showMemberDropdown) {
+                    setShowMemberDropdown(true);
+                    ensureInitialMembersLoaded();
+                    setHighlightedIndex(0);
+                  } else if (displayMemberOptions.length > 0) {
+                    setHighlightedIndex((prev) =>
+                      Math.min(prev + 1, displayMemberOptions.length - 1),
+                    );
+                  }
+                } else if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setHighlightedIndex((prev) => Math.max(prev - 1, -1));
+                } else if (e.key === "Escape") {
+                  if (showMemberDropdown) {
+                    e.preventDefault();
+                    setShowMemberDropdown(false);
+                    setHighlightedIndex(-1);
+                  }
+                }
+              }}
+              placeholder="امسح الباركود بجهاز القارئ، أو اكتب الاسم / الكود / الهاتف..."
               disabled={isEvaluating}
-              className="w-full text-[22px] font-medium p-[14px_18px] pe-12 border-2 border-[#14181F] rounded-[12px] bg-white text-[#14181F] outline-none transition-all focus:ring-4 focus:ring-[#C6F24E]/40"
+              className="w-full text-[18px] sm:text-[21px] font-medium py-[14px] ps-12 pe-28 border-2 border-[#14181F] rounded-[12px] bg-white text-[#14181F] placeholder:text-[#5B6470]/70 outline-none transition-all focus:ring-4 focus:ring-[#C6F24E]/40"
               autoFocus
               autoComplete="off"
             />
-            <button
-              type="submit"
-              disabled={isEvaluating}
-              className="absolute end-3 text-[#14181F] p-2 hover:bg-[#F2F4F1] rounded-lg transition-colors cursor-pointer"
-              title="بحث أو إدخال"
+            <div className="absolute end-2.5 flex items-center gap-1">
+              {(isSearchingMember || isEvaluating) && (
+                <Loader2 className="h-5 w-5 text-[#5B6470] animate-spin me-1" />
+              )}
+              {scanQuery && !isEvaluating && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setScanQuery("");
+                    setHighlightedIndex(-1);
+                    inputRef.current?.focus();
+                  }}
+                  className="p-1.5 hover:bg-[#F2F4F1] rounded-full text-[#5B6470] transition-colors cursor-pointer"
+                  title="مسح النص"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+              <button
+                type="submit"
+                disabled={isEvaluating}
+                className="text-[#14181F] p-2 hover:bg-[#F2F4F1] rounded-lg transition-colors cursor-pointer"
+                title="بحث أو مسح دخول"
+              >
+                <Search className="h-6 w-6" />
+              </button>
+            </div>
+          </form>
+
+          {/* Paginated Live Member Suggestions Dropdown (matching POS) */}
+          {showMemberDropdown && (
+            <div
+              ref={memberDropdownRef}
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                if (el.scrollTop + el.clientHeight >= el.scrollHeight - 48) {
+                  loadMoreDropdownMembers();
+                }
+              }}
+              className="absolute top-full start-0 end-0 mt-1.5 bg-white border border-[#E1E5DF] rounded-xl shadow-2xl z-50 max-h-80 overflow-y-auto"
             >
-              <Search className="h-6 w-6" />
-            </button>
-          </div>
-        </form>
+              {isLoadingInitialMembers && displayMemberOptions.length === 0 ? (
+                <div className="p-5 flex items-center justify-center gap-2 text-sm text-[#5B6470]">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>جاري تحميل الأعضاء...</span>
+                </div>
+              ) : displayMemberOptions.length > 0 ? (
+                <div className="p-1.5">
+                  <div className="px-3 py-1.5 text-[11px] font-bold text-[#5B6470] bg-[#F2F4F1] rounded-lg mb-1 flex items-center justify-between">
+                    <span>امسح الباركود أو اختر العضو (Enter للتأكيد)</span>
+                    <span className="tabular-nums">
+                      {displayMemberOptions.length}
+                      {activeTotalCount > displayMemberOptions.length
+                        ? ` / ${activeTotalCount}`
+                        : ""}{" "}
+                      عضو
+                    </span>
+                  </div>
+
+                  {displayMemberOptions.map((m, idx) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onMouseEnter={() => setHighlightedIndex(idx)}
+                      onClick={() => handleSelectDropdownMember(m)}
+                      className={`w-full text-start p-2.5 rounded-lg flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                        idx === highlightedIndex
+                          ? "bg-[#14181F] text-white"
+                          : "hover:bg-[#F2F4F1] text-[#14181F]"
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {m.photoUrl ? (
+                          <img
+                            src={m.photoUrl}
+                            alt={m.name}
+                            className="h-9 w-9 rounded-full object-cover shrink-0 border border-black/10"
+                          />
+                        ) : (
+                          <div
+                            className={`h-9 w-9 rounded-full flex items-center justify-center font-bold text-xs shrink-0 ${
+                              idx === highlightedIndex
+                                ? "bg-white/20 text-white"
+                                : "bg-[#F2F4F1] text-[#14181F]"
+                            }`}
+                          >
+                            {m.name?.charAt(0) || "?"}
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <b className="text-sm block truncate">{m.name}</b>
+                          <span
+                            className={`text-xs block font-mono ${
+                              idx === highlightedIndex
+                                ? "text-white/80"
+                                : "text-[#5B6470]"
+                            }`}
+                          >
+                            {m.phone || "بدون هاتف"}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span
+                          className={`font-mono text-xs font-bold px-2.5 py-0.5 rounded flex items-center gap-1 ${
+                            idx === highlightedIndex
+                              ? "bg-white/20 text-[#C6F24E]"
+                              : "bg-[#14181F] text-[#C6F24E]"
+                          }`}
+                        >
+                          <Barcode className="h-3 w-3" />
+                          {m.code}
+                        </span>
+                      </div>
+                    </button>
+                  ))}
+
+                  {(isLoadingMoreMembers || isLoadingMoreSearch) && (
+                    <div className="py-2.5 flex items-center justify-center gap-2 text-xs text-[#5B6470]">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>جاري تحميل المزيد...</span>
+                    </div>
+                  )}
+
+                  {!isLoadingMoreMembers &&
+                    !isLoadingMoreSearch &&
+                    hasMoreActiveDropdown && (
+                      <button
+                        type="button"
+                        onClick={loadMoreDropdownMembers}
+                        className="w-full py-2 mt-1 text-xs font-bold text-[#5B6470] hover:text-[#14181F] hover:bg-[#F2F4F1] rounded-lg transition-colors cursor-pointer"
+                      >
+                        عرض المزيد من الأعضاء (
+                        {activeTotalCount - displayMemberOptions.length} متبقي)
+                      </button>
+                    )}
+                </div>
+              ) : isSearchingMember ? (
+                <div className="p-5 flex items-center justify-center gap-2 text-sm text-[#5B6470]">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>جاري البحث...</span>
+                </div>
+              ) : (
+                <div className="p-4 text-center">
+                  <p className="text-sm text-[#5B6470] mb-2.5 font-medium">
+                    لم يتم العثور على عضو بهذا الاسم أو الكود أو الهاتف
+                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setShowMemberDropdown(false);
+                      setIsCreateMemberOpen(true);
+                    }}
+                    className="text-xs font-bold"
+                  >
+                    <UserPlus className="h-3.5 w-3.5 me-1" />
+                    تسجيل عضو جديد
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
 
         {/* Real-time Result Overlay / Card Display */}
         {activeResult ? (
@@ -904,7 +1461,9 @@ export default function ReceptionScanPage() {
                     <img
                       src={activeResult.member.photoUrl}
                       alt={activeResult.member.name}
-                      onClick={() => setZoomedPhoto(activeResult.member?.photoUrl || null)}
+                      onClick={() =>
+                        setZoomedPhoto(activeResult.member?.photoUrl || null)
+                      }
                       className="h-28 w-28 sm:h-36 sm:w-36 md:h-40 md:w-40 rounded-3xl object-cover border-4 border-white/60 shadow-2xl bg-white/10 ring-4 ring-black/15 cursor-pointer hover:scale-105 transition-all"
                       title="انقر لتكبير صورة العضو"
                     />
@@ -915,7 +1474,9 @@ export default function ReceptionScanPage() {
                 ) : (
                   <div className="h-28 w-28 sm:h-36 sm:w-36 md:h-40 md:w-40 rounded-3xl bg-white/15 border-4 border-white/25 flex flex-col items-center justify-center text-white/60 shrink-0">
                     <User className="h-12 w-12 sm:h-14 sm:w-14 text-white/70" />
-                    <span className="text-[10px] text-white/70 mt-1 font-bold">بدون صورة</span>
+                    <span className="text-[10px] text-white/70 mt-1 font-bold">
+                      بدون صورة
+                    </span>
                   </div>
                 )}
                 <div className="flex-1 min-w-0">
@@ -958,6 +1519,71 @@ export default function ReceptionScanPage() {
                   </div>
                 </div>
               )}
+
+              {/* Expired / Depleted Secondary Subscription Warnings (e.g., PT or Class expired while Gym is still active) */}
+              {activeResult.subscriptionWarnings &&
+                activeResult.subscriptionWarnings.length > 0 && (
+                  <div className="col-span-full space-y-2">
+                    {activeResult.subscriptionWarnings.map((warn) => {
+                      const headline =
+                        warn.kind === "PT"
+                          ? warn.status === "NO_SESSIONS_LEFT"
+                            ? "⚠️ تنبيه هام: نفدت جلسات البرايفت (PT) لهذا العضو!"
+                            : warn.status === "PAYMENT_OVERDUE"
+                              ? "⚠️ تنبيه هام: اشتراك البرايفت (PT) متأخر السداد!"
+                              : "⚠️ تنبيه هام: اشتراك البرايفت (PT) لهذا العضو منتهي!"
+                          : warn.kind === "CLASS"
+                            ? warn.status === "NO_SESSIONS_LEFT"
+                              ? "⚠️ تنبيه: نفدت حصص الكلاس لهذا العضو!"
+                              : "⚠️ تنبيه: اشتراك الكلاس لهذا العضو منتهي!"
+                            : "⚠️ تنبيه: يوجد اشتراك منتهي أو معلق للعضو!";
+                      return (
+                        <div
+                          key={warn.subscriptionId}
+                          className="bg-[#FFF1D6] border-2 border-amber-400 text-[#4A2C00] rounded-xl p-3.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-lg animate-in slide-in-from-top-1"
+                        >
+                          <div className="flex items-start gap-2.5">
+                            <div className="h-9 w-9 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0 shadow-xs">
+                              <AlertTriangle className="h-5 w-5" />
+                            </div>
+                            <div>
+                              <div className="font-black text-sm text-[#7A2E00]">
+                                {headline}
+                              </div>
+                              <p className="text-xs font-bold text-[#4A2C00] mt-0.5">
+                                {warn.message}
+                              </p>
+                              <p className="text-[11px] text-[#7A4B00] mt-0.5 font-medium">
+                                🔔 تم إرسال إشعار تلقائي للعضو
+                                {warn.coachName
+                                  ? ` وللكابتن (${warn.coachName})`
+                                  : ""}{" "}
+                                — يرجى إبلاغ العضو بالتجديد الآن.
+                              </p>
+                            </div>
+                          </div>
+                          {activeResult.member &&
+                            activeResult.member.id !== "unknown" && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (!requireOpenShift("تجديد الاشتراك"))
+                                    return;
+                                  setSelectedMemberForSubscribe(
+                                    activeResult.member,
+                                  );
+                                  setIsSubscribeDialogOpen(true);
+                                }}
+                                className="px-3.5 py-2 bg-[#14181F] hover:bg-black text-[#C6F24E] rounded-xl text-xs font-black transition-all shadow-sm shrink-0 cursor-pointer"
+                              >
+                                تجديد الاشتراك الآن
+                              </button>
+                            )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
 
               {/* Debt Alert on Banner if member owes debt */}
               {(activeResult.member?.remainingDebt ?? 0) > 0 && (
@@ -1077,7 +1703,8 @@ export default function ReceptionScanPage() {
               <div className="sm:text-end mt-1 flex flex-col justify-end">
                 {activeResult.allowed ? (
                   <p className="text-xs text-white/80 font-medium">
-                    سيتم إغلاق النافذة تلقائياً بعد 3 دقائق · اضغط Esc أو Enter للإغلاق
+                    سيتم إغلاق النافذة تلقائياً بعد 3 دقائق · اضغط Esc أو Enter
+                    للإغلاق
                   </p>
                 ) : (
                   <p className="text-xs text-white/90 font-bold">
@@ -1119,75 +1746,74 @@ export default function ReceptionScanPage() {
                 )}
 
               {/* Quick Actions on Scanned Member Banner */}
-              {activeResult.member &&
-                activeResult.member.id !== "unknown" && (
-                  <div className="col-span-full pt-2 border-t border-white/20 flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!requireOpenShift("إنشاء أو تجديد اشتراك")) return;
-                        setSelectedMemberForSubscribe(activeResult.member);
-                        setIsSubscribeDialogOpen(true);
-                      }}
-                      className="px-3 py-1.5 rounded-lg bg-white/20 hover:bg-white/30 text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
-                    >
-                      <CreditCard className="h-3.5 w-3.5" />
-                      <span>اشتراك / تجديد</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!requireOpenShift("إصدار سند قبض")) return;
-                        setVoucherDialogType("RECEIPT");
-                        setVoucherDialogMember(activeResult.member);
-                        setIsVoucherDialogOpen(true);
-                      }}
-                      className="px-3 py-1.5 rounded-lg bg-emerald-600/40 hover:bg-emerald-600/60 text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer border border-emerald-400/50"
-                    >
-                      <ArrowDownLeft className="h-3.5 w-3.5" />
-                      <span>سند قبض</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!requireOpenShift("إصدار سند صرف")) return;
-                        setVoucherDialogType("DISBURSEMENT");
-                        setVoucherDialogMember(activeResult.member);
-                        setIsVoucherDialogOpen(true);
-                      }}
-                      className="px-3 py-1.5 rounded-lg bg-red-600/40 hover:bg-red-600/60 text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer border border-red-400/50"
-                    >
-                      <ArrowUpRight className="h-3.5 w-3.5" />
-                      <span>سند صرف</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!requireOpenShift("تسجيل خدمة")) return;
-                        setServiceAttendanceInitialMember(activeResult.member);
-                        setServiceAttendanceInitialTab("services");
-                        setIsServiceAttendanceDialogOpen(true);
-                      }}
-                      className="px-3 py-1.5 rounded-lg bg-white/20 hover:bg-white/30 text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
-                    >
-                      <Sparkles className="h-3.5 w-3.5" />
-                      <span>تسجيل خدمة (InBody / سبا)</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!requireOpenShift("تسجيل دعوة زائر")) return;
-                        setServiceAttendanceInitialMember(activeResult.member);
-                        setServiceAttendanceInitialTab("invitations");
-                        setIsServiceAttendanceDialogOpen(true);
-                      }}
-                      className="px-3 py-1.5 rounded-lg bg-white/20 hover:bg-white/30 text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
-                    >
-                      <Users className="h-3.5 w-3.5" />
-                      <span>تسجيل دعوة زائر</span>
-                    </button>
-                  </div>
-                )}
+              {activeResult.member && activeResult.member.id !== "unknown" && (
+                <div className="col-span-full pt-2 border-t border-white/20 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!requireOpenShift("إنشاء أو تجديد اشتراك")) return;
+                      setSelectedMemberForSubscribe(activeResult.member);
+                      setIsSubscribeDialogOpen(true);
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-white/20 hover:bg-white/30 text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <CreditCard className="h-3.5 w-3.5" />
+                    <span>اشتراك / تجديد</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!requireOpenShift("إصدار سند قبض")) return;
+                      setVoucherDialogType("RECEIPT");
+                      setVoucherDialogMember(activeResult.member);
+                      setIsVoucherDialogOpen(true);
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600/40 hover:bg-emerald-600/60 text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer border border-emerald-400/50"
+                  >
+                    <ArrowDownLeft className="h-3.5 w-3.5" />
+                    <span>سند قبض</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!requireOpenShift("إصدار سند صرف")) return;
+                      setVoucherDialogType("DISBURSEMENT");
+                      setVoucherDialogMember(activeResult.member);
+                      setIsVoucherDialogOpen(true);
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-red-600/40 hover:bg-red-600/60 text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer border border-red-400/50"
+                  >
+                    <ArrowUpRight className="h-3.5 w-3.5" />
+                    <span>سند صرف</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!requireOpenShift("تسجيل خدمة")) return;
+                      setServiceAttendanceInitialMember(activeResult.member);
+                      setServiceAttendanceInitialTab("services");
+                      setIsServiceAttendanceDialogOpen(true);
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-white/20 hover:bg-white/30 text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>تسجيل خدمة (InBody / سبا)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!requireOpenShift("تسجيل دعوة زائر")) return;
+                      setServiceAttendanceInitialMember(activeResult.member);
+                      setServiceAttendanceInitialTab("invitations");
+                      setIsServiceAttendanceDialogOpen(true);
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-white/20 hover:bg-white/30 text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Users className="h-3.5 w-3.5" />
+                    <span>تسجيل دعوة زائر</span>
+                  </button>
+                </div>
+              )}
 
               {/* Expiring Soon Banner */}
               {activeResult.expiringSoon && (
@@ -1195,7 +1821,11 @@ export default function ReceptionScanPage() {
                   <div className="flex items-center gap-2">
                     <AlertTriangle className="h-4 w-4 shrink-0 text-[#8A5A00]" />
                     <span>
-                      الاشتراك ينتهي خلال 3 أيام. اعرض التجديد على العضو الآن.
+                      الاشتراك ينتهي خلال{" "}
+                      {activeResult.daysLeft ??
+                        activeResult.subscription?.daysLeft ??
+                        0}{" "}
+                      أيام. اعرض التجديد على العضو الآن.
                     </span>
                   </div>
                   <Button
@@ -1246,7 +1876,8 @@ export default function ReceptionScanPage() {
               جاهز لمسح الباركود
             </p>
             <p className="text-xs">
-              امسح باركود العضو بجهاز المسح أو أدخل الكود في حقل البحث أعلاه
+              امسح باركود العضو بجهاز المسح أو ابحث بالاسم أو الكود أو رقم
+              الهاتف في الحقل أعلاه
             </p>
           </section>
         )}
@@ -1340,9 +1971,20 @@ export default function ReceptionScanPage() {
                   );
 
                   const memberName =
-                    log.memberName || (log as any).member?.name || "عضو غير مسجل";
+                    log.memberName ||
+                    (log as any).member?.name ||
+                    (log as any).visitor?.name ||
+                    "عضو غير مسجل";
                   const memberCode =
                     (log as any).memberCode || (log as any).member?.code;
+                  const isVisitorLog = Boolean(
+                    (log as any).isVisitor || log.reason === "DAY_PASS",
+                  );
+                  const visitorPhone =
+                    (log as any).memberPhone || (log as any).visitor?.phone;
+                  const visitorNationalId =
+                    (log as any).visitorNationalId ||
+                    (log as any).visitor?.nationalId;
                   const planName =
                     log.planName || (log as any).subscription?.plan?.name;
                   const hasDebt = ((log as any).memberRemainingDebt ?? 0) > 0;
@@ -1361,7 +2003,23 @@ export default function ReceptionScanPage() {
                             (كود: {memberCode})
                           </span>
                         )}
-                        {planName && (
+                        {isVisitorLog && (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#14181F] bg-[#C6F24E]/40 border border-[#14181F]/15 px-2 py-0.5 rounded-full shrink-0">
+                            <Ticket className="h-3 w-3" />
+                            <span>زائر · سيشن واحدة</span>
+                          </span>
+                        )}
+                        {isVisitorLog && visitorPhone && (
+                          <span className="text-[11px] text-[#5B6470] font-mono">
+                            {visitorPhone}
+                          </span>
+                        )}
+                        {isVisitorLog && visitorNationalId && (
+                          <span className="text-[11px] text-[#5B6470] font-mono hidden sm:inline">
+                            · قومي: {visitorNationalId}
+                          </span>
+                        )}
+                        {planName && !isVisitorLog && (
                           <span className="text-xs text-[#5B6470] hidden sm:inline">
                             · {planName}
                           </span>
@@ -1380,7 +2038,13 @@ export default function ReceptionScanPage() {
                             className="inline-flex items-center gap-1 text-[11px] font-bold text-red-700 bg-red-50 border border-red-200 px-2 py-0.5 rounded-full shrink-0"
                             title={`مديونية مستحقة على العضو: ${(((log as any).memberRemainingDebt || 0) / 100).toFixed(2)} ج.م`}
                           >
-                            <span>متبقي: {(((log as any).memberRemainingDebt || 0) / 100).toFixed(2)} ج.م</span>
+                            <span>
+                              متبقي:{" "}
+                              {(
+                                ((log as any).memberRemainingDebt || 0) / 100
+                              ).toFixed(2)}{" "}
+                              ج.م
+                            </span>
                           </span>
                         )}
                       </div>
@@ -1404,7 +2068,10 @@ export default function ReceptionScanPage() {
                             variant="lime"
                             size="sm"
                             onClick={() =>
-                              handleCollectForMemberId(log.memberId!, memberName)
+                              handleCollectForMemberId(
+                                log.memberId!,
+                                memberName,
+                              )
                             }
                             title={`تحصيل المبلغ المتبقي (${(((log as any).memberRemainingDebt || 0) / 100).toFixed(2)} ج.م)`}
                           >
@@ -1418,7 +2085,9 @@ export default function ReceptionScanPage() {
                             <Button
                               variant="default"
                               size="sm"
-                              onClick={() => handleRenewForMemberId(log.memberId!)}
+                              onClick={() =>
+                                handleRenewForMemberId(log.memberId!)
+                              }
                             >
                               تجديد
                             </Button>
@@ -1431,7 +2100,9 @@ export default function ReceptionScanPage() {
                         {/* Delete scan record / session recorder */}
                         <button
                           type="button"
-                          onClick={() => setLogToDelete({ ...log, type: "access" })}
+                          onClick={() =>
+                            setLogToDelete({ ...log, type: "access" })
+                          }
                           className="text-gray-400 hover:text-red-600 p-1.5 rounded-lg hover:bg-red-50 transition-colors shrink-0 cursor-pointer"
                           title="حذف عملية الدخول"
                         >
@@ -1465,9 +2136,11 @@ export default function ReceptionScanPage() {
                   time: v.checkInAt,
                   memberName: `الزائر: ${v.visitor?.name || "زائر"}`,
                   memberCode: v.visitor?.phone,
-                  badgeLabel: "دعوة زائر",
-                  badgeVariant: "w" as const,
-                  detail: `بدعوة من: ${v.invitedBy?.name || "عضو"} (كود: ${v.invitedBy?.code || "---"}) · ${v.subscription?.plan?.name || "اشتراك العضو"}`,
+                  badgeLabel: v.invitedBy ? "دعوة زائر" : "سيشن واحدة (مدفوعة)",
+                  badgeVariant: v.invitedBy ? ("w" as const) : ("g" as const),
+                  detail: v.invitedBy
+                    ? `بدعوة من: ${v.invitedBy?.name || "عضو"} (كود: ${v.invitedBy?.code || "---"}) · ${v.subscription?.plan?.name || "اشتراك العضو"}`
+                    : `دخول يومي مدفوع${v.visitor?.nationalId ? ` · رقم قومي: ${v.visitor.nationalId}` : ""}`,
                 })),
               ].sort(
                 (a, b) =>
@@ -1774,6 +2447,14 @@ export default function ReceptionScanPage() {
         }}
         onSuccess={(newMember) => {
           setIsCreateMemberOpen(false);
+          setDropdownMembers((prev) =>
+            prev.some((m) => m.id === newMember.id)
+              ? prev
+              : [newMember, ...prev],
+          );
+          setMembersTotal((prev) =>
+            hasLoadedInitialMembersRef.current ? prev + 1 : prev,
+          );
           toast({
             title: "تم تسجيل العضو بنجاح",
             description: `كود العضو الجديد: ${newMember.code}`,
@@ -1988,7 +2669,8 @@ export default function ReceptionScanPage() {
                     العضو قام بالدخول مسبقاً اليوم!
                   </h4>
                   <span className="bg-amber-400 text-amber-950 text-xs font-black px-2.5 py-0.5 rounded-full">
-                    دخل {duplicateConfirmData.result.scansCountToday || 1} مرات اليوم
+                    دخل {duplicateConfirmData.result.scansCountToday || 1} مرات
+                    اليوم
                   </span>
                 </div>
                 <p className="text-xs text-amber-900/90 leading-relaxed">
@@ -2027,7 +2709,9 @@ export default function ReceptionScanPage() {
             </div>
 
             <div className="p-3 bg-gray-50 border border-gray-200 rounded-xl text-xs text-gray-600 leading-relaxed">
-              💡 <b>ملاحظة:</b> لم يتم تسجيل حركة الحضور حتى الآن ولم يتم خصم أي جلسات من اشتراك العضو. يمكنك تأكيد تسجيل حركة دخول إضافية، أو إلغاء العملية لمنع تكرار الدخول.
+              💡 <b>ملاحظة:</b> لم يتم تسجيل حركة الحضور حتى الآن ولم يتم خصم أي
+              جلسات من اشتراك العضو. يمكنك تأكيد تسجيل حركة دخول إضافية، أو
+              إلغاء العملية لمنع تكرار الدخول.
             </div>
 
             <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-[#E1E5DF]">
@@ -2135,6 +2819,19 @@ export default function ReceptionScanPage() {
         </Dialog>
       )}
 
+      {/* Single Session / Walk-in Day Pass Dialog */}
+      <SingleSessionDialog
+        isOpen={isSingleSessionOpen}
+        onClose={() => {
+          setIsSingleSessionOpen(false);
+          focusInput();
+        }}
+        onSuccess={async () => {
+          await loadData();
+          focusInput();
+        }}
+      />
+
       {/* Service Attendance & Visitor Invitations Dialog */}
       <ServiceAttendanceDialog
         isOpen={isServiceAttendanceDialogOpen}
@@ -2177,7 +2874,8 @@ export default function ReceptionScanPage() {
               className="w-full max-h-[70vh] object-cover rounded-2xl border border-gray-200 shadow-md"
             />
             <p className="mt-3 text-xs text-gray-500 font-medium text-center">
-              تأكد من مطابقة ملامح المشترك الحاضر أمامك مع الصورة المسجلة بالنظام قبل السماح بالدخول.
+              تأكد من مطابقة ملامح المشترك الحاضر أمامك مع الصورة المسجلة
+              بالنظام قبل السماح بالدخول.
             </p>
           </div>
         </div>

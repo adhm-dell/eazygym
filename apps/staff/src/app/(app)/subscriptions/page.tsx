@@ -21,7 +21,9 @@ import {
   Calendar,
   RotateCcw,
 } from "lucide-react";
-import { Button, Badge, useToast } from "@gym/ui";
+import { Button, Badge, useToast,
+  SearchableSelect,
+} from "@gym/ui";
 import { useTranslation } from "@gym/i18n";
 import { formatMoney } from "../../../lib/money";
 import {
@@ -496,7 +498,7 @@ export default function SubscriptionsManagementPage() {
 
           {/* Status Select */}
           <div>
-            <select
+            <SearchableSelect
               value={status}
               onChange={(e) => {
                 setStatus(e.target.value);
@@ -512,12 +514,12 @@ export default function SubscriptionsManagementPage() {
               <option value="SUSPENDED_UNPAID">{t("subscriptionsManagement.statuses.SUSPENDED_UNPAID")}</option>
               <option value="EXPIRED">{t("subscriptionsManagement.statuses.EXPIRED")}</option>
               <option value="CANCELLED">{t("subscriptionsManagement.statuses.CANCELLED")}</option>
-            </select>
+            </SearchableSelect>
           </div>
 
           {/* Kind Select */}
           <div>
-            <select
+            <SearchableSelect
               value={kind}
               onChange={(e) => {
                 setKind(e.target.value);
@@ -527,14 +529,15 @@ export default function SubscriptionsManagementPage() {
             >
               <option value="ALL">كل الأنواع</option>
               <option value="GYM">{t("subscriptionsManagement.kinds.GYM")}</option>
+              <option value="PREMIUM">بريميوم (جيم + برايفت)</option>
               <option value="PT">{t("subscriptionsManagement.kinds.PT")}</option>
               <option value="CLASS">{t("subscriptionsManagement.kinds.CLASS")}</option>
-            </select>
+            </SearchableSelect>
           </div>
 
           {/* Plan Select */}
           <div>
-            <select
+            <SearchableSelect
               value={planId}
               onChange={(e) => {
                 setPlanId(e.target.value);
@@ -548,12 +551,12 @@ export default function SubscriptionsManagementPage() {
                   {p.name}
                 </option>
               ))}
-            </select>
+            </SearchableSelect>
           </div>
 
           {/* Coach Select */}
           <div>
-            <select
+            <SearchableSelect
               value={coachId}
               onChange={(e) => {
                 setCoachId(e.target.value);
@@ -567,7 +570,7 @@ export default function SubscriptionsManagementPage() {
                   {c.name}
                 </option>
               ))}
-            </select>
+            </SearchableSelect>
           </div>
         </div>
 
@@ -684,25 +687,41 @@ export default function SubscriptionsManagementPage() {
                       {/* Plan Column */}
                       <td className="p-3.5">
                         <div className="font-bold text-[#14181F]">{sub.plan.name}</div>
-                        <span
-                          className={`inline-block text-[10px] font-bold px-1.5 py-0.2 rounded mt-0.5 ${
-                            sub.kind === "GYM"
-                              ? "bg-slate-100 text-slate-700"
-                              : sub.kind === "PT"
-                              ? "bg-purple-100 text-purple-800"
-                              : "bg-amber-100 text-amber-800"
-                          }`}
-                        >
-                          {t(`subscriptionsManagement.kinds.${sub.kind}`)}
-                        </span>
+                        <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+                          <span
+                            className={`inline-block text-[10px] font-bold px-1.5 py-0.2 rounded ${
+                              sub.kind === "PT" && (sub.plan as any).grantsFloorAccess
+                                ? "bg-amber-100 text-amber-900"
+                                : sub.kind === "GYM"
+                                ? "bg-slate-100 text-slate-700"
+                                : sub.kind === "PT"
+                                ? "bg-purple-100 text-purple-800"
+                                : "bg-blue-100 text-blue-800"
+                            }`}
+                          >
+                            {sub.kind === "PT" && (sub.plan as any).grantsFloorAccess
+                              ? "بريميوم"
+                              : t(`subscriptionsManagement.kinds.${sub.kind}`)}
+                          </span>
+                          {sub.kind === "CLASS" && sub.classSlots && sub.classSlots.length > 0 && (
+                            <span className="inline-block text-[10px] font-bold px-1.5 py-0.2 rounded bg-amber-50 text-amber-900 border border-amber-200">
+                              {sub.classSlots.map((cs) => cs.name).join("، ")}
+                            </span>
+                          )}
+                        </div>
                       </td>
 
                       {/* Coach Column */}
                       <td className="p-3.5 text-[#5B6470]">
                         {sub.currentCoach?.name ? (
                           <span className="font-semibold text-[#14181F] flex items-center gap-1">
-                            <Dumbbell className="w-3.5 h-3.5 text-purple-600" />
-                            {sub.currentCoach.name}
+                            <Dumbbell className={`w-3.5 h-3.5 ${sub.kind === "CLASS" ? "text-amber-600" : "text-purple-600"}`} />
+                            <span>{sub.currentCoach.name}</span>
+                            {sub.kind === "CLASS" && (
+                              <span className="text-[10px] font-bold text-amber-800 bg-amber-50 px-1.5 rounded">
+                                كابتن الكلاس
+                              </span>
+                            )}
                           </span>
                         ) : (
                           <span>—</span>

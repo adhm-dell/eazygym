@@ -4,6 +4,8 @@ import {
 } from "@nestjs/common";
 import { PrismaService } from "../../prisma/prisma.service";
 import { SubscriptionsService } from "../subscriptions/subscriptions.service";
+import { NotificationsService } from "../notifications/notifications.service";
+import { NotificationRecipientType } from "@gym/db";
 import { evaluateAccess, evaluateSubscription, type AccessDecision } from "@gym/domain";
 import { extractMemberPhoto } from "../members/members.service";
 
@@ -18,7 +20,8 @@ export class AccessService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly subscriptionsService: SubscriptionsService
+    private readonly subscriptionsService: SubscriptionsService,
+    private readonly notificationsService: NotificationsService
   ) {}
 
   async scan(
@@ -36,8 +39,8 @@ export class AccessService {
       where: {
         gymId,
         OR: [
-          { code: query },
-          { code: { startsWith: query } },
+          { code: { equals: query, mode: "insensitive" } },
+          { code: { startsWith: query, mode: "insensitive" } },
           { phone: query },
           { phone: { endsWith: query } },
           { id: query },
@@ -193,6 +196,77 @@ export class AccessService {
       };
     });
 
+    // Detect expired / depleted / overdue subscriptions (e.g. member has ACTIVE Gym sub,
+    // but their PT or Class subscription has EXPIRED or ran out of sessions).
+    // Only warn per kind if the member does NOT currently have another ACTIVE subscription of that same kind.
+    // Note: pure PT subscriptions with grantsFloorAccess=false return NO_FLOOR_ACCESS while valid/active.
+    const activeKinds = new Set(
+      evaluatedSubs
+        .filter(
+          (e) =>
+            e.status === "ACTIVE" ||
+            (e.s.kind === "PT" && e.status === "NO_FLOOR_ACCESS")
+        )
+        .map((e) => e.s.kind)
+    );
+    const WARNING_STATUSES = new Set([
+      "EXPIRED",
+      "NO_SESSIONS_LEFT",
+      "PAYMENT_OVERDUE",
+      "PENDING_PAYMENT",
+    ]);
+
+    const latestWarningByKind = new Map<string, any>();
+    for (const item of evaluatedSubs) {
+      if (!WARNING_STATUSES.has(item.status)) continue;
+      if (activeKinds.has(item.s.kind)) continue;
+      if (latestWarningByKind.has(item.s.kind)) continue; // allMemberSubs / accessSubs ordered desc by createdAt
+
+      const subRow = allMemberSubs.find((s) => s.id === item.s.id);
+      if (!subRow) continue;
+      const classSlot = subRow.classSlots[0]?.classSchedule;
+      const coach = subRow.assignments[0]?.coach || classSlot?.coach || null;
+      const daysSinceExpired =
+        item.status === "EXPIRED"
+          ? Math.max(0, Math.floor((now.getTime() - item.s.endDate.getTime()) / 86_400_000))
+          : 0;
+      const kindLabelAr =
+        item.s.kind === "PT"
+          ? "التدريب الشخصي (PT)"
+          : item.s.kind === "CLASS"
+          ? "الكلاس الجماعي"
+          : "الجيم";
+      const endDateAr = subRow.endDate.toLocaleDateString("ar-EG");
+
+      let message = "";
+      if (item.status === "EXPIRED") {
+        message = `انتهى اشتراك ${kindLabelAr} (${subRow.plan.name}) بتاريخ ${endDateAr}${coach ? ` · كابتن ${coach.name}` : ""}`;
+      } else if (item.status === "NO_SESSIONS_LEFT") {
+        message = `نفدت جميع جلسات ${kindLabelAr} (${subRow.plan.name}: ${subRow.usedSessions}/${subRow.totalSessions})${coach ? ` · كابتن ${coach.name}` : ""}`;
+      } else if (item.status === "PAYMENT_OVERDUE") {
+        message = `اشتراك ${kindLabelAr} (${subRow.plan.name}) متأخر السداد${coach ? ` · كابتن ${coach.name}` : ""}`;
+      } else {
+        message = `اشتراك ${kindLabelAr} (${subRow.plan.name}) بانتظار استكمال الدفعة المقدمة`;
+      }
+
+      latestWarningByKind.set(item.s.kind, {
+        subscriptionId: subRow.id,
+        kind: item.s.kind,
+        status: item.status,
+        planName: subRow.plan.name,
+        endDate: subRow.endDate.toISOString(),
+        daysSinceExpired,
+        totalSessions: subRow.totalSessions,
+        usedSessions: subRow.usedSessions,
+        coachId: coach?.id || null,
+        coachName: coach?.name || null,
+        className: classSlot?.name || null,
+        message,
+      });
+    }
+
+    const subscriptionWarnings = Array.from(latestWarningByKind.values());
+
     // If specific subscription selected by receptionist
     let subsToEvaluate = accessSubs;
     if (selectedSubscriptionId) {
@@ -289,6 +363,7 @@ export class AccessService {
         nextAction: "NONE",
         hasMultipleSubscriptions: activeSubsSummary.length > 1,
         activeSubscriptions: activeSubsSummary,
+        subscriptionWarnings,
         hasPreviousScanToday: true,
         scansCountToday: todayAllowedLogs.length,
         lastScanTimeToday,
@@ -319,6 +394,84 @@ export class AccessService {
         scannedById: actorId,
       },
     });
+
+    // 6b. Dispatch deduplicated notifications (once per day per subscription warning)
+    // to Coach, Member, Receptionist, and Admin whenever an expired / depleted / overdue
+    // subscription (especially PT / Class while Gym is active) is detected at check-in.
+    if (subscriptionWarnings.length > 0) {
+      const todayKey = now.toISOString().slice(0, 10);
+      for (const warn of subscriptionWarnings) {
+        const isPt = warn.kind === "PT";
+        const kindLabelAr =
+          warn.kind === "PT"
+            ? "البرايفت (PT)"
+            : warn.kind === "CLASS"
+            ? "الكلاس الجماعي"
+            : "الجيم";
+        const notifType = isPt ? "PT_SUBSCRIPTION_EXPIRED" : "SUBSCRIPTION_EXPIRED";
+        const statusTitleAr =
+          warn.status === "NO_SESSIONS_LEFT"
+            ? `نفاد جلسات اشتراك ${kindLabelAr}`
+            : warn.status === "PAYMENT_OVERDUE"
+            ? `تأخر سداد اشتراك ${kindLabelAr}`
+            : `انتهاء اشتراك ${kindLabelAr}`;
+
+        // 1. Notify assigned Coach (PT or Class coach)
+        if (warn.coachId) {
+          await this.notificationsService
+            .createNotification({
+              gymId,
+              recipientType: NotificationRecipientType.STAFF,
+              recipientId: warn.coachId,
+              type: notifType,
+              title: `تنبيه: ${statusTitleAr} للمتدرب ${member.name}`,
+              body: `سجّل العضو ${member.name} (كود: ${member.code}) دخولاً للصالة الآن، ولكن ${warn.message}. يرجى متابعته لتجديد الاشتراك.`,
+              dedupeKey: `scan-warn:coach:${warn.coachId}:${warn.subscriptionId}:${warn.status}:${todayKey}`,
+            })
+            .catch(() => {});
+        }
+
+        // 2. Notify the Member (visible in Member Portal)
+        await this.notificationsService
+          .createNotification({
+            gymId,
+            recipientType: NotificationRecipientType.MEMBER,
+            recipientId: member.id,
+            type: notifType,
+            title: `تنبيه: ${statusTitleAr}`,
+            body: `مرحباً ${member.name}، نود تنبيهك بأن ${warn.message}. يمكنك تجديد الاشتراك من الاستقبال في أي وقت.`,
+            dedupeKey: `scan-warn:member:${member.id}:${warn.subscriptionId}:${warn.status}:${todayKey}`,
+          })
+          .catch(() => {});
+
+        // 3. Notify Receptionist (current scanner) & Admin broadcast
+        if (actorId) {
+          await this.notificationsService
+            .createNotification({
+              gymId,
+              recipientType: NotificationRecipientType.STAFF,
+              recipientId: actorId,
+              type: notifType,
+              title: `تنبيه استقبال: ${statusTitleAr} — ${member.name}`,
+              body: `العضو ${member.name} (كود: ${member.code}) — ${warn.message}. يرجى تذكير العضو بالتجديد.`,
+              dedupeKey: `scan-warn:staff:${actorId}:${warn.subscriptionId}:${warn.status}:${todayKey}`,
+            })
+            .catch(() => {});
+        }
+
+        await this.notificationsService
+          .createNotification({
+            gymId,
+            recipientType: NotificationRecipientType.ADMIN_BROADCAST,
+            recipientId: "ADMIN",
+            type: notifType,
+            title: `تنبيه: ${statusTitleAr} — ${member.name}`,
+            body: `العضو ${member.name} (كود: ${member.code}) سجل دخولاً ولديه ${warn.message}.`,
+            dedupeKey: `scan-warn:admin:${warn.subscriptionId}:${warn.status}:${todayKey}`,
+          })
+          .catch(() => {});
+      }
+    }
 
     // 7. Resolve nextAction
     let nextAction: "SELL" | "COLLECT_BALANCE" | "UNFREEZE" | "RENEW" | "START_CLASS" | "NONE" = "NONE";
@@ -396,6 +549,7 @@ export class AccessService {
       nextAction,
       hasMultipleSubscriptions: activeSubsSummary.length > 1,
       activeSubscriptions: activeSubsSummary,
+      subscriptionWarnings,
       hasPreviousScanToday,
       scansCountToday: previousScansTodayCount,
       lastScanTimeToday,
@@ -439,6 +593,14 @@ export class AccessService {
             code: true,
             name: true,
             phone: true,
+          },
+        },
+        visitor: {
+          select: {
+            id: true,
+            name: true,
+            phone: true,
+            nationalId: true,
           },
         },
       },
@@ -539,10 +701,15 @@ export class AccessService {
 
       return {
         ...log,
-        memberName: log.member?.name || (log as any).memberName || null,
+        memberName: log.member?.name || log.visitor?.name || (log as any).memberName || null,
         memberCode: log.member?.code || null,
-        memberPhone: log.member?.phone || null,
-        planName: sub?.plan?.name || (log as any).planName || null,
+        memberPhone: log.member?.phone || log.visitor?.phone || null,
+        visitorId: log.visitorId || null,
+        visitorNationalId: log.visitor?.nationalId || null,
+        isVisitor: Boolean(log.visitorId && !log.memberId),
+        planName:
+          sub?.plan?.name ||
+          (log.reason === "DAY_PASS" ? "سيشن واحدة / دخول يومي" : (log as any).planName || null),
         planKind: sub?.kind || null,
         isDuplicateToday,
         scansCountToday,

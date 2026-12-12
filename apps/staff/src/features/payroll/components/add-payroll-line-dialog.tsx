@@ -5,6 +5,7 @@ import {
   Dialog,
   Button,
   useToast,
+  SearchableSelect,
 } from "@gym/ui";
 import { PlusCircle } from "lucide-react";
 import { addPayrollLine } from "../api";
@@ -89,7 +90,7 @@ export function AddPayrollLineDialog({
       <form onSubmit={handleSubmit} className="space-y-4 py-3" dir="rtl">
         <div>
           <label className="text-xs font-bold text-[#5B6470] mb-1.5 block">الموظف:</label>
-          <select
+          <SearchableSelect
             value={selectedStaffId}
             onChange={(e) => setSelectedStaffId(e.target.value)}
             className="w-full bg-[#F2F4F1] border border-[#E1E5DF] rounded-xl px-3 py-2 text-sm font-semibold text-[#14181F] focus:outline-none"
@@ -99,7 +100,7 @@ export function AddPayrollLineDialog({
                 {s.staff.name} ({s.staff.role})
               </option>
             ))}
-          </select>
+          </SearchableSelect>
         </div>
 
         <div>
