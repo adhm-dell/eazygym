@@ -284,6 +284,23 @@ export const memberApi = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+
+  listChatConversations: () =>
+    memberRequest<{ totalUnreadCount: number; items: any[] }>("/chat/conversations"),
+  startChatWithCoach: (coachId: string) =>
+    memberRequest<any>("/chat/conversations", {
+      method: "POST",
+      body: JSON.stringify({ coachId }),
+    }),
+  getChatMessages: (conversationId: string) =>
+    memberRequest<{ conversation: any; messages: any[] }>(
+      `/chat/conversations/${conversationId}/messages`
+    ),
+  sendChatMessage: (conversationId: string, body: string) =>
+    memberRequest<any>(`/chat/conversations/${conversationId}/messages`, {
+      method: "POST",
+      body: JSON.stringify({ body }),
+    }),
 };
 
 export const apiClient = memberApi;

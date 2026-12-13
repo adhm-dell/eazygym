@@ -7,6 +7,12 @@ export interface CoachShift {
   startTime: string; // "HH:MM"
   endTime: string;   // "HH:MM"
   isActive: boolean;
+  coach?: {
+    id: string;
+    name: string;
+    email?: string;
+    role?: string;
+  };
 }
 
 export const shiftsApi = {

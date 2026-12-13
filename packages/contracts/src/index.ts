@@ -1588,3 +1588,41 @@ export const LogBodyWeightSchema = z.object({
   loggedAt: z.string().optional(),
 });
 export type LogBodyWeightDto = z.infer<typeof LogBodyWeightSchema>;
+
+// ---------------------------------------------------------------------------
+// Direct Coach <-> Member Chat
+// ---------------------------------------------------------------------------
+
+export const StartChatConversationSchema = z.object({
+  memberId: z.string().optional(),
+  coachId: z.string().optional(),
+});
+export type StartChatConversationDto = z.infer<typeof StartChatConversationSchema>;
+
+export const SendChatMessageSchema = z.object({
+  body: z.string().trim().min(1).max(2000),
+});
+export type SendChatMessageDto = z.infer<typeof SendChatMessageSchema>;
+
+export interface ChatConversationItem {
+  id: string | null; // null if contact has no messages yet (auto-created on first open/send)
+  coachId: string;
+  coachName: string;
+  memberId: string;
+  memberName: string;
+  memberCode: string;
+  memberPhone?: string;
+  lastMessageAt: string | null;
+  lastMessagePreview: string | null;
+  unreadCount: number;
+}
+
+export interface ChatMessageItem {
+  id: string;
+  conversationId: string;
+  senderType: "COACH" | "MEMBER";
+  senderId: string;
+  body: string;
+  readAt: string | null;
+  createdAt: string;
+}

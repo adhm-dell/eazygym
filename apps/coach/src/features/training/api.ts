@@ -69,14 +69,57 @@ export interface TraineeTrainingOverview {
   } | null;
 }
 
+export interface AiSessionSummary {
+  id: string;
+  title: string;
+  mode: "WORKOUT" | "NUTRITION" | "BOTH";
+  memberId?: string | null;
+  member?: { id: string; name: string; code: string } | null;
+  messagesCount: number;
+  hasWorkoutPlan: boolean;
+  hasNutritionPlan: boolean;
+  workoutPlanName?: string | null;
+  nutritionPlanName?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AiSessionDetail {
+  id: string;
+  title?: string | null;
+  mode: "WORKOUT" | "NUTRITION" | "BOTH";
+  memberId?: string | null;
+  member?: { id: string; name: string; code: string } | null;
+  messages: Array<{
+    role: "user" | "assistant";
+    content: string;
+    questions?: any[];
+    workoutPlan?: any | null;
+    nutritionPlan?: any | null;
+    timestamp?: string;
+  }>;
+  lastDraftPlan?: {
+    workoutPlan?: any | null;
+    nutritionPlan?: any | null;
+  } | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export const coachTrainingApi = {
   aiChat: async (dto: AiChatRequestDto): Promise<AiChatResponse> =>
     http.post<AiChatResponse>("/training/ai/chat", dto),
 
-  listAiSessions: async (memberId?: string) => {
+  listAiSessions: async (memberId?: string): Promise<AiSessionSummary[]> => {
     const query = memberId ? `?memberId=${encodeURIComponent(memberId)}` : "";
-    return http.get<any[]>(`/training/ai/sessions${query}`);
+    return http.get<AiSessionSummary[]>(`/training/ai/sessions${query}`);
   },
+
+  getAiSession: async (id: string): Promise<AiSessionDetail> =>
+    http.get<AiSessionDetail>(`/training/ai/sessions/${id}`),
+
+  deleteAiSession: async (id: string): Promise<{ deleted: boolean; id: string }> =>
+    http.delete<{ deleted: boolean; id: string }>(`/training/ai/sessions/${id}`),
 
   saveWorkoutPlan: async (dto: SaveWorkoutPlanDto) =>
     http.post<any>("/training/workout-plans", dto),

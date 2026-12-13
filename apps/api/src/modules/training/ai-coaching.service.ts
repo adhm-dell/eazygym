@@ -37,7 +37,7 @@ export class AiCoachingService {
   }
 
   async listSessions(gymId: string, coachId: string, memberId?: string) {
-    return this.prisma.aiCoachingSession.findMany({
+    const sessions = await this.prisma.aiCoachingSession.findMany({
       where: {
         gymId,
         coachId,
@@ -47,7 +47,35 @@ export class AiCoachingService {
         member: { select: { id: true, name: true, code: true } },
       },
       orderBy: { updatedAt: "desc" },
-      take: 25,
+      take: 50,
+    });
+
+    return sessions.map((s) => {
+      const msgs = Array.isArray(s.messages) ? (s.messages as any[]) : [];
+      const draft = (s.lastDraftPlan || {}) as any;
+      const workoutPlanName =
+        draft?.workoutPlan?.name ||
+        [...msgs].reverse().find((m) => m?.workoutPlan?.name)?.workoutPlan?.name ||
+        null;
+      const nutritionPlanName =
+        draft?.nutritionPlan?.name ||
+        [...msgs].reverse().find((m) => m?.nutritionPlan?.name)?.nutritionPlan?.name ||
+        null;
+
+      return {
+        id: s.id,
+        title: s.title || workoutPlanName || nutritionPlanName || "محادثة بدون عنوان",
+        mode: s.mode,
+        memberId: s.memberId,
+        member: s.member,
+        messagesCount: msgs.length,
+        hasWorkoutPlan: Boolean(workoutPlanName),
+        hasNutritionPlan: Boolean(nutritionPlanName),
+        workoutPlanName,
+        nutritionPlanName,
+        createdAt: s.createdAt,
+        updatedAt: s.updatedAt,
+      };
     });
   }
 
@@ -59,6 +87,18 @@ export class AiCoachingService {
       },
     });
     return session;
+  }
+
+  async deleteSession(gymId: string, coachId: string, sessionId: string) {
+    const existing = await this.prisma.aiCoachingSession.findFirst({
+      where: { id: sessionId, gymId, coachId },
+      select: { id: true },
+    });
+    if (!existing) {
+      throw new BadRequestException("جلسة المحادثة غير موجودة أو لا تملك صلاحية حذفها");
+    }
+    await this.prisma.aiCoachingSession.delete({ where: { id: existing.id } });
+    return { deleted: true, id: existing.id };
   }
 
   async chat(

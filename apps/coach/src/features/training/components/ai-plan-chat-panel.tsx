@@ -13,6 +13,11 @@ import {
   Check,
   Flame,
   Clock,
+  History,
+  Search,
+  Trash2,
+  MessageSquare,
+  X,
 } from "lucide-react";
 import type {
   AiCoachingMode,
@@ -21,7 +26,7 @@ import type {
   GeneratedNutritionPlanJson,
 } from "@gym/contracts";
 import type { Trainee } from "../../trainees/api";
-import { coachTrainingApi } from "../api";
+import { coachTrainingApi, type AiSessionSummary } from "../api";
 
 interface ChatBubble {
   id: string;
@@ -35,18 +40,24 @@ interface ChatBubble {
 interface AiPlanChatPanelProps {
   trainees: Trainee[];
   initialMemberId?: string | null;
+  initialMode?: AiCoachingMode;
+  prefillPrompt?: string;
+  onPrefillConsumed?: () => void;
   onPlanSaved?: (msg: string) => void;
 }
 
 export function AiPlanChatPanel({
   trainees,
   initialMemberId,
+  initialMode = "BOTH",
+  prefillPrompt,
+  onPrefillConsumed,
   onPlanSaved,
 }: AiPlanChatPanelProps) {
   const [selectedMemberId, setSelectedMemberId] = useState<string>(
     initialMemberId || trainees[0]?.memberId || ""
   );
-  const [mode, setMode] = useState<AiCoachingMode>("BOTH");
+  const [mode, setMode] = useState<AiCoachingMode>(initialMode);
   const [sessionId, setSessionId] = useState<string | undefined>(undefined);
   const [messages, setMessages] = useState<ChatBubble[]>([]);
   const [inputText, setInputText] = useState("");
@@ -60,7 +71,34 @@ export function AiPlanChatPanel({
   const [previewDayIdx, setPreviewDayIdx] = useState<number>(0);
   const [previewNutDayIdx, setPreviewNutDayIdx] = useState<number>(0);
 
+  // AI Chat History state
+  const [showHistory, setShowHistory] = useState(false);
+  const [historyItems, setHistoryItems] = useState<AiSessionSummary[]>([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+  const [loadingSessionId, setLoadingSessionId] = useState<string | null>(null);
+  const [historySearch, setHistorySearch] = useState("");
+  const [historyFilterMode, setHistoryFilterMode] = useState<"all" | "member">("all");
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [activeSessionTitle, setActiveSessionTitle] = useState<string | null>(null);
+
   const chatEndRef = useRef<HTMLDivElement>(null);
+
+  const loadHistory = async (silent = false) => {
+    if (!silent) setLoadingHistory(true);
+    try {
+      const items = await coachTrainingApi.listAiSessions();
+      setHistoryItems(Array.isArray(items) ? items : []);
+    } catch {
+      // ignore quietly
+    } finally {
+      if (!silent) setLoadingHistory(false);
+    }
+  };
+
+  useEffect(() => {
+    loadHistory(true);
+  }, []);
 
   useEffect(() => {
     if (initialMemberId) {
@@ -71,17 +109,137 @@ export function AiPlanChatPanel({
   }, [initialMemberId, trainees]);
 
   useEffect(() => {
+    if (initialMode) {
+      setMode(initialMode);
+    }
+  }, [initialMode]);
+
+  useEffect(() => {
+    if (prefillPrompt && prefillPrompt.trim()) {
+      setInputText(prefillPrompt);
+      onPrefillConsumed?.();
+    }
+  }, [prefillPrompt]);
+
+  useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, isSending]);
 
   const handleResetChat = () => {
     setSessionId(undefined);
+    setActiveSessionTitle(null);
     setMessages([]);
     setSelectedChipMap({});
     setErrorMsg(null);
     setSavedSuccess(null);
     setPreviewDayIdx(0);
     setPreviewNutDayIdx(0);
+  };
+
+  const handleLoadSession = async (id: string) => {
+    setLoadingSessionId(id);
+    setErrorMsg(null);
+    setSavedSuccess(null);
+    try {
+      const detail = await coachTrainingApi.getAiSession(id);
+      if (!detail) {
+        setErrorMsg("تعذر العثور على هذه المحادثة");
+        return;
+      }
+      setSessionId(detail.id);
+      setMode(detail.mode || "BOTH");
+      setActiveSessionTitle(detail.title || null);
+      if (detail.memberId) {
+        setSelectedMemberId(detail.memberId);
+      }
+
+      const restored: ChatBubble[] = Array.isArray(detail.messages)
+        ? detail.messages.map((m, idx) => ({
+            id: `hist_${detail.id}_${idx}`,
+            role: m.role,
+            content: m.content,
+            questions: m.questions,
+            workoutPlan: m.workoutPlan || null,
+            nutritionPlan: m.nutritionPlan || null,
+          }))
+        : [];
+
+      // Fallback: if lastDraftPlan exists but wasn't attached to any restored bubble
+      const hasAnyPlan = restored.some((b) => b.workoutPlan || b.nutritionPlan);
+      if (!hasAnyPlan && detail.lastDraftPlan && restored.length > 0) {
+        const lastAssistantIdx = [...restored]
+          .map((m, i) => ({ m, i }))
+          .reverse()
+          .find((x) => x.m.role === "assistant")?.i;
+        if (lastAssistantIdx !== undefined) {
+          restored[lastAssistantIdx] = {
+            ...restored[lastAssistantIdx]!,
+            workoutPlan: detail.lastDraftPlan.workoutPlan || null,
+            nutritionPlan: detail.lastDraftPlan.nutritionPlan || null,
+          };
+        }
+      }
+
+      setMessages(restored);
+      setSelectedChipMap({});
+      setPreviewDayIdx(0);
+      setPreviewNutDayIdx(0);
+      setShowHistory(false);
+    } catch (err: any) {
+      setErrorMsg(err?.message || "تعذر تحميل المحادثة المحفوظة");
+    } finally {
+      setLoadingSessionId(null);
+    }
+  };
+
+  const handleDeleteSession = async (id: string) => {
+    setDeletingId(id);
+    try {
+      await coachTrainingApi.deleteAiSession(id);
+      setHistoryItems((prev) => prev.filter((item) => item.id !== id));
+      if (sessionId === id) {
+        handleResetChat();
+      }
+      setConfirmDeleteId(null);
+    } catch (err: any) {
+      setErrorMsg(err?.message || "تعذر حذف المحادثة");
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const filteredHistory = historyItems.filter((item) => {
+    if (historyFilterMode === "member" && selectedMemberId) {
+      if (item.memberId !== selectedMemberId) return false;
+    }
+    const q = historySearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      (item.title || "").toLowerCase().includes(q) ||
+      (item.member?.name || "").toLowerCase().includes(q) ||
+      (item.member?.code || "").toLowerCase().includes(q) ||
+      (item.workoutPlanName || "").toLowerCase().includes(q) ||
+      (item.nutritionPlanName || "").toLowerCase().includes(q)
+    );
+  });
+
+  const formatSessionDate = (iso: string) => {
+    try {
+      return new Date(iso).toLocaleString("ar-EG", {
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+    } catch {
+      return "";
+    }
+  };
+
+  const modeBadgeLabel: Record<string, string> = {
+    WORKOUT: "🏋️ تمارين",
+    NUTRITION: "🥗 تغذية",
+    BOTH: "✨ شامل",
   };
 
   const toggleChip = (q: AiClarifyingQuestion, opt: string) => {
@@ -174,6 +332,7 @@ export function AiPlanChatPanel({
           nutritionPlan: res.nutritionPlan || null,
         },
       ]);
+      loadHistory(true);
     } catch (err: any) {
       setErrorMsg(
         err?.response?.message ||
@@ -254,18 +413,218 @@ export function AiPlanChatPanel({
               </p>
             </div>
           </div>
-          {messages.length > 0 && (
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={handleResetChat}
-              className="p-1.5 rounded-lg bg-[#F2F4F1] hover:bg-[#E1E5DF] text-[#5B6470] hover:text-[#14181F] text-[10px] font-bold flex items-center gap-1 cursor-pointer"
-              title="بدء محادثة جديدة"
+              onClick={() => {
+                const next = !showHistory;
+                setShowHistory(next);
+                if (next) loadHistory();
+              }}
+              className={`px-2 py-1.5 rounded-lg text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-colors ${
+                showHistory
+                  ? "bg-[#14181F] text-[#C6F24E]"
+                  : "bg-[#F2F4F1] hover:bg-[#E1E5DF] text-[#14181F]"
+              }`}
+              title="سجل المحادثات والأنظمة السابقة"
             >
-              <RotateCcw className="h-3 w-3" />
-              <span>جديد</span>
+              <History className="h-3.5 w-3.5" />
+              <span>السجل</span>
+              {historyItems.length > 0 && (
+                <span
+                  className={`px-1 rounded-full text-[9px] font-mono font-black ${
+                    showHistory
+                      ? "bg-[#C6F24E] text-[#14181F]"
+                      : "bg-[#14181F] text-[#C6F24E]"
+                  }`}
+                >
+                  {historyItems.length}
+                </span>
+              )}
             </button>
-          )}
+
+            {messages.length > 0 && (
+              <button
+                type="button"
+                onClick={handleResetChat}
+                className="px-2 py-1.5 rounded-lg bg-[#F2F4F1] hover:bg-[#E1E5DF] text-[#5B6470] hover:text-[#14181F] text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                title="بدء محادثة جديدة"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>جديد</span>
+              </button>
+            )}
+          </div>
         </div>
+
+        {/* Collapsible AI Chat History Drawer */}
+        {showHistory && (
+          <div className="p-2.5 rounded-xl bg-[#F6F8F5] border border-[#E1E5DF] space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-black text-[#14181F] flex items-center gap-1.5">
+                <History className="h-3.5 w-3.5 text-emerald-700" />
+                <span>سجل محادثات وأنظمة الـ AI ({filteredHistory.length})</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowHistory(false)}
+                className="p-1 rounded-md hover:bg-[#E1E5DF] text-[#5B6470] cursor-pointer"
+                title="إغلاق السجل"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            {/* Search & Filter */}
+            <div className="flex items-center gap-1.5">
+              <div className="relative flex-1">
+                <Search className="h-3.5 w-3.5 text-[#5B6470] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={historySearch}
+                  onChange={(e) => setHistorySearch(e.target.value)}
+                  placeholder="ابحث باسم النظام أو المتدرب..."
+                  className="w-full pr-8 pl-2.5 py-1.5 text-[11px] bg-white border border-[#E1E5DF] rounded-lg focus:outline-none focus:border-[#14181F]"
+                />
+              </div>
+              {selectedMemberId && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setHistoryFilterMode((prev) => (prev === "all" ? "member" : "all"))
+                  }
+                  className={`px-2 py-1.5 rounded-lg text-[10px] font-bold border whitespace-nowrap cursor-pointer ${
+                    historyFilterMode === "member"
+                      ? "bg-[#14181F] text-[#C6F24E] border-[#14181F]"
+                      : "bg-white text-[#5B6470] border-[#E1E5DF] hover:text-[#14181F]"
+                  }`}
+                >
+                  {historyFilterMode === "member" ? "هذا المتدرب" : "الكل"}
+                </button>
+              )}
+            </div>
+
+            {/* Sessions List */}
+            <div className="max-h-[240px] overflow-y-auto space-y-1.5">
+              {loadingHistory ? (
+                <div className="py-5 text-center text-[11px] text-[#5B6470] flex items-center justify-center gap-1.5">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <span>جاري تحميل السجل...</span>
+                </div>
+              ) : filteredHistory.length === 0 ? (
+                <div className="py-5 text-center text-[11px] text-[#5B6470]">
+                  لا توجد محادثات سابقة مطابقة.
+                </div>
+              ) : (
+                filteredHistory.map((item) => {
+                  const isCurrent = sessionId === item.id;
+                  const isLoadingThis = loadingSessionId === item.id;
+
+                  return (
+                    <div
+                      key={item.id}
+                      className={`p-2 rounded-xl border transition-all ${
+                        isCurrent
+                          ? "bg-[#C6F24E]/15 border-[#14181F]"
+                          : "bg-white border-[#E1E5DF] hover:border-[#14181F]/40"
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleLoadSession(item.id)}
+                          disabled={isLoadingThis}
+                          className="flex-1 min-w-0 text-start space-y-1 cursor-pointer"
+                        >
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-[11px] font-black text-[#14181F] line-clamp-1">
+                              {item.title}
+                            </span>
+                            {isCurrent && (
+                              <span className="text-[9px] font-bold bg-[#14181F] text-[#C6F24E] px-1.5 py-0.5 rounded">
+                                مفتوحة الآن
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-1.5 flex-wrap text-[10px]">
+                            <span className="bg-[#F2F4F1] text-[#14181F] px-1.5 py-0.5 rounded font-bold">
+                              {modeBadgeLabel[item.mode] || item.mode}
+                            </span>
+                            {item.hasWorkoutPlan && (
+                              <span className="bg-emerald-50 text-emerald-800 border border-emerald-200 px-1.5 py-0.5 rounded font-bold">
+                                ✓ تمرين
+                              </span>
+                            )}
+                            {item.hasNutritionPlan && (
+                              <span className="bg-amber-50 text-amber-900 border border-amber-200 px-1.5 py-0.5 rounded font-bold">
+                                ✓ تغذية
+                              </span>
+                            )}
+                            {item.member?.name && (
+                              <span className="text-[#5B6470] font-bold">
+                                👤 {item.member.name}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-2 text-[9px] text-[#5B6470]">
+                            <span className="flex items-center gap-0.5">
+                              <Clock className="h-2.5 w-2.5" />
+                              {formatSessionDate(item.updatedAt)}
+                            </span>
+                            <span className="flex items-center gap-0.5">
+                              <MessageSquare className="h-2.5 w-2.5" />
+                              {item.messagesCount} رسالة
+                            </span>
+                            {isLoadingThis && (
+                              <span className="text-emerald-700 font-bold flex items-center gap-1">
+                                <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                                جاري الفتح...
+                              </span>
+                            )}
+                          </div>
+                        </button>
+
+                        {/* Delete Button / Inline Confirm */}
+                        <div className="shrink-0">
+                          {confirmDeleteId === item.id ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteSession(item.id)}
+                                disabled={deletingId === item.id}
+                                className="px-1.5 py-1 rounded-md bg-red-600 text-white text-[9px] font-bold cursor-pointer"
+                              >
+                                {deletingId === item.id ? "..." : "حذف"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="px-1.5 py-1 rounded-md bg-[#F2F4F1] text-[#5B6470] text-[9px] font-bold cursor-pointer"
+                              >
+                                إلغاء
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(item.id)}
+                              className="p-1.5 rounded-lg text-[#5B6470] hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                              title="حذف المحادثة"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Trainee Selector */}
         <div>
@@ -323,6 +682,18 @@ export function AiPlanChatPanel({
         </div>
       )}
 
+      {/* Active Restored Session Banner */}
+      {sessionId && activeSessionTitle && messages.length > 0 && (
+        <div className="px-3 py-2 rounded-xl bg-[#14181F]/5 border border-[#E1E5DF] flex items-center justify-between gap-2 text-[10px]">
+          <span className="font-bold text-[#14181F] truncate">
+            📂 محادثة محفوظة: {activeSessionTitle}
+          </span>
+          <span className="text-[#5B6470] shrink-0">
+            يمكنك استكمال التعديل أو الحفظ لأي متدرب
+          </span>
+        </div>
+      )}
+
       {/* Chat Messages Area */}
       <div className="bg-white border border-[#E1E5DF] rounded-2xl p-3 space-y-3 min-h-[260px] max-h-[480px] overflow-y-auto">
         {messages.length === 0 ? (
@@ -345,6 +716,52 @@ export function AiPlanChatPanel({
                 </button>
               ))}
             </div>
+
+            {/* Quick Resume Recent Sessions */}
+            {historyItems.length > 0 && (
+              <div className="pt-3 mt-2 border-t border-[#F0F2EE] text-start space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-black text-[#5B6470] flex items-center gap-1">
+                    <History className="h-3 w-3" />
+                    <span>آخر الأنظمة والمحادثات المحفوظة:</span>
+                  </span>
+                  {historyItems.length > 3 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowHistory(true)}
+                      className="text-[10px] font-bold text-emerald-700 hover:underline cursor-pointer"
+                    >
+                      عرض الكل ({historyItems.length})
+                    </button>
+                  )}
+                </div>
+                <div className="space-y-1">
+                  {historyItems.slice(0, 3).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => handleLoadSession(item.id)}
+                      disabled={loadingSessionId === item.id}
+                      className="w-full p-2 rounded-xl bg-[#F9FAF8] hover:bg-[#F2F4F1] border border-[#E1E5DF] flex items-center justify-between gap-2 text-start transition-colors cursor-pointer"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <span className="text-[11px] font-bold text-[#14181F] block truncate">
+                          {item.title}
+                        </span>
+                        <span className="text-[9px] text-[#5B6470] block">
+                          {modeBadgeLabel[item.mode] || item.mode}
+                          {item.member?.name ? ` · ${item.member.name}` : ""} ·{" "}
+                          {formatSessionDate(item.updatedAt)}
+                        </span>
+                      </div>
+                      <span className="text-[10px] font-bold text-emerald-700 shrink-0">
+                        {loadingSessionId === item.id ? "جاري..." : "فتح ↩"}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         ) : (
           messages.map((msg, mIdx) => {

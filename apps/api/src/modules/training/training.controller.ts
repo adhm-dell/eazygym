@@ -73,6 +73,13 @@ export class TrainingController {
     return this.aiCoachingService.getSession(user.gymId, user.sub, id);
   }
 
+  @Delete("ai/sessions/:id")
+  @Roles("COACH", "GYM_ADMIN", "SUPER_ADMIN")
+  @ApiOperation({ summary: "Delete an AI coaching chat session" })
+  async deleteAiSession(@CurrentUser() user: any, @Param("id") id: string) {
+    return this.aiCoachingService.deleteSession(user.gymId, user.sub, id);
+  }
+
   // ---------------------------------------------------------------------------
   // Save / Manage Workout & Nutrition Plans (Coach / Admin)
   // ---------------------------------------------------------------------------

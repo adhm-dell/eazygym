@@ -213,6 +213,8 @@ model Gym {
   workoutLogSessions WorkoutLogSession[]
   bodyWeightLogs    BodyWeightLog[]
   aiCoachingSessions AiCoachingSession[]
+  chatConversations ChatConversation[]
+  chatMessages      ChatMessage[]
 }
 
 model Staff {
@@ -250,6 +252,7 @@ model Staff {
   workoutPlans      WorkoutPlan[]
   nutritionPlans    NutritionPlan[]
   aiCoachingSessions AiCoachingSession[]
+  chatConversations ChatConversation[]
 
   @@index([gymId, role])
 }
@@ -289,6 +292,7 @@ model Member {
   workoutLogSessions WorkoutLogSession[]
   bodyWeightLogs  BodyWeightLog[]
   aiCoachingSessions AiCoachingSession[]
+  chatConversations ChatConversation[]
 
   @@unique([gymId, code])
   @@unique([gymId, phone])
@@ -1454,4 +1458,50 @@ model AiCoachingSession {
 
   @@index([gymId, coachId, updatedAt])
   @@index([gymId, memberId])
+}
+
+// ---------------------------------------------------------------------------
+// Direct 1-to-1 Coach <-> Member Chat
+// ---------------------------------------------------------------------------
+
+enum ChatSenderType {
+  COACH
+  MEMBER
+}
+
+model ChatConversation {
+  id                 String    @id @default(uuid())
+  gymId              String
+  coachId            String
+  memberId           String
+  lastMessageAt      DateTime?
+  lastMessagePreview String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  gym      Gym           @relation(fields: [gymId], references: [id])
+  coach    Staff         @relation(fields: [coachId], references: [id], onDelete: Cascade)
+  member   Member        @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  messages ChatMessage[]
+
+  @@unique([gymId, coachId, memberId])
+  @@index([gymId, coachId, lastMessageAt])
+  @@index([gymId, memberId, lastMessageAt])
+}
+
+model ChatMessage {
+  id             String         @id @default(uuid())
+  conversationId String
+  gymId          String
+  senderType     ChatSenderType
+  senderId       String
+  body           String
+  readAt         DateTime?
+  createdAt      DateTime       @default(now())
+
+  conversation ChatConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  gym          Gym              @relation(fields: [gymId], references: [id])
+
+  @@index([conversationId, createdAt])
+  @@index([gymId, conversationId, readAt])
 }

@@ -12,6 +12,7 @@ import {
 } from "../../lib/api";
 import { formatMoney } from "../../lib/money";
 import { MemberTrainingHub } from "../../components/member-training-hub";
+import { MemberChatPanel } from "../../components/member-chat-panel";
 import {
   QrCode,
   Calendar,
@@ -32,6 +33,7 @@ import {
   Receipt,
   CreditCard,
   Check,
+  MessageCircle,
 } from "lucide-react";
 
 const FREEZE_DENIAL_MESSAGES: Record<string, string> = {
@@ -47,7 +49,7 @@ export default function MemberPortalPage() {
   const router = useRouter();
 
   // Navigation tab
-  const [activeTab, setActiveTab] = useState<"home" | "program" | "subscriptions" | "freeze" | "wallet" | "classes">("home");
+  const [activeTab, setActiveTab] = useState<"home" | "program" | "chat" | "subscriptions" | "freeze" | "wallet" | "classes">("home");
 
   // State
   const [member, setMember] = useState<any>(null);
@@ -55,6 +57,7 @@ export default function MemberPortalPage() {
   const [invoices, setInvoices] = useState<any[]>([]);
   const [notifications, setNotifications] = useState<any[]>([]);
   const [unreadNotifsCount, setUnreadNotifsCount] = useState<number>(0);
+  const [unreadChatCount, setUnreadChatCount] = useState<number>(0);
   const [showNotificationsMenu, setShowNotificationsMenu] = useState<boolean>(false);
   const [expandedPaymentSubId, setExpandedPaymentSubId] = useState<string | null>(null);
   const [wallet, setWallet] = useState<{ balance: number; transactions: any[] }>({ balance: 0, transactions: [] });
@@ -107,6 +110,10 @@ export default function MemberPortalPage() {
       const notifsRes = await memberApi.getNotifications().catch(() => ({ items: [], unreadCount: 0 }));
       setNotifications(notifsRes?.items || []);
       setUnreadNotifsCount(notifsRes?.unreadCount || 0);
+
+      // Chat unread count
+      const chatRes = await memberApi.listChatConversations().catch(() => ({ items: [], totalUnreadCount: 0 }));
+      setUnreadChatCount(chatRes?.totalUnreadCount || 0);
 
       // 3. Fetch Wallet
       const wal = await memberApi.getWallet(m.id).catch(() => ({ balance: m.walletBalance || 0, transactions: [] }));
@@ -279,6 +286,28 @@ export default function MemberPortalPage() {
                 <span>متصل بالـ DB</span>
               </span>
             )}
+
+            {/* Coach Chat Button */}
+            <button
+              type="button"
+              onClick={() => {
+                setShowNotificationsMenu(false);
+                setActiveTab(activeTab === "chat" ? "home" : "chat");
+              }}
+              className={`relative p-1.5 rounded-lg transition-colors cursor-pointer ${
+                activeTab === "chat"
+                  ? "bg-[#C6F24E] text-[#14181F]"
+                  : "bg-white/10 hover:bg-white/20 text-white"
+              }`}
+              title="محادثة الكابتن"
+            >
+              <MessageCircle className="h-4 w-4" />
+              {unreadChatCount > 0 && (
+                <span className="absolute -top-1 -right-1 bg-red-500 text-white text-[9px] font-black w-4 h-4 rounded-full flex items-center justify-center">
+                  {unreadChatCount > 9 ? "9+" : unreadChatCount}
+                </span>
+              )}
+            </button>
 
             {/* Notifications Bell */}
             <button
@@ -559,6 +588,22 @@ export default function MemberPortalPage() {
                             style={{ width: `${usedPercent}%` }}
                           />
                         </div>
+
+                        {ptSub?.activeCoach && (
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab("chat")}
+                            className="w-full mt-1 py-2 px-3 rounded-xl bg-[#14181F] hover:bg-[#262D38] text-[#C6F24E] text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                          >
+                            <MessageCircle className="h-3.5 w-3.5" />
+                            <span>مراسلة الكابتن {ptSub.activeCoach.name}</span>
+                            {unreadChatCount > 0 && (
+                              <span className="bg-red-500 text-white text-[10px] font-black px-1.5 py-0.5 rounded-full">
+                                {unreadChatCount}
+                              </span>
+                            )}
+                          </button>
+                        )}
                       </>
                     );
                   })()}
@@ -607,6 +652,13 @@ export default function MemberPortalPage() {
                 setActionMessage({ text, isError });
                 setTimeout(() => setActionMessage(null), 5000);
               }}
+            />
+          )}
+
+          {/* 1C. COACH CHAT TAB */}
+          {activeTab === "chat" && (
+            <MemberChatPanel
+              onUnreadChange={(count) => setUnreadChatCount(count)}
             />
           )}
 
