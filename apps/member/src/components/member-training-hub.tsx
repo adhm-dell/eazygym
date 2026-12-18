@@ -496,6 +496,7 @@ export function MemberTrainingHub({
                                     >
                                       {a.nameAr || a.name}
                                       {a.equipment ? ` (${a.equipment})` : ""}
+                                      {a.notes ? ` — ${a.notes}` : ""}
                                     </span>
                                   ))}
                                 </div>
@@ -771,15 +772,30 @@ export function MemberTrainingHub({
                                   )}
                                 </div>
                                 {isOpen && alts.length > 0 && (
-                                  <div className="pt-1.5 mt-1 border-t border-[#E1E5DF] flex flex-wrap gap-1">
-                                    {alts.map((a: any, ai: number) => (
-                                      <span
-                                        key={ai}
-                                        className="px-2 py-0.5 rounded-lg bg-white border border-emerald-200 text-[10px] font-semibold text-emerald-900"
-                                      >
-                                        {a.nameAr || a.name} ({a.quantity} {a.unit || "g"})
-                                      </span>
-                                    ))}
+                                  <div className="pt-1.5 mt-1 border-t border-[#E1E5DF] space-y-1">
+                                    <span className="text-[10px] font-bold text-emerald-800 block">
+                                      🔄 بدائل مكافئة بالجرام (بدل {food.quantity} {food.unit} {food.foodNameAr || food.foodName}):
+                                    </span>
+                                    <div className="space-y-1">
+                                      {alts.map((a: any, ai: number) => (
+                                        <div
+                                          key={ai}
+                                          className="px-2 py-1 rounded-lg bg-white border border-emerald-200 text-[10px] flex items-center justify-between gap-2"
+                                        >
+                                          <span className="font-bold text-emerald-950">
+                                            • {a.quantity} {a.unit || "g"} {a.nameAr || a.name}
+                                          </span>
+                                          {(a.calories !== undefined || a.protein !== undefined) && (
+                                            <span className="font-mono text-[9px] text-[#5B6470] shrink-0">
+                                              {a.calories !== undefined ? `${Math.round(a.calories)} kcal` : ""}
+                                              {a.protein !== undefined ? ` · P:${Math.round(a.protein)}g` : ""}
+                                              {a.carbs !== undefined ? ` · C:${Math.round(a.carbs)}g` : ""}
+                                              {a.fat !== undefined ? ` · F:${Math.round(a.fat)}g` : ""}
+                                            </span>
+                                          )}
+                                        </div>
+                                      ))}
+                                    </div>
                                   </div>
                                 )}
                               </div>

@@ -47,6 +47,168 @@ export class SubscriptionsService {
   ) {}
 
   /**
+   * Resolves the renewal bucket for a plan/subscription:
+   * - GYM: pure gym floor plans
+   * - PREMIUM: Gym + PT bundles (kind === "PT" && grantsFloorAccess === true)
+   * - PT: pure personal training plans (kind === "PT" && grantsFloorAccess === false)
+   * - CLASS: group class plans
+   */
+  private getRenewalBucket(plan: {
+    kind: string;
+    grantsFloorAccess?: boolean | null;
+  }): "GYM" | "PREMIUM" | "PT" | "CLASS" {
+    if (plan.kind === "GYM") return "GYM";
+    if (plan.kind === "PT") {
+      return plan.grantsFloorAccess ? "PREMIUM" : "PT";
+    }
+    return "CLASS";
+  }
+
+  /**
+   * Finds the latest active/queued subscription in the same renewal bucket
+   * whose endDate is strictly after `referenceStart` and whose sessions are not exhausted.
+   */
+  private async findLatestChainableSubscription(
+    tx: any,
+    params: {
+      gymId: string;
+      memberId: string;
+      plan: {
+        kind: string;
+        grantsFloorAccess?: boolean | null;
+        classScheduleId?: string | null;
+      };
+      classSlotIds?: string[];
+      referenceStart: Date;
+      excludeSubscriptionId?: string;
+    },
+  ) {
+    const bucket = this.getRenewalBucket(params.plan);
+    const effectiveClassSlotIds = params.plan.classScheduleId
+      ? [params.plan.classScheduleId]
+      : params.classSlotIds?.length
+        ? params.classSlotIds
+        : [];
+
+    const where: any = {
+      gymId: params.gymId,
+      memberId: params.memberId,
+      status: { notIn: ["CANCELLED", "EXPIRED"] },
+      endDate: { gt: params.referenceStart },
+    };
+
+    if (params.excludeSubscriptionId) {
+      where.id = { not: params.excludeSubscriptionId };
+    }
+
+    if (bucket === "GYM") {
+      where.kind = "GYM";
+    } else if (bucket === "PREMIUM") {
+      where.kind = "PT";
+      where.plan = { grantsFloorAccess: true };
+    } else if (bucket === "PT") {
+      where.kind = "PT";
+      where.plan = { grantsFloorAccess: false };
+    } else {
+      where.kind = "CLASS";
+      if (effectiveClassSlotIds.length > 0) {
+        where.classSlots = {
+          some: { classScheduleId: { in: effectiveClassSlotIds } },
+        };
+      }
+    }
+
+    const candidates = await tx.subscription.findMany({
+      where,
+      include: {
+        plan: { select: { id: true, name: true, kind: true, grantsFloorAccess: true } },
+        classSlots: { select: { classScheduleId: true } },
+      },
+      orderBy: { endDate: "desc" },
+    });
+
+    // Exclude subscriptions whose sessions have ALREADY been 100% depleted
+    // (e.g. a PT pack where all 12/12 sessions were used early before endDate)
+    const validCandidates = candidates.filter(
+      (c: any) => c.totalSessions === null || c.usedSessions < c.totalSessions,
+    );
+
+    return {
+      bucket,
+      latest: validCandidates[0] || null,
+    };
+  }
+
+  /**
+   * Public preview helper for POS / Quick Subscribe / Quick Renew UIs
+   * so staff immediately see if purchasing a plan triggers automatic Early Renewal chaining.
+   */
+  async previewEarlyRenewal(
+    gymId: string,
+    memberId: string,
+    planId: string,
+    classSlotId?: string,
+    requestedStartStr?: string,
+  ) {
+    const plan = await this.prisma.plan.findFirst({
+      where: { id: planId, gymId },
+    });
+    if (!plan) {
+      throw new NotFoundException({
+        statusCode: 404,
+        code: "PLAN_NOT_FOUND",
+        message: "الباقة غير موجودة",
+      });
+    }
+
+    const now = new Date();
+    const referenceStart = requestedStartStr ? new Date(requestedStartStr) : now;
+    const { bucket, latest } = await this.findLatestChainableSubscription(
+      this.prisma,
+      {
+        gymId,
+        memberId,
+        plan,
+        classSlotIds: classSlotId ? [classSlotId] : undefined,
+        referenceStart,
+      },
+    );
+
+    const isEarlyRenewal = Boolean(latest);
+    const effectiveStartDate = latest
+      ? new Date(latest.endDate.getTime() + 1000)
+      : referenceStart;
+    const effectiveEndDate = new Date(
+      effectiveStartDate.getTime() + plan.durationDays * 86400000,
+    );
+
+    return {
+      isEarlyRenewal,
+      bucket,
+      durationDays: plan.durationDays,
+      effectiveStartDate: effectiveStartDate.toISOString(),
+      effectiveEndDate: effectiveEndDate.toISOString(),
+      existingSubscription: latest
+        ? {
+            id: latest.id,
+            planName: latest.plan?.name || latest.kind,
+            status: latest.status,
+            startDate: latest.startDate.toISOString(),
+            endDate: latest.endDate.toISOString(),
+            daysLeft: Math.max(
+              0,
+              Math.ceil((latest.endDate.getTime() - now.getTime()) / 86400000),
+            ),
+            sessionsLeft:
+              latest.totalSessions !== null
+                ? Math.max(0, latest.totalSessions - latest.usedSessions)
+                : null,
+          }
+        : null,
+    };
+  }
+
+  /**
    * Helper called inside invoice creation transaction to create a subscription row from a cart item.
    */
   async createFromItem(
@@ -79,23 +241,23 @@ export class SubscriptionsService {
       ? new Date(params.options.startDate)
       : new Date(now);
 
-    // Early renewal rule:
-    // If the member already has a non-cancelled subscription of the same kind,
-    // whose endDate is later than requested start, chain immediately after its endDate.
-    const existingActive = await tx.subscription.findMany({
-      where: {
+    // Automatic Early Renewal Chaining across all 4 types (GYM, PREMIUM, PT, CLASS):
+    // If the member already has an active/scheduled non-depleted subscription in the same bucket
+    // whose endDate is later than requestedStart, chain immediately after its endDate.
+    const { latest: latestChainable } = await this.findLatestChainableSubscription(
+      tx,
+      {
         gymId: params.gymId,
         memberId: params.memberId,
-        kind: params.plan.kind,
-        status: { not: "CANCELLED" },
-        endDate: { gt: requestedStart },
+        plan: params.plan,
+        classSlotIds: params.options?.classSlotIds,
+        referenceStart: requestedStart,
       },
-      orderBy: { endDate: "desc" },
-    });
+    );
 
-    if (existingActive.length > 0) {
-      const latestEnd = existingActive[0].endDate;
-      requestedStart = new Date(latestEnd.getTime() + 1000);
+    const isEarlyRenewal = Boolean(latestChainable);
+    if (latestChainable) {
+      requestedStart = new Date(latestChainable.endDate.getTime() + 1000);
     }
 
     const durationDays = params.plan.durationDays;
@@ -497,6 +659,7 @@ export class SubscriptionsService {
     (sub as any).rotation = rotationResult;
     (sub as any).resolvedCoachId = resolvedPtCoachId;
     (sub as any).commissionBasePiasters = commissionBasePiasters;
+    (sub as any).isEarlyRenewal = isEarlyRenewal;
 
     return sub;
   }
@@ -579,8 +742,12 @@ export class SubscriptionsService {
 
   async list(gymId: string, filters: any = {}) {
     const where: any = { gymId };
-    if (filters.status && filters.status !== "ALL")
+    if (filters.status && filters.status !== "ALL" && filters.status !== "UPCOMING")
       where.status = filters.status;
+    if (filters.status === "UPCOMING") {
+      where.status = "ACTIVE";
+      where.startDate = { gt: new Date() };
+    }
     if (filters.kind && filters.kind !== "ALL") {
       if (filters.kind === "PREMIUM") {
         where.kind = "PT";
@@ -711,10 +878,17 @@ export class SubscriptionsService {
         }
       }
       const remaining = Math.max(0, totalAmount - collected);
-      const daysLeft = Math.max(
-        0,
-        Math.ceil((s.endDate.getTime() - now.getTime()) / 86400000),
-      );
+      const isUpcoming =
+        s.status === "ACTIVE" && s.startDate.getTime() > now.getTime();
+      const startsInDays = isUpcoming
+        ? Math.max(1, Math.ceil((s.startDate.getTime() - now.getTime()) / 86400000))
+        : 0;
+      const daysLeft = isUpcoming
+        ? s.durationDays
+        : Math.max(
+            0,
+            Math.ceil((s.endDate.getTime() - now.getTime()) / 86400000),
+          );
 
       const isFrozen = (s.freezes || []).some(
         (f) => !f.endedAt && f.startedAt <= now,
@@ -835,15 +1009,18 @@ export class SubscriptionsService {
         freezes: s.freezes,
         isOverdue: isSubOverdue,
         isFrozen,
+        isUpcoming,
+        startsInDays,
         invoice: invoiceDetail,
         createdAt: s.createdAt.toISOString(),
       };
     });
 
     // Summary statistics calculated across all items for this gym/filter
-    const totalActive = mapped.filter((s) => s.status === "ACTIVE").length;
+    const totalActive = mapped.filter((s) => s.status === "ACTIVE" && !s.isUpcoming).length;
+    const totalUpcoming = mapped.filter((s) => s.isUpcoming).length;
     const totalExpiringSoon = mapped.filter(
-      (s) => s.status === "ACTIVE" && s.daysLeft <= 7 && s.daysLeft >= 0,
+      (s) => s.status === "ACTIVE" && !s.isUpcoming && s.daysLeft <= 7 && s.daysLeft >= 0,
     ).length;
     const totalOverdueAmount = mapped
       .filter((s) => s.isOverdue)
@@ -858,6 +1035,7 @@ export class SubscriptionsService {
       filtered = filtered.filter(
         (s) =>
           s.status === "ACTIVE" &&
+          !s.isUpcoming &&
           s.daysLeft <= filters.expiringInDays &&
           s.daysLeft >= 0,
       );
@@ -882,6 +1060,7 @@ export class SubscriptionsService {
         totalPages: Math.ceil(total / limitNum),
         summary: {
           totalActive,
+          totalUpcoming,
           totalExpiringSoon,
           totalOverdueAmount,
           totalPendingPayment,
@@ -938,6 +1117,14 @@ export class SubscriptionsService {
     });
 
     const isFrozen = sub.freezes.length > 0 || sub.status === "FROZEN";
+    if (sub.startDate.getTime() > now.getTime()) {
+      throw new UnprocessableEntityException({
+        statusCode: 422,
+        code: "SUBSCRIPTION_NOT_STARTED",
+        message:
+          "لا يمكن تجميد اشتراك مجدول (تجديد مبكر) قبل تاريخ بدئه؛ يمكنك تجميد الاشتراك النشط حالياً وسيتم ترحيل الاشتراك المجدول تلقائياً.",
+      });
+    }
     const isActive = sub.status === "ACTIVE";
 
     const decision = canFreeze(
@@ -1070,6 +1257,82 @@ export class SubscriptionsService {
         settled.days,
         now,
       );
+
+      // Cascade freeze extension to any queued early-renewal subscriptions in the same bucket
+      // so the member never loses days on their queued renewal when their active sub is extended.
+      if (settled.days > 0) {
+        const fullSub = await tx.subscription.findUnique({
+          where: { id: sub.id },
+          include: {
+            plan: { select: { kind: true, grantsFloorAccess: true } },
+            classSlots: { select: { classScheduleId: true } },
+          },
+        });
+        if (fullSub) {
+          const bucket = this.getRenewalBucket(fullSub.plan);
+          const subClassIds = (fullSub.classSlots || []).map(
+            (cs: any) => cs.classScheduleId,
+          );
+          const queuedWhere: any = {
+            gymId,
+            memberId: sub.memberId,
+            id: { not: sub.id },
+            status: { notIn: ["CANCELLED", "EXPIRED"] },
+            startDate: { gt: now },
+          };
+          if (bucket === "GYM") {
+            queuedWhere.kind = "GYM";
+          } else if (bucket === "PREMIUM") {
+            queuedWhere.kind = "PT";
+            queuedWhere.plan = { grantsFloorAccess: true };
+          } else if (bucket === "PT") {
+            queuedWhere.kind = "PT";
+            queuedWhere.plan = { grantsFloorAccess: false };
+          } else {
+            queuedWhere.kind = "CLASS";
+            if (subClassIds.length > 0) {
+              queuedWhere.classSlots = {
+                some: { classScheduleId: { in: subClassIds } },
+              };
+            }
+          }
+
+          const queuedSubs = await tx.subscription.findMany({
+            where: queuedWhere,
+            orderBy: { startDate: "asc" },
+          });
+
+          const shiftMs = settled.days * 86400000;
+          for (const qSub of queuedSubs) {
+            // Only shift future subscriptions that start on/after the old endDate (or overlap with newEndDate)
+            if (qSub.startDate.getTime() >= sub.endDate.getTime() - 60_000) {
+              const shiftedStart = new Date(qSub.startDate.getTime() + shiftMs);
+              const shiftedEnd = new Date(qSub.endDate.getTime() + shiftMs);
+              const shiftedOrigEnd = new Date(
+                qSub.originalEndDate.getTime() + shiftMs,
+              );
+              await tx.subscription.update({
+                where: { id: qSub.id },
+                data: {
+                  startDate: shiftedStart,
+                  endDate: shiftedEnd,
+                  originalEndDate: shiftedOrigEnd,
+                },
+              });
+              await tx.coachAssignment.updateMany({
+                where: { subscriptionId: qSub.id, toDate: null },
+                data: { fromDate: shiftedStart },
+              });
+              await this.commissionsService.shiftPendingMilestones(
+                tx,
+                qSub.id,
+                settled.days,
+                now,
+              );
+            }
+          }
+        }
+      }
     });
 
     await this.auditService.log({
@@ -1721,12 +1984,10 @@ export class SubscriptionsService {
       });
     }
 
-    // Chaining rule: If existing.endDate > now, chain immediately from that date, otherwise start now
+    // Let createFromItem's 4-bucket Early Renewal engine automatically chain
+    // after the latest active/scheduled non-depleted subscription in the target plan's bucket.
     const now = new Date();
-    const startDate =
-      existing.endDate > now
-        ? existing.endDate.toISOString()
-        : now.toISOString();
+    const startDate = now.toISOString();
 
     const planPrice = decimalToPiasters(plan.price);
     const payments = dto.payments?.length

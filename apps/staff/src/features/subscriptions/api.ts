@@ -67,12 +67,32 @@ export interface SubscriptionItem {
   freezes: any[];
   isOverdue: boolean;
   isFrozen: boolean;
+  isUpcoming?: boolean;
+  startsInDays?: number;
   invoice: any | null;
   createdAt: string;
 }
 
+export interface EarlyRenewalPreview {
+  isEarlyRenewal: boolean;
+  bucket: "GYM" | "PREMIUM" | "PT" | "CLASS";
+  durationDays: number;
+  effectiveStartDate: string;
+  effectiveEndDate: string;
+  existingSubscription: {
+    id: string;
+    planName: string;
+    status: string;
+    startDate: string;
+    endDate: string;
+    daysLeft: number;
+    sessionsLeft: number | null;
+  } | null;
+}
+
 export interface SubscriptionsSummary {
   totalActive: number;
+  totalUpcoming?: number;
   totalExpiringSoon: number;
   totalOverdueAmount: number; // in piasters
   totalPendingPayment: number;
@@ -150,6 +170,20 @@ export const subscriptionsApi = {
     invoiceId: string,
     dto: { payments: { method: "CASH" | "INSTAPAY" | "CARD"; amount: number; reference?: string | null }[] }
   ) => http.post<any>(`/invoices/${invoiceId}/payments`, dto),
+
+  previewEarlyRenewal: (params: {
+    memberId: string;
+    planId: string;
+    classSlotId?: string;
+    startDate?: string;
+  }): Promise<EarlyRenewalPreview> => {
+    const q = new URLSearchParams();
+    q.set("memberId", params.memberId);
+    q.set("planId", params.planId);
+    if (params.classSlotId) q.set("classSlotId", params.classSlotId);
+    if (params.startDate) q.set("startDate", params.startDate);
+    return http.get<EarlyRenewalPreview>(`/subscriptions/early-renewal-preview?${q.toString()}`);
+  },
 
   renewSubscription: (
     subscriptionId: string,

@@ -95,6 +95,8 @@ interface CartLine {
   freezeMaxTotalDays?: number;
   durationDays?: number;
   minUpfrontPercent?: number;
+  isEarlyRenewal?: boolean;
+  earlyRenewalAfterPlan?: string;
 }
 
 export default function PosSellPage() {
@@ -167,9 +169,26 @@ export default function PosSellPage() {
 
   // Configure Plan Modal
   const [configuringPlan, setConfiguringPlan] = useState<Plan | null>(null);
-  const [planStartDate, setPlanStartDate] = useState("2026-11-04");
+  const [planStartDate, setPlanStartDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [planCoachId, setPlanCoachId] = useState<string>("");
   const [planClassSlotId, setPlanClassSlotId] = useState<string>("");
+  const [earlyRenewalPreview, setEarlyRenewalPreview] = useState<{
+    isEarlyRenewal: boolean;
+    bucket: "GYM" | "PREMIUM" | "PT" | "CLASS";
+    durationDays: number;
+    effectiveStartDate: string;
+    effectiveEndDate: string;
+    existingSubscription: {
+      id: string;
+      planName: string;
+      status: string;
+      startDate: string;
+      endDate: string;
+      daysLeft: number;
+      sessionsLeft: number | null;
+    } | null;
+  } | null>(null);
+  const [isLoadingRenewalPreview, setIsLoadingRenewalPreview] = useState(false);
 
   // PT Rotation Assignment
   const [ptAssignMode, setPtAssignMode] = useState<"ROTATION" | "MANUAL">("ROTATION");
@@ -645,8 +664,43 @@ export default function PosSellPage() {
     });
   };
 
+  // Live early-renewal preview whenever modal plan or class slot changes
+  useEffect(() => {
+    if (!configuringPlan || !selectedMember?.id) {
+      setEarlyRenewalPreview(null);
+      return;
+    }
+    let active = true;
+    setIsLoadingRenewalPreview(true);
+    sellApi
+      .previewEarlyRenewal({
+        memberId: selectedMember.id,
+        planId: configuringPlan.id,
+        classSlotId:
+          configuringPlan.kind === "CLASS"
+            ? configuringPlan.classScheduleId || planClassSlotId || undefined
+            : undefined,
+      })
+      .then((res) => {
+        if (!active) return;
+        setEarlyRenewalPreview(res);
+        if (res?.isEarlyRenewal && res.effectiveStartDate) {
+          setPlanStartDate(res.effectiveStartDate.slice(0, 10));
+        }
+      })
+      .catch(() => {
+        if (active) setEarlyRenewalPreview(null);
+      })
+      .finally(() => {
+        if (active) setIsLoadingRenewalPreview(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [configuringPlan?.id, selectedMember?.id, planClassSlotId]);
+
   // Open plan configuration modal
-  const handleOpenPlanConfig = (plan: Plan) => {
+  const handleOpenPlanConfig = async (plan: Plan) => {
     if (isWalkIn || !selectedMember) {
       toast({
         title: "تنبيه العميل",
@@ -658,7 +712,17 @@ export default function PosSellPage() {
     // If CLASS plan is already linked to a specific ClassSchedule, add directly to cart without unnecessary modal
     if (plan.kind === "CLASS" && plan.classScheduleId) {
       const linkedCls = classSchedules.find((cs) => cs.id === plan.classScheduleId);
-      const todayStr = new Date().toISOString().slice(0, 10);
+      const preview = await sellApi
+        .previewEarlyRenewal({
+          memberId: selectedMember.id,
+          planId: plan.id,
+          classSlotId: plan.classScheduleId,
+        })
+        .catch(() => null);
+      const startStr =
+        preview?.isEarlyRenewal && preview.effectiveStartDate
+          ? preview.effectiveStartDate.slice(0, 10)
+          : new Date().toISOString().slice(0, 10);
       const clsLabel = linkedCls
         ? linkedCls.name === plan.name
           ? `${plan.name} · كابتن ${linkedCls.coachName}`
@@ -674,7 +738,7 @@ export default function PosSellPage() {
           planId: plan.id,
           unitPrice: plan.price,
           quantity: 1,
-          startDate: todayStr,
+          startDate: startStr,
           coachId: undefined,
           coachName: linkedCls?.coachName,
           classSlotId: plan.classScheduleId!,
@@ -683,16 +747,23 @@ export default function PosSellPage() {
           freezeMaxTotalDays: plan.freezeMaxTotalDays,
           durationDays: plan.durationDays,
           minUpfrontPercent: plan.minUpfrontPercent ?? 50,
+          isEarlyRenewal: Boolean(preview?.isEarlyRenewal),
+          earlyRenewalAfterPlan: preview?.existingSubscription?.planName,
         },
       ]);
 
       toast({
-        title: "تم إضافة اشتراك الكلاس للسلة",
-        description: `${clsLabel} (${formatMoney(plan.price)})`,
+        title: preview?.isEarlyRenewal
+          ? "تم إضافة تجديد مبكر للكلاس للسلة"
+          : "تم إضافة اشتراك الكلاس للسلة",
+        description: preview?.isEarlyRenewal
+          ? `${clsLabel} — يبدأ تلقائياً في ${new Date(preview.effectiveStartDate).toLocaleDateString("ar-EG")} بعد انتهاء الاشتراك الحالي`
+          : `${clsLabel} (${formatMoney(plan.price)})`,
       });
       return;
     }
 
+    setEarlyRenewalPreview(null);
     setConfiguringPlan(plan);
     setPlanStartDate(new Date().toISOString().slice(0, 10));
     setPlanCoachId(coaches[0]?.id || "");
@@ -797,13 +868,19 @@ export default function PosSellPage() {
         freezeMaxTotalDays: configuringPlan.freezeMaxTotalDays,
         durationDays: configuringPlan.durationDays,
         minUpfrontPercent: configuringPlan.minUpfrontPercent ?? 50,
+        isEarlyRenewal: Boolean(earlyRenewalPreview?.isEarlyRenewal),
+        earlyRenewalAfterPlan: earlyRenewalPreview?.existingSubscription?.planName,
       },
     ]);
 
     setConfiguringPlan(null);
     toast({
-      title: "تم إضافة الاشتراك للسلة",
-      description: `${title} (${formatMoney(configuringPlan.price)})`,
+      title: earlyRenewalPreview?.isEarlyRenewal
+        ? "تم إضافة تجديد مبكر للسلة"
+        : "تم إضافة الاشتراك للسلة",
+      description: earlyRenewalPreview?.isEarlyRenewal
+        ? `${title} — يبدأ تلقائياً بعد انتهاء الاشتراك الحالي في ${new Date(earlyRenewalPreview.effectiveStartDate).toLocaleDateString("ar-EG")}`
+        : `${title} (${formatMoney(configuringPlan.price)})`,
     });
   };
 
@@ -2319,6 +2396,11 @@ export default function PosSellPage() {
                       <div className="flex items-center justify-between gap-3">
                         <div className="flex-1 min-w-0">
                           <div className="font-bold text-[#14181F] truncate">{item.title}</div>
+                          {item.isEarlyRenewal && item.startDate && (
+                            <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-bold">
+                              <span>🔄 تجديد مبكر · يبدأ تلقائياً في {item.startDate}</span>
+                            </div>
+                          )}
                           <div className="text-[12px] text-[#5B6470] flex items-center gap-2 mt-0.5">
                             <span>{formatMoney(item.unitPrice)}</span>
                             {itemDisc > 0 && (
@@ -2706,8 +2788,60 @@ export default function PosSellPage() {
         }
       >
         <div className="space-y-4 py-3 text-[13px]">
+          {/* Automatic Early Renewal Banner */}
+          {isLoadingRenewalPreview ? (
+            <div className="p-2.5 rounded-xl bg-[#F2F4F1] border border-[#E1E5DF] text-xs text-[#5B6470] flex items-center gap-2">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <span>جاري فحص الاشتراكات الحالية للعضو...</span>
+            </div>
+          ) : earlyRenewalPreview?.isEarlyRenewal && earlyRenewalPreview.existingSubscription ? (
+            <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-300 text-emerald-950 text-xs space-y-1.5">
+              <div className="font-black text-emerald-900 flex items-center gap-1.5">
+                <Sparkles className="h-4 w-4 text-emerald-700 shrink-0" />
+                <span>تجديد مبكر تلقائي (سيبدأ فور انتهاء الاشتراك الحالي)</span>
+              </div>
+              <p className="text-[11px] text-emerald-900 leading-relaxed">
+                العضو لديه حالياً <b>{earlyRenewalPreview.existingSubscription.planName}</b> ينتهي بتاريخ{" "}
+                <b className="font-mono">
+                  {new Date(earlyRenewalPreview.existingSubscription.endDate).toLocaleDateString("ar-EG", {
+                    year: "numeric",
+                    month: "short",
+                    day: "numeric",
+                  })}
+                </b>{" "}
+                (متبقي {earlyRenewalPreview.existingSubscription.daysLeft} يوم).
+              </p>
+              <div className="grid grid-cols-2 gap-2 pt-1.5 border-t border-emerald-200 text-[11px]">
+                <div>
+                  <span className="text-emerald-800 block">بداية الاشتراك الجديد تلقائياً:</span>
+                  <b className="font-mono text-[#14181F]">
+                    {new Date(earlyRenewalPreview.effectiveStartDate).toLocaleDateString("ar-EG", {
+                      year: "numeric",
+                      month: "short",
+                      day: "numeric",
+                    })}
+                  </b>
+                </div>
+                <div>
+                  <span className="text-emerald-800 block">ينتهي الجديد في:</span>
+                  <b className="font-mono text-[#14181F]">
+                    {new Date(earlyRenewalPreview.effectiveEndDate).toLocaleDateString("ar-EG", {
+                      year: "numeric",
+                      month: "short",
+                      day: "numeric",
+                    })}
+                  </b>
+                </div>
+              </div>
+            </div>
+          ) : null}
+
           <div>
-            <label className="font-bold block mb-1">تاريخ بدء الاشتراك:</label>
+            <label className="font-bold block mb-1">
+              {earlyRenewalPreview?.isEarlyRenewal
+                ? "تاريخ بدء الاشتراك الجديد (مجدول تلقائياً بعد الحالي):"
+                : "تاريخ بدء الاشتراك:"}
+            </label>
             <input
               type="date"
               value={planStartDate}

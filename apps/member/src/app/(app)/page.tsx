@@ -228,7 +228,18 @@ export default function MemberPortalPage() {
     }
   };
 
-  function getStatusBadge(status: string) {
+  const isSubUpcoming = (s: any) =>
+    Boolean(s?.isUpcoming) ||
+    (s?.status === "ACTIVE" && s?.startDate && new Date(s.startDate).getTime() > Date.now());
+
+  function getStatusBadge(status: string, isUpcoming = false) {
+    if (isUpcoming) {
+      return (
+        <span className="px-2.5 py-1 text-[11px] font-bold rounded-lg bg-indigo-100 text-indigo-900 border border-indigo-200">
+          🔄 مجدول (تجديد مبكر)
+        </span>
+      );
+    }
     switch (status) {
       case "ACTIVE":
         return <span className="px-2.5 py-1 text-[11px] font-bold rounded-lg bg-[#E3F5EA] text-[#1B7F4B]">اشتراكك ساري</span>;
@@ -251,7 +262,12 @@ export default function MemberPortalPage() {
     return status;
   }
 
-  const primarySub = subscriptions.find((s) => s.status === "ACTIVE") || subscriptions[0];
+  const primarySub =
+    subscriptions.find((s) => s.status === "ACTIVE" && !isSubUpcoming(s)) ||
+    subscriptions.find((s) => s.status === "FROZEN") ||
+    subscriptions.find((s) => s.status === "ACTIVE") ||
+    subscriptions[0];
+  const upcomingSubs = subscriptions.filter((s) => isSubUpcoming(s));
   const isOverdue = primarySub && primarySub.remaining > 0;
 
   return (
@@ -522,6 +538,43 @@ export default function MemberPortalPage() {
                 </div>
               )}
 
+              {/* Queued Early Renewals Banner */}
+              {upcomingSubs.length > 0 && (
+                <section className="bg-indigo-50/80 border border-indigo-200 rounded-2xl p-3.5 space-y-2 shadow-subtle">
+                  <div className="flex items-center justify-between">
+                    <b className="text-xs font-black text-indigo-950 flex items-center gap-1.5">
+                      <RotateCcw className="h-3.5 w-3.5 text-indigo-700" />
+                      <span>تجديد مبكر مجدول ({upcomingSubs.length})</span>
+                    </b>
+                    <span className="text-[10px] font-bold text-indigo-700 bg-white px-2 py-0.5 rounded-full border border-indigo-200">
+                      تفعيل تلقائي
+                    </span>
+                  </div>
+                  <div className="space-y-1.5">
+                    {upcomingSubs.map((u) => (
+                      <div
+                        key={u.id}
+                        className="p-2.5 rounded-xl bg-white border border-indigo-200/80 flex items-center justify-between gap-2 text-xs"
+                      >
+                        <div>
+                          <b className="text-[#14181F] block text-xs">{u.plan?.name}</b>
+                          <span className="text-[10px] text-[#5B6470]">
+                            يبدأ تلقائياً في{" "}
+                            <b className="text-indigo-900">
+                              {new Date(u.startDate).toLocaleDateString("ar-EG")}
+                            </b>{" "}
+                            · حتى {new Date(u.endDate).toLocaleDateString("ar-EG")}
+                          </span>
+                        </div>
+                        <span className="text-[10px] font-mono font-bold bg-indigo-100 text-indigo-900 px-2 py-1 rounded-lg shrink-0">
+                          {u.durationDays} يوم
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+
               {/* PT Session & Coach Card (if has PT) */}
               {subscriptions.find((s) => s.kind === "PT") && (
                 <section className="bg-white border border-[#E1E5DF] rounded-2xl p-4 shadow-subtle space-y-2">
@@ -667,7 +720,9 @@ export default function MemberPortalPage() {
             <div className="space-y-3.5">
               <h2 className="text-lg font-bold text-[#14181F]">سجل اشتراكاتي</h2>
 
-              {subscriptions.map((s) => (
+              {subscriptions.map((s) => {
+                const upcoming = isSubUpcoming(s);
+                return (
                 <div key={s.id} className="bg-white border border-[#E1E5DF] rounded-2xl p-4 shadow-subtle space-y-3">
                   <div className="flex items-start justify-between">
                     <div>
@@ -677,14 +732,20 @@ export default function MemberPortalPage() {
                         {new Date(s.endDate).toLocaleDateString("ar-EG")}
                       </span>
                     </div>
-                    {getStatusBadge(s.status)}
+                    {getStatusBadge(s.status, upcoming)}
                   </div>
 
                   {/* Progress info */}
                   <div className="grid grid-cols-2 gap-2 text-xs pt-1 border-t border-[#E1E5DF]">
                     <div className="bg-[#F2F4F1] p-2 rounded-xl">
-                      <span className="text-[10px] text-[#5B6470] block">الأيام المتبقية:</span>
-                      <b className="text-sm font-mono text-[#14181F]">{s.daysLeft} يوم</b>
+                      <span className="text-[10px] text-[#5B6470] block">
+                        {upcoming ? "يبدأ تلقائياً بعد:" : "الأيام المتبقية:"}
+                      </span>
+                      <b className="text-sm font-mono text-[#14181F]">
+                        {upcoming
+                          ? `${s.startsInDays || Math.max(1, Math.ceil((new Date(s.startDate).getTime() - Date.now()) / 86400000))} يوم (${s.durationDays} يوم)`
+                          : `${s.daysLeft} يوم`}
+                      </b>
                     </div>
                     <div className="bg-[#F2F4F1] p-2 rounded-xl">
                       <span className="text-[10px] text-[#5B6470] block">رصيد التجميد:</span>
@@ -787,8 +848,8 @@ export default function MemberPortalPage() {
                     )}
                   </div>
 
-                  {/* Quick Freeze trigger */}
-                  {s.status === "ACTIVE" && (
+                  {/* Quick Freeze trigger (only for currently active, non-upcoming subscriptions) */}
+                  {s.status === "ACTIVE" && !upcoming && (
                     <button
                       type="button"
                       onClick={() => setActiveTab("freeze")}
@@ -810,7 +871,8 @@ export default function MemberPortalPage() {
                     </button>
                   )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
 

@@ -72,6 +72,28 @@ export class SubscriptionsController {
     });
   }
 
+  @Get("early-renewal-preview")
+  @Roles("GYM_ADMIN", "RECEPTION", "SUPER_ADMIN")
+  @ApiOperation({
+    summary:
+      "Preview automatic early-renewal chaining dates for a member and plan",
+  })
+  async previewEarlyRenewal(
+    @Req() req: any,
+    @Query("memberId") memberId: string,
+    @Query("planId") planId: string,
+    @Query("classSlotId") classSlotId?: string,
+    @Query("startDate") startDate?: string,
+  ) {
+    return this.subscriptionsService.previewEarlyRenewal(
+      req.gymId,
+      memberId,
+      planId,
+      classSlotId,
+      startDate,
+    );
+  }
+
   @Post(":id/freeze")
   @Roles("GYM_ADMIN", "RECEPTION", "MEMBER", "SUPER_ADMIN")
   @ApiOperation({ summary: "Freeze subscription within plan allowance" })

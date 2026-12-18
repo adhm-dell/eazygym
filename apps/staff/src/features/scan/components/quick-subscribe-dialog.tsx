@@ -119,6 +119,24 @@ export function QuickSubscribeDialog({
   const [suggestedPtCoach, setSuggestedPtCoach] = useState<any | null>(null);
   const [isLoadingPtSuggestion, setIsLoadingPtSuggestion] = useState<boolean>(false);
 
+  // Automatic Early Renewal Preview State
+  const [earlyRenewalPreview, setEarlyRenewalPreview] = useState<{
+    isEarlyRenewal: boolean;
+    bucket: "GYM" | "PREMIUM" | "PT" | "CLASS";
+    durationDays: number;
+    effectiveStartDate: string;
+    effectiveEndDate: string;
+    existingSubscription: {
+      id: string;
+      planName: string;
+      status: string;
+      startDate: string;
+      endDate: string;
+      daysLeft: number;
+      sessionsLeft: number | null;
+    } | null;
+  } | null>(null);
+
   // Payment State
   const [paymentMethod, setPaymentMethod] = useState<"CASH" | "INSTAPAY" | "VODAFONE" | "CARD" | "WALLET">("CASH");
   const [paymentRef, setPaymentRef] = useState<string>("");
@@ -222,6 +240,39 @@ export function QuickSubscribeDialog({
       }
     }
   }, [selectedPlanId, plans, classSchedules]);
+
+  // Automatic Early Renewal Preview whenever member + plan + class slot changes
+  useEffect(() => {
+    if (!isOpen || !activeMember?.id || !selectedPlan?.id) {
+      setEarlyRenewalPreview(null);
+      return;
+    }
+    let active = true;
+    sellApi
+      .previewEarlyRenewal({
+        memberId: activeMember.id,
+        planId: selectedPlan.id,
+        classSlotId:
+          selectedPlan.kind === "CLASS"
+            ? selectedPlan.classScheduleId || selectedClassSlotId || undefined
+            : undefined,
+      })
+      .then((res) => {
+        if (!active) return;
+        setEarlyRenewalPreview(res);
+        if (res?.isEarlyRenewal && res.effectiveStartDate) {
+          setStartDate(res.effectiveStartDate.slice(0, 10));
+        } else {
+          setStartDate(new Date().toISOString().slice(0, 10));
+        }
+      })
+      .catch(() => {
+        if (active) setEarlyRenewalPreview(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, activeMember?.id, selectedPlan?.id, selectedClassSlotId]);
 
   if (!isOpen) return null;
 
@@ -705,11 +756,50 @@ export function QuickSubscribeDialog({
         {/* Selected Plan Details & Options */}
         {selectedPlan && (
           <div className="p-3.5 rounded-2xl bg-white border border-[#E1E5DF] space-y-3">
+            {/* Automatic Early Renewal Banner */}
+            {earlyRenewalPreview?.isEarlyRenewal && earlyRenewalPreview.existingSubscription && (
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-950 text-xs space-y-1">
+                <div className="font-black text-emerald-900 flex items-center gap-1.5">
+                  <Sparkles className="h-4 w-4 text-emerald-700 shrink-0" />
+                  <span>تجديد مبكر تلقائي — يبدأ فور انتهاء الاشتراك الحالي</span>
+                </div>
+                <p className="text-[11px] text-emerald-900 leading-relaxed">
+                  الاشتراك الحالي: <b>{earlyRenewalPreview.existingSubscription.planName}</b> (ينتهي في{" "}
+                  <b className="font-mono">
+                    {new Date(earlyRenewalPreview.existingSubscription.endDate).toLocaleDateString("ar-EG", {
+                      year: "numeric",
+                      month: "short",
+                      day: "numeric",
+                    })}
+                  </b>
+                  ) ← يبدأ الاشتراك الجديد تلقائياً في{" "}
+                  <b className="font-mono">
+                    {new Date(earlyRenewalPreview.effectiveStartDate).toLocaleDateString("ar-EG", {
+                      year: "numeric",
+                      month: "short",
+                      day: "numeric",
+                    })}
+                  </b>{" "}
+                  وينتهي في{" "}
+                  <b className="font-mono">
+                    {new Date(earlyRenewalPreview.effectiveEndDate).toLocaleDateString("ar-EG", {
+                      year: "numeric",
+                      month: "short",
+                      day: "numeric",
+                    })}
+                  </b>
+                  .
+                </p>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {/* Start Date */}
               <div>
                 <label className="text-[11px] font-bold text-[#5B6470] block mb-1">
-                  تاريخ بدء الاشتراك
+                  {earlyRenewalPreview?.isEarlyRenewal
+                    ? "تاريخ بدء الاشتراك (مجدول تلقائياً)"
+                    : "تاريخ بدء الاشتراك"}
                 </label>
                 <input
                   type="date"

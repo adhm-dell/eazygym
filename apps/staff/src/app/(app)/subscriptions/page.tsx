@@ -53,7 +53,7 @@ export default function SubscriptionsManagementPage() {
   const [planId, setPlanId] = useState<string>("ALL");
   const [coachId, setCoachId] = useState<string>("ALL");
   const [quickFilter, setQuickFilter] = useState<
-    "ALL" | "EXPIRING_7" | "OVERDUE" | "FROZEN" | "PENDING_PAYMENT"
+    "ALL" | "UPCOMING" | "EXPIRING_7" | "OVERDUE" | "FROZEN" | "PENDING_PAYMENT"
   >("ALL");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
@@ -101,6 +101,7 @@ export default function SubscriptionsManagementPage() {
       const expiringInDays = quickFilter === "EXPIRING_7" ? 7 : undefined;
       const overdue = quickFilter === "OVERDUE" ? true : undefined;
       let effectiveStatus = status;
+      if (quickFilter === "UPCOMING") effectiveStatus = "UPCOMING";
       if (quickFilter === "FROZEN") effectiveStatus = "FROZEN";
       if (quickFilter === "PENDING_PAYMENT") effectiveStatus = "PENDING_PAYMENT";
 
@@ -137,13 +138,14 @@ export default function SubscriptionsManagementPage() {
 
   // Handle Quick Filter Change
   const handleQuickFilter = (
-    filter: "ALL" | "EXPIRING_7" | "OVERDUE" | "FROZEN" | "PENDING_PAYMENT"
+    filter: "ALL" | "UPCOMING" | "EXPIRING_7" | "OVERDUE" | "FROZEN" | "PENDING_PAYMENT"
   ) => {
     setQuickFilter(filter);
     setPage(1);
-    if (filter === "FROZEN") setStatus("FROZEN");
+    if (filter === "UPCOMING") setStatus("UPCOMING");
+    else if (filter === "FROZEN") setStatus("FROZEN");
     else if (filter === "PENDING_PAYMENT") setStatus("PENDING_PAYMENT");
-    else if (status === "FROZEN" || status === "PENDING_PAYMENT") setStatus("ALL");
+    else if (status === "UPCOMING" || status === "FROZEN" || status === "PENDING_PAYMENT") setStatus("ALL");
   };
 
   // Reset Filters
@@ -424,6 +426,22 @@ export default function SubscriptionsManagementPage() {
 
         <button
           type="button"
+          onClick={() => handleQuickFilter("UPCOMING")}
+          className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-all shrink-0 flex items-center gap-1.5 ${
+            quickFilter === "UPCOMING"
+              ? "bg-indigo-600 text-white shadow-xs"
+              : "bg-white border border-[#E1E5DF] text-[#5B6470] hover:bg-indigo-50 hover:text-indigo-800"
+          }`}
+        >
+          <Calendar className="w-3.5 h-3.5" />
+          <span>مجدول (تجديد مبكر)</span>
+          <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-black/10">
+            {summary.totalUpcoming ?? 0}
+          </span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => handleQuickFilter("EXPIRING_7")}
           className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-all shrink-0 flex items-center gap-1.5 ${
             quickFilter === "EXPIRING_7"
@@ -509,6 +527,7 @@ export default function SubscriptionsManagementPage() {
             >
               <option value="ALL">كل الحالات</option>
               <option value="ACTIVE">{t("subscriptionsManagement.statuses.ACTIVE")}</option>
+              <option value="UPCOMING">مجدول (تجديد مبكر)</option>
               <option value="PENDING_PAYMENT">{t("subscriptionsManagement.statuses.PENDING_PAYMENT")}</option>
               <option value="FROZEN">{t("subscriptionsManagement.statuses.FROZEN")}</option>
               <option value="SUSPENDED_UNPAID">{t("subscriptionsManagement.statuses.SUSPENDED_UNPAID")}</option>
@@ -650,7 +669,10 @@ export default function SubscriptionsManagementPage() {
                 data.items.map((sub) => {
                   const isOverdue = sub.isOverdue;
                   const isFrozen = sub.status === "FROZEN";
-                  const isActive = sub.status === "ACTIVE";
+                  const isUpcoming =
+                    Boolean(sub.isUpcoming) ||
+                    (sub.status === "ACTIVE" && new Date(sub.startDate).getTime() > Date.now());
+                  const isActive = sub.status === "ACTIVE" && !isUpcoming;
                   const isExpiringSoon = isActive && sub.daysLeft <= 7 && sub.daysLeft > 0;
 
                   return (
@@ -740,37 +762,54 @@ export default function SubscriptionsManagementPage() {
 
                       {/* Days Left Column */}
                       <td className="p-3.5">
-                        <span
-                          className={`font-bold font-mono text-xs px-2 py-0.5 rounded-md inline-block ${
-                            sub.daysLeft <= 0
-                              ? "bg-gray-100 text-gray-500"
-                              : isExpiringSoon
-                              ? "bg-amber-100 text-amber-800"
-                              : "bg-emerald-50 text-emerald-800"
-                          }`}
-                        >
-                          {sub.daysLeft <= 0 ? "منتهي" : `${sub.daysLeft} يوم`}
-                        </span>
+                        {isUpcoming ? (
+                          <div className="space-y-0.5">
+                            <span className="font-bold font-mono text-xs px-2 py-0.5 rounded-md inline-block bg-indigo-50 text-indigo-800 border border-indigo-200">
+                              يبدأ بعد {sub.startsInDays || Math.max(1, Math.ceil((new Date(sub.startDate).getTime() - Date.now()) / 86400000))} يوم
+                            </span>
+                            <span className="block text-[10px] text-[#5B6470]">
+                              ({sub.durationDays} يوم كاملة)
+                            </span>
+                          </div>
+                        ) : (
+                          <span
+                            className={`font-bold font-mono text-xs px-2 py-0.5 rounded-md inline-block ${
+                              sub.daysLeft <= 0
+                                ? "bg-gray-100 text-gray-500"
+                                : isExpiringSoon
+                                ? "bg-amber-100 text-amber-800"
+                                : "bg-emerald-50 text-emerald-800"
+                            }`}
+                          >
+                            {sub.daysLeft <= 0 ? "منتهي" : `${sub.daysLeft} يوم`}
+                          </span>
+                        )}
                       </td>
 
                       {/* Status Column */}
                       <td className="p-3.5">
-                        <Badge
-                          variant={
-                            isActive
-                              ? "g"
-                              : isFrozen
-                              ? "default"
-                              : isOverdue || sub.status === "SUSPENDED_UNPAID"
-                              ? "r"
-                              : sub.status === "PENDING_PAYMENT"
-                              ? "w"
-                              : "default"
-                          }
-                          className="font-bold text-[11px]"
-                        >
-                          {t(`subscriptionsManagement.statuses.${sub.status}`)}
-                        </Badge>
+                        {isUpcoming ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-100 text-indigo-900 border border-indigo-200">
+                            🔄 مجدول (تجديد مبكر)
+                          </span>
+                        ) : (
+                          <Badge
+                            variant={
+                              isActive
+                                ? "g"
+                                : isFrozen
+                                ? "default"
+                                : isOverdue || sub.status === "SUSPENDED_UNPAID"
+                                ? "r"
+                                : sub.status === "PENDING_PAYMENT"
+                                ? "w"
+                                : "default"
+                            }
+                            className="font-bold text-[11px]"
+                          >
+                            {t(`subscriptionsManagement.statuses.${sub.status}`)}
+                          </Badge>
+                        )}
                         {isOverdue && (
                           <span className="block text-[10px] text-red-600 font-bold mt-0.5">
                             مستحق متأخر
@@ -847,22 +886,24 @@ export default function SubscriptionsManagementPage() {
                             <span>{new Date(sub.endDate) > new Date() ? "تجديد مبكر" : "تجديد"}</span>
                           </button>
 
-                          {/* Freeze / Unfreeze Button */}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (isFrozen) {
-                                setSelectedSubForUnfreeze(sub);
-                              } else {
-                                setSelectedSubForFreeze(sub);
-                              }
-                            }}
-                            className="h-7 px-2 text-xs font-bold rounded-lg border border-blue-200 text-blue-700 hover:bg-blue-50 transition-colors flex items-center gap-1"
-                            title={isFrozen ? "إلغاء التجميد" : "تجميد الاشتراك"}
-                          >
-                            <Snowflake className="w-3 h-3" />
-                            <span>{isFrozen ? "فك" : "تجميد"}</span>
-                          </button>
+                          {/* Freeze / Unfreeze Button (disabled for queued upcoming early renewals) */}
+                          {!isUpcoming && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (isFrozen) {
+                                  setSelectedSubForUnfreeze(sub);
+                                } else {
+                                  setSelectedSubForFreeze(sub);
+                                }
+                              }}
+                              className="h-7 px-2 text-xs font-bold rounded-lg border border-blue-200 text-blue-700 hover:bg-blue-50 transition-colors flex items-center gap-1"
+                              title={isFrozen ? "إلغاء التجميد" : "تجميد الاشتراك"}
+                            >
+                              <Snowflake className="w-3 h-3" />
+                              <span>{isFrozen ? "فك" : "تجميد"}</span>
+                            </button>
+                          )}
 
                           {/* PT Log Session */}
                           {sub.kind === "PT" && (

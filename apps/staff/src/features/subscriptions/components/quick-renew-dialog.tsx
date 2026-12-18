@@ -66,15 +66,30 @@ export function QuickRenewDialog({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Detect current subscription category (GYM, PT, CLASS)
-  const currentSubKind: "GYM" | "PT" | "CLASS" =
-    subscription?.plan?.kind || (subscription as any)?.kind || "GYM";
+  // Detect current subscription bucket (GYM, PREMIUM, PT, CLASS)
+  const isCurrentPremium =
+    (subscription?.plan?.kind || (subscription as any)?.kind) === "PT" &&
+    Boolean((subscription?.plan as any)?.grantsFloorAccess);
+  const currentSubKind: "GYM" | "PREMIUM" | "PT" | "CLASS" = isCurrentPremium
+    ? "PREMIUM"
+    : subscription?.plan?.kind || (subscription as any)?.kind || "GYM";
 
-  // Filter plans smartly based on current subscription category
+  const [serverPreview, setServerPreview] = useState<{
+    isEarlyRenewal: boolean;
+    effectiveStartDate: string;
+    effectiveEndDate: string;
+    existingSubscription?: { planName: string; endDate: string; daysLeft: number } | null;
+  } | null>(null);
+
+  // Filter plans smartly based on current subscription category (4 buckets: GYM, PREMIUM, PT, CLASS)
   const availablePlans = useMemo(() => {
     if (!plans || plans.length === 0) return [];
     if (!filterByKind) return plans;
-    const filtered = plans.filter((p) => p.kind === currentSubKind);
+    const filtered = plans.filter((p) => {
+      if (currentSubKind === "PREMIUM") return p.kind === "PT" && Boolean(p.grantsFloorAccess);
+      if (currentSubKind === "PT") return p.kind === "PT" && !p.grantsFloorAccess;
+      return p.kind === currentSubKind;
+    });
     return filtered.length > 0 ? filtered : plans;
   }, [plans, currentSubKind, filterByKind]);
 
@@ -104,7 +119,12 @@ export function QuickRenewDialog({
           setWalletBalancePiasters(walletData?.balance || 0);
 
           const subKind = subscription.plan?.kind || "GYM";
-          const kindPlans = activePlans.filter((p: any) => p.kind === subKind);
+          const subIsPremium = subKind === "PT" && Boolean((subscription.plan as any)?.grantsFloorAccess);
+          const kindPlans = activePlans.filter((p: any) => {
+            if (subIsPremium) return p.kind === "PT" && Boolean(p.grantsFloorAccess);
+            if (subKind === "PT") return p.kind === "PT" && !p.grantsFloorAccess;
+            return p.kind === subKind;
+          });
           const matchingList = kindPlans.length > 0 ? kindPlans : activePlans;
 
           const targetPlan =
@@ -171,7 +191,29 @@ export function QuickRenewDialog({
 
   const remainingDebtEgp = Math.max(0, planPriceEgp - totalPaidEgp);
 
-  // Chaining dates calculation
+  // Fetch accurate server-side early renewal chaining preview (handles already-queued renewals too!)
+  useEffect(() => {
+    const memberId = subscription?.memberId || subscription?.member?.id;
+    if (!isOpen || !memberId || !selectedPlanId) {
+      setServerPreview(null);
+      return;
+    }
+    let active = true;
+    const classSlotId = subscription?.classSlots?.[0]?.classScheduleId;
+    subscriptionsApi
+      .previewEarlyRenewal({ memberId, planId: selectedPlanId, classSlotId })
+      .then((res) => {
+        if (active) setServerPreview(res);
+      })
+      .catch(() => {
+        if (active) setServerPreview(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, subscription?.id, selectedPlanId]);
+
+  // Chaining dates calculation (prefers authoritative server preview when available)
   const { isFutureChain, chainStartDate, chainStartDateStr, projectedEndDateStr } = useMemo(() => {
     if (!subscription) {
       return {
@@ -179,6 +221,24 @@ export function QuickRenewDialog({
         chainStartDate: new Date(),
         chainStartDateStr: "",
         projectedEndDateStr: "",
+      };
+    }
+
+    const fmt = (d: Date) =>
+      d.toLocaleDateString("ar-EG", {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+      });
+
+    if (serverPreview) {
+      const startD = new Date(serverPreview.effectiveStartDate);
+      const endD = new Date(serverPreview.effectiveEndDate);
+      return {
+        isFutureChain: serverPreview.isEarlyRenewal,
+        chainStartDate: startD,
+        chainStartDateStr: fmt(startD),
+        projectedEndDateStr: fmt(endD),
       };
     }
 
@@ -190,20 +250,13 @@ export function QuickRenewDialog({
     const durationDays = currentPlan?.durationDays || subscription.durationDays || 30;
     const projectedEnd = new Date(startDate.getTime() + durationDays * 86400000);
 
-    const fmt = (d: Date) =>
-      d.toLocaleDateString("ar-EG", {
-        year: "numeric",
-        month: "short",
-        day: "numeric",
-      });
-
     return {
       isFutureChain: isFuture,
       chainStartDate: startDate,
       chainStartDateStr: fmt(startDate),
       projectedEndDateStr: fmt(projectedEnd),
     };
-  }, [subscription, currentPlan]);
+  }, [subscription, currentPlan, serverPreview]);
 
   if (!isOpen || !subscription) return null;
 
@@ -297,6 +350,8 @@ export function QuickRenewDialog({
   const kindLabel =
     currentSubKind === "GYM"
       ? "الجيم"
+      : currentSubKind === "PREMIUM"
+      ? "البريميوم (جيم + PT)"
       : currentSubKind === "PT"
       ? "التدريب الخاص (البرايفت PT)"
       : "الحصص الجماعية";

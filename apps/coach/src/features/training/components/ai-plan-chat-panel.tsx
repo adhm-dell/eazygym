@@ -18,8 +18,12 @@ import {
   Trash2,
   MessageSquare,
   X,
+  ArrowLeftRight,
+  RefreshCw,
+  AlertTriangle,
 } from "lucide-react";
 import type {
+  AiChatRequestDto,
   AiCoachingMode,
   AiClarifyingQuestion,
   GeneratedWorkoutPlanJson,
@@ -35,6 +39,12 @@ interface ChatBubble {
   questions?: AiClarifyingQuestion[];
   workoutPlan?: GeneratedWorkoutPlanJson | null;
   nutritionPlan?: GeneratedNutritionPlanJson | null;
+  failed?: boolean;
+}
+
+interface FailedAiRequest {
+  bubbleId: string;
+  dto: AiChatRequestDto;
 }
 
 interface AiPlanChatPanelProps {
@@ -64,10 +74,12 @@ export function AiPlanChatPanel({
   const [isSending, setIsSending] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [failedRequest, setFailedRequest] = useState<FailedAiRequest | null>(null);
   const [savedSuccess, setSavedSuccess] = useState<string | null>(null);
 
-  // Track clicked option chips per questionId on the latest clarifying message
+  // Track clicked option chips + custom free-text answers per questionId on the latest clarifying message
   const [selectedChipMap, setSelectedChipMap] = useState<Record<string, string[]>>({});
+  const [customAnswerMap, setCustomAnswerMap] = useState<Record<string, string>>({});
   const [previewDayIdx, setPreviewDayIdx] = useState<number>(0);
   const [previewNutDayIdx, setPreviewNutDayIdx] = useState<number>(0);
 
@@ -130,7 +142,9 @@ export function AiPlanChatPanel({
     setActiveSessionTitle(null);
     setMessages([]);
     setSelectedChipMap({});
+    setCustomAnswerMap({});
     setErrorMsg(null);
+    setFailedRequest(null);
     setSavedSuccess(null);
     setPreviewDayIdx(0);
     setPreviewNutDayIdx(0);
@@ -182,6 +196,8 @@ export function AiPlanChatPanel({
 
       setMessages(restored);
       setSelectedChipMap({});
+      setCustomAnswerMap({});
+      setFailedRequest(null);
       setPreviewDayIdx(0);
       setPreviewNutDayIdx(0);
       setShowHistory(false);
@@ -242,6 +258,15 @@ export function AiPlanChatPanel({
     BOTH: "✨ شامل",
   };
 
+  const phaseLabelAr: Record<string, string> = {
+    LOW_VOLUME_HIGH_INTENSITY: "حجم منخفض شدة عالية (HIT)",
+    HYPERTROPHY: "تضخيم عضلي حديث",
+    MAX_STRENGTH: "قوة قصوى",
+    POWER: "قوة انفجارية",
+    STRENGTH_ENDURANCE: "تحمّل عضلي",
+    STABILIZATION: "تأسيس وثبات",
+  };
+
   const toggleChip = (q: AiClarifyingQuestion, opt: string) => {
     setSelectedChipMap((prev) => {
       const current = prev[q.id] || [];
@@ -256,67 +281,37 @@ export function AiPlanChatPanel({
     });
   };
 
-  const sendMessage = async (opts?: {
-    customText?: string;
-    questionsToSubmit?: AiClarifyingQuestion[];
-    forceGenerate?: boolean;
-  }) => {
-    const rawText = (opts?.customText ?? inputText).trim();
-    const qs = opts?.questionsToSubmit;
-    const selectedAnswers = qs
-      ? qs
-          .filter((q) => (selectedChipMap[q.id] || []).length > 0)
-          .map((q) => ({
-            questionId: q.id,
-            question: q.question,
-            answers: selectedChipMap[q.id] || [],
-          }))
-      : undefined;
+  const formatFriendlyAiError = (err: any): string => {
+    const rawMsg = String(err?.response?.message || err?.message || "").trim();
+    const status = err?.statusCode || err?.response?.statusCode;
+    const isGeneric =
+      !rawMsg ||
+      /^internal server error$/i.test(rawMsg) ||
+      /^request failed$/i.test(rawMsg) ||
+      /^failed to fetch$/i.test(rawMsg) ||
+      /^bad gateway$/i.test(rawMsg) ||
+      /^service unavailable$/i.test(rawMsg);
 
-    const finalMsg =
-      rawText ||
-      (selectedAnswers && selectedAnswers.length > 0
-        ? "إجابات الأسئلة"
-        : opts?.forceGenerate
-        ? "ولّد الخطة الآن بالبيانات المتاحة وأفضل افتراضيات علمية"
-        : "");
+    if (isGeneric) {
+      if (status === 503 || status === 502 || status === 504 || status === 500) {
+        return "خدمة الذكاء الاصطناعي عليها ضغط عالٍ حالياً. اضغط «إعادة المحاولة» بالأسفل — تم حفظ رسالتك ولن تحتاج لإعادة كتابتها.";
+      }
+      return "تعذر الاتصال بمساعد الذكاء الاصطناعي حالياً. اضغط «إعادة المحاولة» لإعادة إرسال نفس الطلب.";
+    }
+    return rawMsg;
+  };
 
-    if (!finalMsg || isSending) return;
-
+  const executeAiCall = async (dto: AiChatRequestDto, userBubbleId: string) => {
     setErrorMsg(null);
+    setFailedRequest(null);
     setSavedSuccess(null);
     setIsSending(true);
-
-    const displayUserBubble =
-      selectedAnswers && selectedAnswers.length > 0
-        ? [
-            ...selectedAnswers.map((a) => `• ${a.question}: ${a.answers.join("، ")}`),
-            rawText && rawText !== "إجابات الأسئلة" ? rawText : "",
-          ]
-            .filter(Boolean)
-            .join("\n")
-        : finalMsg;
-
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: `u_${Date.now()}`,
-        role: "user",
-        content: displayUserBubble,
-      },
-    ]);
-    setInputText("");
-    setSelectedChipMap({});
+    setMessages((prev) =>
+      prev.map((m) => (m.id === userBubbleId ? { ...m, failed: false } : m))
+    );
 
     try {
-      const res = await coachTrainingApi.aiChat({
-        sessionId,
-        memberId: selectedMemberId || null,
-        mode,
-        message: finalMsg,
-        selectedAnswers,
-        forceGenerate: opts?.forceGenerate,
-      });
+      const res = await coachTrainingApi.aiChat(dto);
 
       setSessionId(res.sessionId);
       setPreviewDayIdx(0);
@@ -334,14 +329,86 @@ export function AiPlanChatPanel({
       ]);
       loadHistory(true);
     } catch (err: any) {
-      setErrorMsg(
-        err?.response?.message ||
-          err?.message ||
-          "تعذر الاتصال بمساعد الذكاء الاصطناعي، يرجى المحاولة مرة أخرى."
+      setErrorMsg(formatFriendlyAiError(err));
+      setFailedRequest({ bubbleId: userBubbleId, dto });
+      setMessages((prev) =>
+        prev.map((m) => (m.id === userBubbleId ? { ...m, failed: true } : m))
       );
     } finally {
       setIsSending(false);
     }
+  };
+
+  const handleRetryFailed = async () => {
+    if (!failedRequest || isSending) return;
+    await executeAiCall(failedRequest.dto, failedRequest.bubbleId);
+  };
+
+  const sendMessage = async (opts?: {
+    customText?: string;
+    questionsToSubmit?: AiClarifyingQuestion[];
+    forceGenerate?: boolean;
+  }) => {
+    const rawText = (opts?.customText ?? inputText).trim();
+    const qs = opts?.questionsToSubmit;
+    const selectedAnswers = qs
+      ? qs
+          .map((q) => {
+            const chips = selectedChipMap[q.id] || [];
+            const custom = (customAnswerMap[q.id] || "").trim();
+            const merged = custom ? [...chips, custom] : chips;
+            return {
+              questionId: q.id,
+              question: q.question,
+              answers: merged,
+            };
+          })
+          .filter((a) => a.answers.length > 0)
+      : undefined;
+
+    const finalMsg =
+      rawText ||
+      (selectedAnswers && selectedAnswers.length > 0
+        ? "إجابات الأسئلة"
+        : opts?.forceGenerate
+        ? "ولّد الخطة الآن بالبيانات المتاحة وأفضل افتراضيات علمية"
+        : "");
+
+    if (!finalMsg || isSending) return;
+
+    const displayUserBubble =
+      selectedAnswers && selectedAnswers.length > 0
+        ? [
+            ...selectedAnswers.map((a) => `• ${a.question}: ${a.answers.join("، ")}`),
+            rawText && rawText !== "إجابات الأسئلة" ? rawText : "",
+          ]
+            .filter(Boolean)
+            .join("\n")
+        : finalMsg;
+
+    const userBubbleId = `u_${Date.now()}`;
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: userBubbleId,
+        role: "user",
+        content: displayUserBubble,
+      },
+    ]);
+    setInputText("");
+    setSelectedChipMap({});
+    setCustomAnswerMap({});
+
+    const dto: AiChatRequestDto = {
+      sessionId,
+      memberId: selectedMemberId || null,
+      mode,
+      message: finalMsg,
+      selectedAnswers,
+      forceGenerate: opts?.forceGenerate,
+    };
+
+    await executeAiCall(dto, userBubbleId);
   };
 
   const handleSavePlans = async (
@@ -409,7 +476,7 @@ export function AiPlanChatPanel({
                 مساعد الكابتن الذكي (AI Plan Studio)
               </h3>
               <p className="text-[10px] text-[#5B6470]">
-                توليد أنظمة التمرين والتغذية بالشات وفق قواعد NASM OPT
+                أنظمة حديثة (Evidence-Based & HIT) وتغذية بالبدائل المكافئة
               </p>
             </div>
           </div>
@@ -670,9 +737,16 @@ export function AiPlanChatPanel({
       </div>
 
       {/* Error & Success Feedback */}
-      {errorMsg && (
-        <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold">
-          {errorMsg}
+      {errorMsg && !failedRequest && (
+        <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold flex items-center justify-between gap-2">
+          <span>{errorMsg}</span>
+          <button
+            type="button"
+            onClick={() => setErrorMsg(null)}
+            className="text-red-700/70 hover:text-red-900 p-0.5 cursor-pointer"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
         </div>
       )}
       {savedSuccess && (
@@ -776,7 +850,9 @@ export function AiPlanChatPanel({
                 <div
                   className={`rounded-2xl p-3 text-xs leading-relaxed whitespace-pre-line ${
                     msg.role === "user"
-                      ? "bg-[#14181F] text-white max-w-[90%] font-medium"
+                      ? msg.failed
+                        ? "bg-[#14181F] text-white max-w-[90%] font-medium ring-2 ring-red-400"
+                        : "bg-[#14181F] text-white max-w-[90%] font-medium"
                       : "bg-[#F6F8F5] border border-[#E1E5DF] text-[#14181F]"
                   }`}
                 >
@@ -818,6 +894,23 @@ export function AiPlanChatPanel({
                               );
                             })}
                           </div>
+                          {q.allowCustomInput && (
+                            <input
+                              type="text"
+                              value={customAnswerMap[q.id] || ""}
+                              onChange={(e) =>
+                                setCustomAnswerMap((prev) => ({
+                                  ...prev,
+                                  [q.id]: e.target.value,
+                                }))
+                              }
+                              placeholder={
+                                q.inputPlaceholder ||
+                                "أو اكتب إجابة / أرقام مخصصة هنا..."
+                              }
+                              className="w-full mt-1 px-2.5 py-1.5 rounded-xl bg-white border border-amber-300 text-[11px] font-medium text-[#14181F] placeholder:text-[#5B6470]/80 focus:outline-none focus:border-[#14181F]"
+                            />
+                          )}
                         </div>
                       );
                     })}
@@ -850,7 +943,13 @@ export function AiPlanChatPanel({
                 )}
 
                 {/* Generated Workout Plan Interactive Preview */}
-                {msg.workoutPlan && (
+                {msg.workoutPlan && (() => {
+                  const safeDayIdx = Math.min(
+                    previewDayIdx,
+                    Math.max(0, msg.workoutPlan.days.length - 1)
+                  );
+                  const activeWorkoutDay = msg.workoutPlan.days[safeDayIdx];
+                  return (
                   <div className="p-3 rounded-2xl bg-white border-2 border-[#14181F] space-y-2.5 shadow-xs">
                     <div className="flex items-start justify-between gap-2">
                       <div>
@@ -866,7 +965,9 @@ export function AiPlanChatPanel({
                         </p>
                       </div>
                       <Badge variant="lime" className="text-[10px] shrink-0">
-                        {msg.workoutPlan.phase || msg.workoutPlan.goal}
+                        {(msg.workoutPlan.phase && phaseLabelAr[msg.workoutPlan.phase]) ||
+                          msg.workoutPlan.phase ||
+                          msg.workoutPlan.goal}
                       </Badge>
                     </div>
 
@@ -878,7 +979,7 @@ export function AiPlanChatPanel({
                           type="button"
                           onClick={() => setPreviewDayIdx(idx)}
                           className={`px-2.5 py-1 rounded-lg text-[10px] font-bold whitespace-nowrap cursor-pointer ${
-                            previewDayIdx === idx
+                            safeDayIdx === idx
                               ? "bg-[#14181F] text-[#C6F24E]"
                               : "bg-[#F2F4F1] text-[#5B6470]"
                           }`}
@@ -889,38 +990,70 @@ export function AiPlanChatPanel({
                     </div>
 
                     {/* Active Day Exercises */}
-                    {msg.workoutPlan.days[previewDayIdx] && (
+                    {activeWorkoutDay && (
                       <div className="space-y-1.5">
-                        {msg.workoutPlan.days[previewDayIdx]!.exercises.map((ex, eIdx) => (
-                          <div
-                            key={eIdx}
-                            className="p-2 rounded-xl bg-[#F8FAF6] border border-[#E1E5DF] text-[11px] space-y-1"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <b className="text-[#14181F] font-bold">
-                                {eIdx + 1}. {ex.exerciseNameAr || ex.exerciseName}
-                              </b>
-                              <span className="font-mono font-black text-[10px] px-1.5 py-0.5 rounded bg-[#14181F] text-[#C6F24E] shrink-0">
-                                {ex.sets} × {ex.repsMin}-{ex.repsMax}
-                              </span>
+                        {activeWorkoutDay.exercises.map((ex, eIdx) => {
+                          const alts = Array.isArray(ex.alternatives) ? ex.alternatives : [];
+                          return (
+                            <div
+                              key={eIdx}
+                              className="p-2 rounded-xl bg-[#F8FAF6] border border-[#E1E5DF] text-[11px] space-y-1.5"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <b className="text-[#14181F] font-bold">
+                                  {eIdx + 1}. {ex.exerciseNameAr || ex.exerciseName}
+                                </b>
+                                <span className="font-mono font-black text-[10px] px-1.5 py-0.5 rounded bg-[#14181F] text-[#C6F24E] shrink-0">
+                                  {ex.sets} × {ex.repsMin}-{ex.repsMax}
+                                </span>
+                              </div>
+                              <div className="flex flex-wrap gap-2 text-[10px] text-[#5B6470]">
+                                {ex.exerciseNameAr && <span>{ex.exerciseName}</span>}
+                                {ex.equipment && <span>• {ex.equipment}</span>}
+                                <span className="flex items-center gap-0.5">
+                                  <Clock className="h-2.5 w-2.5" /> {ex.restSeconds}ث
+                                </span>
+                                {ex.rirTarget && <span>• {ex.rirTarget}</span>}
+                              </div>
+
+                              {/* Exercise Alternatives */}
+                              {alts.length > 0 && (
+                                <div className="pt-1.5 border-t border-[#E1E5DF]/80 space-y-1">
+                                  <span className="text-[9px] font-black text-emerald-800 flex items-center gap-1">
+                                    <ArrowLeftRight className="h-2.5 w-2.5" />
+                                    <span>بدائل التمرين:</span>
+                                  </span>
+                                  <div className="flex flex-wrap gap-1">
+                                    {alts.map((alt, aIdx) => (
+                                      <span
+                                        key={aIdx}
+                                        title={alt.notes || undefined}
+                                        className="px-1.5 py-0.5 rounded-md bg-white border border-emerald-200 text-[9px] font-semibold text-[#14181F]"
+                                      >
+                                        {alt.nameAr || alt.name}
+                                        {alt.equipment ? ` (${alt.equipment})` : ""}
+                                      </span>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
                             </div>
-                            <div className="flex flex-wrap gap-2 text-[10px] text-[#5B6470]">
-                              {ex.exerciseNameAr && <span>{ex.exerciseName}</span>}
-                              {ex.equipment && <span>• {ex.equipment}</span>}
-                              <span className="flex items-center gap-0.5">
-                                <Clock className="h-2.5 w-2.5" /> {ex.restSeconds}ث
-                              </span>
-                              {ex.rirTarget && <span>• {ex.rirTarget}</span>}
-                            </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
                   </div>
-                )}
+                  );
+                })()}
 
                 {/* Generated Nutrition Plan Interactive Preview */}
-                {msg.nutritionPlan && (
+                {msg.nutritionPlan && (() => {
+                  const safeNutIdx = Math.min(
+                    previewNutDayIdx,
+                    Math.max(0, msg.nutritionPlan.days.length - 1)
+                  );
+                  const activeNutritionDay = msg.nutritionPlan.days[safeNutIdx];
+                  return (
                   <div className="p-3 rounded-2xl bg-white border-2 border-emerald-600 space-y-2.5 shadow-xs">
                     <div className="flex items-start justify-between gap-2">
                       <div>
@@ -960,7 +1093,7 @@ export function AiPlanChatPanel({
                             type="button"
                             onClick={() => setPreviewNutDayIdx(idx)}
                             className={`px-2.5 py-1 rounded-lg text-[10px] font-bold whitespace-nowrap cursor-pointer ${
-                              previewNutDayIdx === idx
+                              safeNutIdx === idx
                                 ? "bg-emerald-700 text-white"
                                 : "bg-[#F2F4F1] text-[#5B6470]"
                             }`}
@@ -971,12 +1104,12 @@ export function AiPlanChatPanel({
                       </div>
                     )}
 
-                    {msg.nutritionPlan.days[previewNutDayIdx] && (
+                    {activeNutritionDay && (
                       <div className="space-y-2">
-                        {msg.nutritionPlan.days[previewNutDayIdx]!.meals.map((meal, idx) => (
+                        {activeNutritionDay.meals.map((meal, idx) => (
                           <div
                             key={idx}
-                            className="p-2 rounded-xl bg-[#F8FAF6] border border-[#E1E5DF] text-[11px] space-y-1"
+                            className="p-2 rounded-xl bg-[#F8FAF6] border border-[#E1E5DF] text-[11px] space-y-1.5"
                           >
                             <div className="flex items-center justify-between font-bold text-[#14181F]">
                               <span>{meal.name}</span>
@@ -986,28 +1119,106 @@ export function AiPlanChatPanel({
                                 </span>
                               )}
                             </div>
-                            <ul className="space-y-0.5 text-[10px] text-[#5B6470]">
-                              {meal.foods.map((f, fIdx) => (
-                                <li key={fIdx} className="flex items-center justify-between gap-2">
-                                  <span className="text-[#14181F] font-medium">
-                                    • {f.foodNameAr || f.foodName} ({f.quantity} {f.unit})
-                                  </span>
-                                  <span className="font-mono shrink-0">
-                                    {f.calories} kcal · P:{f.protein}g
-                                  </span>
-                                </li>
-                              ))}
+                            <ul className="space-y-1.5 text-[10px] text-[#5B6470]">
+                              {meal.foods.map((f, fIdx) => {
+                                const alts = Array.isArray(f.alternatives) ? f.alternatives : [];
+                                return (
+                                  <li
+                                    key={fIdx}
+                                    className="space-y-1 pb-1 border-b border-[#E1E5DF]/60 last:border-b-0 last:pb-0"
+                                  >
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="text-[#14181F] font-bold">
+                                        • {f.foodNameAr || f.foodName} ({f.quantity} {f.unit})
+                                      </span>
+                                      <span className="font-mono shrink-0 text-[9px]">
+                                        {f.calories} kcal · P:{f.protein}g · C:{f.carbs}g · F:{f.fat}g
+                                      </span>
+                                    </div>
+                                    {/* Macro-matched Gram-for-Gram Food Alternatives */}
+                                    {alts.length > 0 && (
+                                      <div className="pr-2.5 flex flex-wrap items-center gap-1">
+                                        <span className="text-[9px] font-black text-emerald-800 flex items-center gap-0.5 shrink-0">
+                                          <ArrowLeftRight className="h-2.5 w-2.5" />
+                                          <span>البدائل:</span>
+                                        </span>
+                                        {alts.map((alt, aIdx) => (
+                                          <span
+                                            key={aIdx}
+                                            className="px-1.5 py-0.5 rounded-md bg-white border border-emerald-200 text-[9px] font-semibold text-emerald-950"
+                                          >
+                                            {alt.quantity} {alt.unit || "g"} {alt.nameAr || alt.name}
+                                            {alt.protein !== undefined
+                                              ? ` (P:${alt.protein}g${alt.calories ? ` · ${alt.calories}kcal` : ""})`
+                                              : ""}
+                                          </span>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </li>
+                                );
+                              })}
                             </ul>
                           </div>
                         ))}
                       </div>
                     )}
                   </div>
-                )}
+                  );
+                })()}
 
-                {/* One-Click Save & Assign Action */}
+                {/* Quick Follow-Up Tweak Pills + One-Click Save & Assign Action */}
                 {(msg.workoutPlan || msg.nutritionPlan) && (
-                  <div className="flex flex-col gap-1.5">
+                  <div className="flex flex-col gap-2">
+                    {isLastMessage && (
+                      <div className="flex flex-wrap gap-1">
+                        {msg.nutritionPlan && (
+                          <button
+                            type="button"
+                            disabled={isSending}
+                            onClick={() =>
+                              sendMessage({
+                                customText:
+                                  "أضف 3 بدائل مكافئة بالجرام لكل مصدر بروتين (الفراخ/اللحمة/السمك/التونة) والكارب في النظام الغذائي",
+                              })
+                            }
+                            className="text-[10px] font-bold px-2.5 py-1 rounded-full bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 cursor-pointer"
+                          >
+                            🔄 زوّد بدائل الفراخ والبروتين
+                          </button>
+                        )}
+                        {msg.workoutPlan && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={isSending}
+                              onClick={() =>
+                                sendMessage({
+                                  customText:
+                                    "حوّل نظام التمرين إلى Low Volume High Intensity (1-2 مجموعة فعلية للفشل 0-1 RIR) مع الحفاظ على البدائل",
+                                })
+                              }
+                              className="text-[10px] font-bold px-2.5 py-1 rounded-full bg-[#F2F4F1] hover:bg-[#14181F] hover:text-[#C6F24E] text-[#14181F] border border-[#E1E5DF] cursor-pointer"
+                            >
+                              ⚡ حوّله لـ Low Volume HIT
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isSending}
+                              onClick={() =>
+                                sendMessage({
+                                  customText:
+                                    "زوّد بدائل إضافية لكل تمرين (بديل بالدمبل وبديل على الجهاز/الكابل)",
+                                })
+                              }
+                              className="text-[10px] font-bold px-2.5 py-1 rounded-full bg-[#F2F4F1] hover:bg-[#14181F] hover:text-[#C6F24E] text-[#14181F] border border-[#E1E5DF] cursor-pointer"
+                            >
+                              🔄 زوّد بدائل التمارين
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
                     <Button
                       type="button"
                       variant="lime"
@@ -1027,7 +1238,7 @@ export function AiPlanChatPanel({
                       </span>
                     </Button>
                     <p className="text-[10px] text-[#5B6470] text-center">
-                      أو اكتب تعديلك بالأسفل (مثلاً: «بدّل السكوات بليج بريس» أو «زود وجبة سناك»)
+                      أو اكتب تعديلك بالأسفل (مثلاً: «حط بدائل للفراخ» أو «بدّل السكوات بليج بريس»)
                     </p>
                   </div>
                 )}
@@ -1040,6 +1251,41 @@ export function AiPlanChatPanel({
           <div className="p-3 rounded-2xl bg-[#F6F8F5] border border-[#E1E5DF] text-xs font-bold text-[#5B6470] flex items-center gap-2">
             <Loader2 className="h-4 w-4 animate-spin text-[#14181F]" />
             <span>جاري تحليل البيانات وتصميم البرنامج بالذكاء الاصطناعي...</span>
+          </div>
+        )}
+
+        {/* Inline Actionable Retry Card right below the failed message */}
+        {!isSending && failedRequest && errorMsg && (
+          <div className="p-3 rounded-2xl bg-red-50/90 border border-red-200 space-y-2.5">
+            <div className="flex items-start gap-2 text-xs text-red-900">
+              <AlertTriangle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />
+              <div className="space-y-0.5 flex-1">
+                <b className="font-black block">تعذر إتمام الطلب مؤقتاً</b>
+                <p className="text-[11px] leading-relaxed text-red-800">{errorMsg}</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="lime"
+                size="sm"
+                onClick={handleRetryFailed}
+                className="flex-1 font-black text-xs rounded-xl flex items-center justify-center gap-1.5"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>إعادة المحاولة الآن (بنفس بياناتك)</span>
+              </Button>
+              <button
+                type="button"
+                onClick={() => {
+                  setFailedRequest(null);
+                  setErrorMsg(null);
+                }}
+                className="px-3 py-2 rounded-xl bg-white border border-red-200 text-[11px] font-bold text-red-700 hover:bg-red-100 cursor-pointer"
+              >
+                تجاهل
+              </button>
+            </div>
           </div>
         )}
         <div ref={chatEndRef} />

@@ -1355,6 +1355,8 @@ export interface AiClarifyingQuestion {
   question: string;
   multiSelect?: boolean;
   options: string[];
+  allowCustomInput?: boolean;
+  inputPlaceholder?: string;
 }
 
 export interface GeneratedExerciseAlternative {

@@ -136,6 +136,34 @@ export const sellApi = {
     http.post<InvoiceDetail>(`/invoices/${invoiceId}/approve-discount`, {}),
   voidInvoice: async (invoiceId: string, reason: string): Promise<InvoiceDetail> =>
     http.post<InvoiceDetail>(`/invoices/${invoiceId}/void`, { reason }),
+  previewEarlyRenewal: async (params: {
+    memberId: string;
+    planId: string;
+    classSlotId?: string;
+    startDate?: string;
+  }): Promise<{
+    isEarlyRenewal: boolean;
+    bucket: "GYM" | "PREMIUM" | "PT" | "CLASS";
+    durationDays: number;
+    effectiveStartDate: string;
+    effectiveEndDate: string;
+    existingSubscription: {
+      id: string;
+      planName: string;
+      status: string;
+      startDate: string;
+      endDate: string;
+      daysLeft: number;
+      sessionsLeft: number | null;
+    } | null;
+  }> => {
+    const q = new URLSearchParams();
+    q.set("memberId", params.memberId);
+    q.set("planId", params.planId);
+    if (params.classSlotId) q.set("classSlotId", params.classSlotId);
+    if (params.startDate) q.set("startDate", params.startDate);
+    return http.get(`/subscriptions/early-renewal-preview?${q.toString()}`);
+  },
   createVoucher: async (dto: CreateVoucherDto, idempotencyKey?: string): Promise<CashVoucher> => {
     const key = idempotencyKey || (typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : undefined);
     return http.post<CashVoucher>("/vouchers", dto, key ? { "idempotency-key": key } : undefined);
