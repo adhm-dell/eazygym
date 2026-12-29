@@ -20,14 +20,19 @@ import {
   PayrollLineKind,
   CommissionEntryStatus,
   StaffRole,
+  NotificationRecipientType,
 } from "@gym/db";
 import type { AddPayrollLineDto } from "@gym/contracts";
+import { NotificationsService } from "../notifications/notifications.service";
+import { RealtimeGateway } from "../realtime/realtime.gateway";
 
 @Injectable()
 export class PayrollService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly commissionsService: CommissionsService
+    private readonly commissionsService: CommissionsService,
+    private readonly notificationsService: NotificationsService,
+    private readonly realtimeGateway: RealtimeGateway
   ) {}
 
   /**
@@ -416,7 +421,7 @@ export class PayrollService {
       });
     }
 
-    return this.prisma.payrollLine.create({
+    const created = await this.prisma.payrollLine.create({
       data: {
         payrollRunId: runId,
         staffId: dto.staffId,
@@ -425,6 +430,34 @@ export class PayrollService {
         description: dto.description,
       },
     });
+
+    const isBonus = dto.kind === "BONUS";
+    const amountAbs = Math.abs(Number(dto.amount));
+    const title = isBonus
+      ? `تمت إضافة مكافأة لك (+${amountAbs.toLocaleString()} ج.م) 🎁`
+      : `تم تسجيل خصم (-${amountAbs.toLocaleString()} ج.م)`;
+    const body = `${dto.description || (isBonus ? "مكافأة مضافة في مسير الرواتب" : "خصم مضاف في مسير الرواتب")} (${run.month}/${run.year}).`;
+
+    await this.notificationsService
+      .createNotification({
+        gymId,
+        recipientType: NotificationRecipientType.STAFF,
+        recipientId: dto.staffId,
+        type: isBonus ? "PAYROLL_BONUS" : "PAYROLL_DEDUCTION",
+        title,
+        body,
+        dedupeKey: `payroll-line:${created.id}`,
+      })
+      .catch(() => {});
+
+    this.realtimeGateway.emitCoachUpdate(gymId, dto.staffId, {
+      reason: isBonus ? "PAYROLL_BONUS_ADDED" : "PAYROLL_DEDUCTION_ADDED",
+      scopes: ["dashboard", "commission", "notifications"],
+      title,
+      body,
+    });
+
+    return created;
   }
 
   /**
@@ -443,9 +476,16 @@ export class PayrollService {
       });
     }
 
-    return this.prisma.payrollLine.delete({
+    const deleted = await this.prisma.payrollLine.delete({
       where: { id: lineId },
     });
+
+    this.realtimeGateway.emitCoachUpdate(gymId, deleted.staffId, {
+      reason: "PAYROLL_LINE_REMOVED",
+      scopes: ["dashboard", "commission"],
+    });
+
+    return deleted;
   }
 
   /**

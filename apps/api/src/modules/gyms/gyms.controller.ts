@@ -19,6 +19,13 @@ import {
 export class GymsController {
   constructor(private readonly gymsService: GymsService) {}
 
+  @Get("ai-plan-offer")
+  @Roles("RECEPTION", "BAR_CASHIER", "GYM_ADMIN", "SUPER_ADMIN")
+  @ApiOperation({ summary: "Get gym AI Plans offer pricing for Cashier / POS" })
+  async getAiPlanOffer(@Req() req: any) {
+    return this.gymsService.getAiPlanOffer(req.gymId);
+  }
+
   @Get("settings")
   @Roles("GYM_ADMIN", "SUPER_ADMIN")
   @ApiOperation({ summary: "Get current gym settings" })

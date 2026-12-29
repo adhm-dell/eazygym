@@ -21,6 +21,7 @@ import {
   ArrowLeftRight,
   RefreshCw,
   AlertTriangle,
+  BookMarked,
 } from "lucide-react";
 import type {
   AiChatRequestDto,
@@ -54,6 +55,7 @@ interface AiPlanChatPanelProps {
   prefillPrompt?: string;
   onPrefillConsumed?: () => void;
   onPlanSaved?: (msg: string) => void;
+  onOpenLibrary?: () => void;
 }
 
 export function AiPlanChatPanel({
@@ -63,6 +65,7 @@ export function AiPlanChatPanel({
   prefillPrompt,
   onPrefillConsumed,
   onPlanSaved,
+  onOpenLibrary,
 }: AiPlanChatPanelProps) {
   const [selectedMemberId, setSelectedMemberId] = useState<string>(
     initialMemberId || trainees[0]?.memberId || ""
@@ -73,6 +76,9 @@ export function AiPlanChatPanel({
   const [inputText, setInputText] = useState("");
   const [isSending, setIsSending] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [isSavingTemplate, setIsSavingTemplate] = useState(false);
+  const [alsoSaveToLibrary, setAlsoSaveToLibrary] = useState(true);
+  const [templateTagsInput, setTemplateTagsInput] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [failedRequest, setFailedRequest] = useState<FailedAiRequest | null>(null);
   const [savedSuccess, setSavedSuccess] = useState<string | null>(null);
@@ -411,22 +417,32 @@ export function AiPlanChatPanel({
     await executeAiCall(dto, userBubbleId);
   };
 
+  const parseTemplateTags = () =>
+    templateTagsInput
+      .split(/[,،]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
   const handleSavePlans = async (
     workoutPlan?: GeneratedWorkoutPlanJson | null,
     nutritionPlan?: GeneratedNutritionPlanJson | null
   ) => {
     if (!selectedMemberId) {
-      setErrorMsg("يرجى اختيار المتدرب أولاً قبل اعتماد وحفظ الخطة");
+      setErrorMsg("يرجى اختيار المتدرب أولاً أو استخدم زر «حفظ في مكتبتي»");
       return;
     }
     setIsSaving(true);
     setErrorMsg(null);
     setSavedSuccess(null);
     try {
+      const tags = parseTemplateTags();
       const savedLabels: string[] = [];
       if (workoutPlan) {
         await coachTrainingApi.saveWorkoutPlan({
           memberId: selectedMemberId,
+          isTemplate: false,
+          alsoSaveAsTemplate: alsoSaveToLibrary,
+          tags,
           ...workoutPlan,
         });
         savedLabels.push("نظام التمرين");
@@ -434,6 +450,9 @@ export function AiPlanChatPanel({
       if (nutritionPlan) {
         await coachTrainingApi.saveNutritionPlan({
           memberId: selectedMemberId,
+          isTemplate: false,
+          alsoSaveAsTemplate: alsoSaveToLibrary,
+          tags,
           ...nutritionPlan,
           days: nutritionPlan.days.map((d) => ({
             ...d,
@@ -445,13 +464,57 @@ export function AiPlanChatPanel({
       const traineeName =
         trainees.find((t) => t.memberId === selectedMemberId)?.member?.name ||
         "المتدرب";
-      const msg = `تم اعتماد وحفظ ${savedLabels.join(" و")} بنجاح وإرسال إشعار للمتدرب ${traineeName}!`;
+      const msg = `تم اعتماد وحفظ ${savedLabels.join(" و")} بنجاح وإرسال إشعار للمتدرب ${traineeName}${alsoSaveToLibrary ? " (وحفظ نسخة في مكتبتك لإعادة الاستخدام)" : ""}!`;
       setSavedSuccess(msg);
       onPlanSaved?.(msg);
     } catch (err: any) {
       setErrorMsg(err?.message || "حدث خطأ أثناء حفظ الخطة");
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleSaveToLibraryOnly = async (
+    workoutPlan?: GeneratedWorkoutPlanJson | null,
+    nutritionPlan?: GeneratedNutritionPlanJson | null
+  ) => {
+    setIsSavingTemplate(true);
+    setErrorMsg(null);
+    setSavedSuccess(null);
+    try {
+      const tags = parseTemplateTags();
+      const savedLabels: string[] = [];
+      if (workoutPlan) {
+        await coachTrainingApi.saveWorkoutPlan({
+          memberId: null,
+          isTemplate: true,
+          alsoSaveAsTemplate: false,
+          tags,
+          ...workoutPlan,
+        });
+        savedLabels.push("نظام التمرين");
+      }
+      if (nutritionPlan) {
+        await coachTrainingApi.saveNutritionPlan({
+          memberId: null,
+          isTemplate: true,
+          alsoSaveAsTemplate: false,
+          tags,
+          ...nutritionPlan,
+          days: nutritionPlan.days.map((d) => ({
+            ...d,
+            dayType: d.dayType || "moderate",
+          })),
+        });
+        savedLabels.push("نظام التغذية");
+      }
+      const msg = `تم حفظ ${savedLabels.join(" و")} في مكتبتك بنجاح! يمكنك الآن إسناده لأي متدرب في أي وقت من «مكتبتي».`;
+      setSavedSuccess(msg);
+      onPlanSaved?.(msg);
+    } catch (err: any) {
+      setErrorMsg(err?.message || "حدث خطأ أثناء الحفظ في المكتبة");
+    } finally {
+      setIsSavingTemplate(false);
     }
   };
 
@@ -750,9 +813,21 @@ export function AiPlanChatPanel({
         </div>
       )}
       {savedSuccess && (
-        <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center gap-2">
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
-          <span>{savedSuccess}</span>
+        <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+            <span>{savedSuccess}</span>
+          </div>
+          {onOpenLibrary && (
+            <button
+              type="button"
+              onClick={onOpenLibrary}
+              className="px-2.5 py-1 rounded-lg bg-emerald-700 text-white text-[10px] font-black hover:bg-emerald-800 cursor-pointer shrink-0 flex items-center gap-1"
+            >
+              <BookMarked className="h-3 w-3" />
+              <span>فتح مكتبتي</span>
+            </button>
+          )}
         </div>
       )}
 
@@ -1219,24 +1294,65 @@ export function AiPlanChatPanel({
                         )}
                       </div>
                     )}
-                    <Button
-                      type="button"
-                      variant="lime"
-                      disabled={isSaving || !selectedMemberId}
-                      onClick={() => handleSavePlans(msg.workoutPlan, msg.nutritionPlan)}
-                      className="w-full font-black text-xs py-2.5 rounded-xl shadow-sm"
-                    >
-                      {isSaving ? (
-                        <Loader2 className="h-4 w-4 animate-spin me-1.5" />
-                      ) : (
-                        <CheckCircle2 className="h-4 w-4 me-1.5" />
-                      )}
-                      <span>
-                        {selectedMemberId
-                          ? "اعتماد وحفظ وإرسال للمتدرب الآن"
-                          : "اختر متدرباً من الأعلى للاعتماد والحفظ"}
-                      </span>
-                    </Button>
+                    {/* Library Save Options & Dual Action Buttons */}
+                    <div className="p-2.5 rounded-xl bg-[#F8FAF6] border border-[#E1E5DF] space-y-2">
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                        <label className="flex items-center gap-1.5 text-[11px] font-bold text-[#14181F] cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={alsoSaveToLibrary}
+                            onChange={(e) => setAlsoSaveToLibrary(e.target.checked)}
+                            className="accent-[#14181F] h-3.5 w-3.5 rounded"
+                          />
+                          <span>احفظ نسخة تلقائياً في مكتبتي عند الإسناد</span>
+                        </label>
+                        <input
+                          type="text"
+                          value={templateTagsInput}
+                          onChange={(e) => setTemplateTagsInput(e.target.value)}
+                          placeholder="وسوم اختيارية (مثال: تضخيم، 4 أيام)"
+                          className="sm:flex-1 px-2.5 py-1 rounded-lg bg-white border border-[#E1E5DF] text-[10px] focus:outline-none focus:border-[#14181F]"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <Button
+                          type="button"
+                          variant="lime"
+                          disabled={isSaving || isSavingTemplate || !selectedMemberId}
+                          onClick={() => handleSavePlans(msg.workoutPlan, msg.nutritionPlan)}
+                          className="w-full font-black text-xs py-2.5 rounded-xl shadow-sm"
+                        >
+                          {isSaving ? (
+                            <Loader2 className="h-4 w-4 animate-spin me-1.5" />
+                          ) : (
+                            <CheckCircle2 className="h-4 w-4 me-1.5" />
+                          )}
+                          <span>
+                            {selectedMemberId
+                              ? "اعتماد وإرسال للمتدرب"
+                              : "اختر متدرباً للإرسال المباشر"}
+                          </span>
+                        </Button>
+
+                        <Button
+                          type="button"
+                          variant="default"
+                          disabled={isSaving || isSavingTemplate}
+                          onClick={() =>
+                            handleSaveToLibraryOnly(msg.workoutPlan, msg.nutritionPlan)
+                          }
+                          className="w-full bg-[#14181F] text-[#C6F24E] hover:bg-black font-black text-xs py-2.5 rounded-xl shadow-sm"
+                        >
+                          {isSavingTemplate ? (
+                            <Loader2 className="h-4 w-4 animate-spin me-1.5" />
+                          ) : (
+                            <BookMarked className="h-4 w-4 me-1.5" />
+                          )}
+                          <span>حفظ في مكتبتي فقط (قالب)</span>
+                        </Button>
+                      </div>
+                    </div>
                     <p className="text-[10px] text-[#5B6470] text-center">
                       أو اكتب تعديلك بالأسفل (مثلاً: «حط بدائل للفراخ» أو «بدّل السكوات بليج بريس»)
                     </p>

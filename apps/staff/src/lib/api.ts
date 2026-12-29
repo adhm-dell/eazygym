@@ -27,9 +27,10 @@ export function setStoredToken(token: string, user?: any) {
     try {
       if (token) {
         localStorage.setItem(TOKEN_KEY, token);
-        document.cookie = `token=${token}; path=/; max-age=604800; SameSite=Lax`;
+        document.cookie = `staff_token=${token}; path=/; max-age=604800; SameSite=Lax`;
       } else {
         localStorage.removeItem(TOKEN_KEY);
+        document.cookie = "staff_token=; path=/; max-age=0";
         document.cookie = "token=; path=/; max-age=0";
       }
       if (user) {
@@ -61,12 +62,14 @@ export function clearStoredAuth() {
     try {
       localStorage.removeItem(USER_KEY);
       localStorage.removeItem(TOKEN_KEY);
+      document.cookie = "staff_token=; path=/; max-age=0";
       document.cookie = "token=; path=/; max-age=0";
     } catch {
       // ignore
     }
     fetch("/api/v1/auth/logout", {
       method: "POST",
+      headers: { "X-Portal": "staff" },
       credentials: "include",
     }).catch(() => {});
   }
@@ -75,7 +78,10 @@ export function clearStoredAuth() {
 export async function loginUser(email: string, password: string) {
   const res = await fetch("/api/v1/auth/login", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      "X-Portal": "staff",
+    },
     credentials: "include",
     body: JSON.stringify({ email, password }),
   });
@@ -90,12 +96,21 @@ export async function loginUser(email: string, password: string) {
 
   const json = await res.json();
   const data = json.data || json;
+  if (
+    !data?.user?.role ||
+    !["SUPER_ADMIN", "GYM_ADMIN", "RECEPTION"].includes(data.user.role)
+  ) {
+    clearStoredAuth();
+    throw new Error(
+      "هذا الحساب غير مصرح له بالدخول إلى لوحة الإدارة والاستقبال (يرجى استخدام البوابة المخصصة لدورك)."
+    );
+  }
   setStoredToken(data.accessToken, data.user);
   return data;
 }
 
 /**
- * Silently refresh the short-lived access token using httpOnly refresh cookie.
+ * Silently refresh the short-lived access token using staff-scoped httpOnly refresh cookie.
  * Deduplicates concurrent refresh requests using refreshPromise.
  */
 export async function refreshAccessToken(): Promise<string | null> {
@@ -107,7 +122,10 @@ export async function refreshAccessToken(): Promise<string | null> {
     try {
       const res = await fetch("/api/v1/auth/refresh", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-Portal": "staff",
+        },
         credentials: "include",
       });
 
@@ -117,6 +135,11 @@ export async function refreshAccessToken(): Promise<string | null> {
       }
 
       const json = await res.json();
+      const role = json.role || json.data?.role;
+      if (role && !["SUPER_ADMIN", "GYM_ADMIN", "RECEPTION"].includes(role)) {
+        clearStoredAuth();
+        return null;
+      }
       const token = json.accessToken || json.data?.accessToken;
       if (token) {
         setStoredToken(token);

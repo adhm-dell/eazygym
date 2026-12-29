@@ -3,6 +3,7 @@ import { PrismaService } from "../../prisma/prisma.service";
 import { NotificationRecipientType } from "@gym/db";
 import { Subject, Observable } from "rxjs";
 import { filter, map } from "rxjs/operators";
+import { RealtimeGateway } from "../realtime/realtime.gateway";
 
 @Injectable()
 export class NotificationsService {
@@ -13,7 +14,10 @@ export class NotificationsService {
     data: any;
   }>();
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly realtimeGateway: RealtimeGateway
+  ) {}
 
   getStream(gymId: string, recipientId: string, role?: string): Observable<any> {
     const isStaffAdmin = role === "GYM_ADMIN" || role === "SUPER_ADMIN";
@@ -162,19 +166,28 @@ export class NotificationsService {
       },
     });
 
+    const payload = {
+      id: created.id,
+      type: created.type,
+      title: created.title,
+      body: created.body,
+      createdAt: created.createdAt.toISOString(),
+      isRead: false,
+    };
+
     this.notificationStream$.next({
       gymId: data.gymId,
       recipientId: data.recipientId,
       recipientType: data.recipientType,
-      data: {
-        id: created.id,
-        type: created.type,
-        title: created.title,
-        body: created.body,
-        createdAt: created.createdAt.toISOString(),
-        isRead: false,
-      },
+      data: payload,
     });
+
+    this.realtimeGateway.emitNotification(
+      data.gymId,
+      data.recipientType,
+      data.recipientId,
+      payload
+    );
 
     return created;
   }

@@ -446,6 +446,160 @@ export class ReportsService {
     const subscriptionsTotalValue = mappedSubscriptions.reduce((sum, s) => sum + s.price, 0);
     const subscriptionsTotalCollected = mappedSubscriptions.reduce((sum, s) => sum + s.collected, 0);
 
+    // 4b. Revenue breakdown by subscription / revenue category (GYM_ADMIN analytics)
+    const allocations = await this.prisma.paymentAllocation.findMany({
+      where: {
+        gymId,
+        createdAt: { gte: startDate, lte: endDate },
+      },
+      include: {
+        invoiceItem: {
+          include: {
+            subscription: {
+              select: {
+                id: true,
+                kind: true,
+                plan: {
+                  select: {
+                    kind: true,
+                    grantsFloorAccess: true,
+                    commissionBasePrice: true,
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    type RevenueCategoryKey =
+      | "GYM"
+      | "PT"
+      | "CLASS"
+      | "AI_PLAN"
+      | "PRODUCT"
+      | "SERVICE"
+      | "OTHER";
+
+    const categoryMeta: Record<RevenueCategoryKey, string> = {
+      GYM: "اشتراكات الجيم (الصالة)",
+      PT: "التدريب الخاص (PT وبرايفت)",
+      CLASS: "الحصص الجماعية (Classes)",
+      AI_PLAN: "خطط الذكاء الاصطناعي (AI Plans)",
+      PRODUCT: "البار والمنتجات",
+      SERVICE: "خدمات وجلسات فردية (Day Pass)",
+      OTHER: "سندات قبض وشحن محفظة",
+    };
+
+    const categoryBuckets = new Map<
+      RevenueCategoryKey,
+      { amount: number; itemIds: Set<string>; allocationsCount: number }
+    >();
+    const coreKeys: RevenueCategoryKey[] = [
+      "GYM",
+      "PT",
+      "CLASS",
+      "AI_PLAN",
+      "PRODUCT",
+      "SERVICE",
+    ];
+    for (const k of coreKeys) {
+      categoryBuckets.set(k, {
+        amount: 0,
+        itemIds: new Set<string>(),
+        allocationsCount: 0,
+      });
+    }
+
+    let allocatedTotalPiasters = 0;
+
+    for (const alloc of allocations) {
+      const amt = decimalToPiasters(alloc.amount);
+      allocatedTotalPiasters += amt;
+      const item = alloc.invoiceItem;
+      let key: RevenueCategoryKey = "OTHER";
+
+      if (item) {
+        if (item.kind === "PRODUCT") {
+          key = "PRODUCT";
+        } else if (item.kind === "SUBSCRIPTION") {
+          const planObj = item.subscription?.plan || null;
+          const planKind = planObj?.kind || item.subscription?.kind || "GYM";
+          const isBundleWithFloor =
+            planKind === "PT" && Boolean(planObj?.grantsFloorAccess);
+
+          if (planKind === "CLASS") {
+            key = "CLASS";
+          } else if (planKind === "PT") {
+            // Respect bundle split: non-commissionable Gym slice has coachId = null
+            if (
+              isBundleWithFloor &&
+              planObj?.commissionBasePrice !== null &&
+              planObj?.commissionBasePrice !== undefined &&
+              !alloc.coachId
+            ) {
+              key = "GYM";
+            } else {
+              key = "PT";
+            }
+          } else {
+            key = "GYM";
+          }
+        } else if (item.kind === "SERVICE") {
+          const desc = (item.description || "").toLowerCase();
+          if (
+            desc.includes("الذكاء الاصطناعي") ||
+            desc.includes("ai plan") ||
+            desc.includes("ai plans")
+          ) {
+            key = "AI_PLAN";
+          } else if (item.coachId || alloc.coachId) {
+            // Single PT sessions attributed to a coach
+            key = "PT";
+          } else {
+            key = "SERVICE";
+          }
+        }
+      }
+
+      const bucket = categoryBuckets.get(key) || {
+        amount: 0,
+        itemIds: new Set<string>(),
+        allocationsCount: 0,
+      };
+      bucket.amount += amt;
+      if (item?.id) bucket.itemIds.add(item.id);
+      bucket.allocationsCount += 1;
+      categoryBuckets.set(key, bucket);
+    }
+
+    const unallocatedInflow = Math.max(0, totalInflow - allocatedTotalPiasters);
+    if (unallocatedInflow > 0) {
+      const otherBucket = categoryBuckets.get("OTHER") || {
+        amount: 0,
+        itemIds: new Set<string>(),
+        allocationsCount: 0,
+      };
+      otherBucket.amount += unallocatedInflow;
+      categoryBuckets.set("OTHER", otherBucket);
+    }
+
+    const breakdownDenominator = Math.max(1, totalInflow);
+    const revenueByCategory = Array.from(categoryBuckets.entries())
+      .filter(([key, val]) => coreKeys.includes(key) || val.amount > 0)
+      .map(([key, val]) => ({
+        key,
+        labelAr: categoryMeta[key],
+        amount: val.amount,
+        percent:
+          totalInflow > 0
+            ? Math.round((val.amount / breakdownDenominator) * 1000) / 10
+            : 0,
+        itemsCount: val.itemIds.size || val.allocationsCount,
+      }))
+      .sort((a, b) => b.amount - a.amount);
+
     return {
       period,
       startDate: startDate.toISOString(),
@@ -469,6 +623,7 @@ export class ReportsService {
         expensesCount: mappedExpenses.length,
         paymentsCount: payments.length,
       },
+      revenueByCategory,
       subscriptions: mappedSubscriptions,
       expenses: mappedExpenses,
     };

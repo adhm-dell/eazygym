@@ -2,6 +2,9 @@
 const nextConfig = {
   transpilePackages: ["@gym/ui", "@gym/mock-data", "@gym/domain", "@gym/contracts", "@gym/i18n"],
   reactStrictMode: true,
+  experimental: {
+    proxyTimeout: 120000,
+  },
   async rewrites() {
     return [
       {

@@ -4,6 +4,10 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { notificationsApi, type NotificationItem } from "./api";
 import { useToast } from "@gym/ui";
 import { getStoredUser } from "../../lib/api";
+import {
+  subscribeStaffRealtime,
+  subscribeStaffConnectionStatus,
+} from "../../lib/realtime";
 
 export function useNotifications() {
   const [items, setItems] = useState<NotificationItem[]>([]);
@@ -25,7 +29,7 @@ export function useNotifications() {
     }
   }, []);
 
-  // Connect SSE with polling fallback
+  // Connect WebSocket (Socket.IO) with polling fallback
   useEffect(() => {
     const user = getStoredUser();
     if (user?.role === "SUPER_ADMIN") {
@@ -35,63 +39,46 @@ export function useNotifications() {
 
     fetchNotifications();
 
-    // SSE setup
-    try {
-      const es = new EventSource("/api/v1/notifications/stream");
-      eventSourceRef.current = es;
+    const unsubStatus = subscribeStaffConnectionStatus((connected) => {
+      setIsConnected(connected);
+    });
 
-      es.onopen = () => {
-        setIsConnected(true);
-      };
+    const unsubNotif = subscribeStaffRealtime<NotificationItem>(
+      "notification:new",
+      (notif) => {
+        if (!notif || !notif.id) return;
+        setItems((prev) => {
+          if (prev.some((p) => p.id === notif.id)) return prev;
+          return [
+            {
+              id: notif.id,
+              type: notif.type,
+              title: notif.title,
+              body: notif.body,
+              createdAt: notif.createdAt || new Date().toISOString(),
+              isRead: false,
+            },
+            ...prev,
+          ];
+        });
+        setUnreadCount((c) => c + 1);
 
-      es.onmessage = (event) => {
-        try {
-          const raw = JSON.parse(event.data);
-          const notif = raw?.data || raw;
-          if (notif && notif.id) {
-            setItems((prev) => {
-              if (prev.some((p) => p.id === notif.id)) return prev;
-              return [
-                {
-                  id: notif.id,
-                  type: notif.type,
-                  title: notif.title,
-                  body: notif.body,
-                  createdAt: notif.createdAt || new Date().toISOString(),
-                  isRead: false,
-                },
-                ...prev,
-              ];
-            });
-            setUnreadCount((c) => c + 1);
+        toast({
+          title: notif.title || "إشعار جديد",
+          description: notif.body || "",
+          variant: "info",
+        });
+      }
+    );
 
-            toast({
-              title: notif.title || "إشعار جديد",
-              description: notif.body || "",
-              variant: "info",
-            });
-          }
-        } catch (e) {
-          console.warn("Error parsing notification stream message:", e);
-        }
-      };
-
-      es.onerror = () => {
-        setIsConnected(false);
-      };
-    } catch (err) {
-      console.warn("EventSource not supported or failed to initialize:", err);
-    }
-
-    // Polling fallback every 30 seconds
+    // Safety fallback polling every 60 seconds
     const interval = setInterval(() => {
       fetchNotifications();
-    }, 30000);
+    }, 60000);
 
     return () => {
-      if (eventSourceRef.current) {
-        eventSourceRef.current.close();
-      }
+      unsubStatus();
+      unsubNotif();
       clearInterval(interval);
     };
   }, [fetchNotifications, toast]);

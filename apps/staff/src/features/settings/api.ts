@@ -18,6 +18,10 @@ export interface GymSettings {
   coachBreakDurationMinutes: number;
   freeSessionsOnFitnessProfile: number;
   manualDiscountLimitPercent: number;
+  aiPlansEnabled: boolean;
+  aiPlanPrice: number; // integer piasters
+  aiPlanDurationDays: number;
+  aiPlanDailyLimit: number; // 0 = unlimited
   isActive: boolean;
 }
 

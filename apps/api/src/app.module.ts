@@ -38,6 +38,9 @@ import { DashboardModule } from "./modules/dashboard/dashboard.module";
 import { SetupModule } from "./modules/setup/setup.module";
 import { TrainingModule } from "./modules/training/training.module";
 import { ChatModule } from "./modules/chat/chat.module";
+import { OnlinePaymentsModule } from "./modules/online-payments/online-payments.module";
+import { RealtimeModule } from "./modules/realtime/realtime.module";
+import { BackupsModule } from "./modules/backups/backups.module";
 import { AppController } from "./app.controller";
 
 @Module({
@@ -49,6 +52,7 @@ import { AppController } from "./app.controller";
       signOptions: { expiresIn: "7d" },
     }),
     NumberingModule,
+    RealtimeModule,
     AuditModule,
     AuthModule,
     GymsModule,
@@ -77,6 +81,8 @@ import { AppController } from "./app.controller";
     SetupModule,
     TrainingModule,
     ChatModule,
+    OnlinePaymentsModule,
+    BackupsModule,
   ],
   controllers: [AppController],
   providers: [

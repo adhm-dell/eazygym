@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import { coachOpsApi, type CoachBreakItem } from "../api";
 import { sellApi } from "../../sell/api";
+import { subscribeStaffRealtime } from "../../../lib/realtime";
 import { Button, Input, useToast } from "@gym/ui";
 import {
   Coffee,
@@ -88,8 +89,14 @@ export function BreaksBoard() {
 
   useEffect(() => {
     loadData();
-    const interval = setInterval(loadData, 15000); // Poll every 15s
-    return () => clearInterval(interval);
+    const unsub = subscribeStaffRealtime("staff:updated", () => {
+      loadData();
+    });
+    const interval = setInterval(loadData, 45000); // Safety fallback
+    return () => {
+      unsub();
+      clearInterval(interval);
+    };
   }, []);
 
   // Close dropdown on click outside

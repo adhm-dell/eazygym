@@ -39,6 +39,7 @@ export function clearStoredAuth() {
     localStorage.removeItem(MEMBER_DATA_KEY);
     fetch("/api/v1/auth/logout", {
       method: "POST",
+      headers: { "X-Portal": "member" },
       credentials: "include",
     }).catch(() => {});
   }
@@ -71,7 +72,10 @@ export function saveOfflineMember(data: StoredOfflineMember) {
 export async function loginMember(phone: string, password: string) {
   const res = await fetch("/api/v1/auth/member/login", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      "X-Portal": "member",
+    },
     credentials: "include",
     body: JSON.stringify({ phone, password }),
   });
@@ -90,7 +94,10 @@ export async function loginMember(phone: string, password: string) {
 export async function switchMember(memberPhone: string) {
   const res = await fetch("/api/v1/auth/switch", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      "X-Portal": "member",
+    },
     credentials: "include",
     body: JSON.stringify({ memberPhone }),
   });
@@ -118,7 +125,10 @@ export async function refreshAccessToken(): Promise<string | null> {
     try {
       const res = await fetch("/api/v1/auth/refresh", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-Portal": "member",
+        },
         credentials: "include",
       });
 
@@ -128,6 +138,11 @@ export async function refreshAccessToken(): Promise<string | null> {
       }
 
       const json = await res.json();
+      const role = json.role || json.data?.role;
+      if (role && role !== "MEMBER") {
+        clearStoredAuth();
+        return null;
+      }
       const token = json.accessToken || json.data?.accessToken;
       if (token) {
         memoryAccessToken = token;
@@ -250,6 +265,47 @@ export const memberApi = {
 
   getTrainingOverview: () => memberRequest<any>("/training/my/overview"),
 
+  generateMyAiPlan: (payload: {
+    mode: "WORKOUT" | "NUTRITION" | "BOTH";
+    goal: "BULK" | "CUT" | "RECOMP" | "STRENGTH" | "ENDURANCE" | "MAINTAIN";
+    weightKg?: number | null;
+    heightCm?: number | null;
+    age?: number | null;
+    gender?: "MALE" | "FEMALE" | null;
+    fitnessLevel?: "BEGINNER" | "INTERMEDIATE" | "ADVANCED" | null;
+    trainingDaysPerWeek?: number | null;
+    workoutPlace?: "GYM" | "HOME" | null;
+    trainingStyle?: string | null;
+    preferredMealsCount?: number | null;
+    favoriteFoods?: string[];
+    dislikedFoods?: string[];
+    allergies?: string | null;
+    injuries?: string | null;
+    medicalConditions?: string | null;
+    extraNotes?: string | null;
+  }) =>
+    memberRequest<any>("/training/my/ai-generate", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  chatWithMyAiCoach: (payload: {
+    message: string;
+    history?: Array<{ role: "user" | "assistant"; content: string }>;
+  }) =>
+    memberRequest<{
+      reply: string;
+      provider: string;
+      quota: {
+        dailyLimit: number;
+        usedToday: number;
+        remainingToday: number | null;
+      };
+    }>("/training/my/ai-chat", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
   logWorkoutSession: (payload: {
     workoutDayId?: string | null;
     dayName: string;
@@ -296,11 +352,106 @@ export const memberApi = {
     memberRequest<{ conversation: any; messages: any[] }>(
       `/chat/conversations/${conversationId}/messages`
     ),
-  sendChatMessage: (conversationId: string, body: string) =>
+  uploadChatImage: async (
+    conversationId: string,
+    file: File
+  ): Promise<{ url: string; type: "IMAGE" }> => {
+    const token = await ensureToken();
+    const formData = new FormData();
+    formData.append("file", file);
+
+    const doUpload = (tok: string) =>
+      fetch(`/api/v1/chat/conversations/${conversationId}/upload-image`, {
+        method: "POST",
+        headers: tok ? { Authorization: `Bearer ${tok}` } : {},
+        credentials: "include",
+        body: formData,
+      });
+
+    let res = await doUpload(token);
+    if (res.status === 401) {
+      const fresh = await refreshAccessToken();
+      if (fresh) res = await doUpload(fresh);
+    }
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ message: res.statusText }));
+      throw new Error(err.message || "تعذر رفع الصورة");
+    }
+    const json = await res.json();
+    return (json.data !== undefined ? json.data : json) as {
+      url: string;
+      type: "IMAGE";
+    };
+  },
+  sendChatMessage: (
+    conversationId: string,
+    payload:
+      | string
+      | {
+          body?: string;
+          attachmentUrl?: string | null;
+          attachmentType?: "IMAGE" | null;
+        }
+  ) =>
     memberRequest<any>(`/chat/conversations/${conversationId}/messages`, {
       method: "POST",
-      body: JSON.stringify({ body }),
+      body: JSON.stringify(
+        typeof payload === "string" ? { body: payload } : payload
+      ),
     }),
+  markChatRead: (conversationId: string) =>
+    memberRequest<any>(`/chat/conversations/${conversationId}/read`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+
+  // Plans, Informative Member Summary & Kashier Online Payments / Auto-Renew
+  getAvailablePlans: () => memberRequest<any[]>("/plans?active=true"),
+  getAvailableCoaches: () =>
+    memberRequest<Array<{ id: string; name: string }>>(
+      "/online-payments/my/coaches"
+    ),
+  getDashboardSummary: () =>
+    memberRequest<any>("/online-payments/my/summary"),
+  createKashierCheckout: (payload: {
+    purpose: "RENEWAL" | "NEW_SUBSCRIPTION" | "INSTALLMENT" | "AI_PLAN";
+    subscriptionId?: string | null;
+    planId?: string | null;
+    coachId?: string | null;
+    classSlotIds?: string[];
+    enableAutoRenew?: boolean;
+    returnOrigin?: string | null;
+  }) =>
+    memberRequest<any>("/online-payments/kashier/checkout", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  verifyKashierPayment: (payload: {
+    merchantOrderId: string;
+    paymentStatus?: string | null;
+    transactionId?: string | null;
+    signature?: string | null;
+    amount?: string | null;
+    currency?: string | null;
+    rawParams?: Record<string, unknown>;
+    simulateSandboxSuccess?: boolean;
+  }) =>
+    memberRequest<any>("/online-payments/kashier/verify", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  toggleAutoRenew: (
+    subscriptionId: string,
+    payload: { enabled: boolean; planId?: string | null }
+  ) =>
+    memberRequest<any>(
+      `/online-payments/subscriptions/${subscriptionId}/auto-renew`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      }
+    ),
 };
 
 export const apiClient = memberApi;

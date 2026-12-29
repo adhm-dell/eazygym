@@ -20,6 +20,12 @@ export const sellApi = {
   listPlans: async (): Promise<Plan[]> => http.get<Plan[]>("/plans?active=true"),
   listServices: async (): Promise<Service[]> => http.get<Service[]>("/services?active=true"),
   listProducts: async (): Promise<Product[]> => http.get<Product[]>("/products?active=true"),
+  getAiPlanOffer: async (): Promise<{
+    enabled: boolean;
+    price: number;
+    durationDays: number;
+    dailyLimit: number;
+  } | null> => http.get<any>("/gym/ai-plan-offer").catch(() => null),
   listPromotions: async (): Promise<Promotion[]> =>
     http.get<Promotion[]>("/promotions").catch(() => []),
   previewPromotion: async (dto: PromotionPreviewDto): Promise<{

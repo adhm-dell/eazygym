@@ -58,4 +58,12 @@ export const ENV = {
     process.env.AI_BASE_URL ||
     "https://generativelanguage.googleapis.com/v1beta/openai",
   AI_MODEL: process.env.AI_MODEL || "gemini-3.5-flash-lite",
+  KASHIER_MERCHANT_ID: process.env.KASHIER_MERCHANT_ID || "",
+  KASHIER_API_KEY: process.env.KASHIER_API_KEY || "",
+  KASHIER_SECRET_KEY:
+    process.env.KASHIER_SECRET_KEY || process.env.KASHIER_API_KEY || "",
+  KASHIER_MODE:
+    process.env.KASHIER_MODE === "live" ? ("live" as const) : ("test" as const),
+  MEMBER_PORTAL_URL: process.env.MEMBER_PORTAL_URL || "http://localhost:3002",
+  API_PUBLIC_URL: process.env.API_PUBLIC_URL || "http://localhost:4000",
 };

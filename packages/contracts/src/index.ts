@@ -104,6 +104,10 @@ export const UpdateGymSettingsSchema = z.object({
   coachBreakDurationMinutes: z.number().int().nonnegative().optional(),
   freeSessionsOnFitnessProfile: z.number().int().nonnegative().optional(),
   manualDiscountLimitPercent: z.number().min(0).max(100).optional(),
+  aiPlansEnabled: z.boolean().optional(),
+  aiPlanPrice: z.number().int().nonnegative().optional(),
+  aiPlanDurationDays: z.number().int().min(1).max(365).optional(),
+  aiPlanDailyLimit: z.number().int().min(0).max(100).optional(),
   timezone: z.string().optional(),
 });
 export type UpdateGymSettingsDto = z.infer<typeof UpdateGymSettingsSchema>;
@@ -347,6 +351,7 @@ export const CreateInvoiceItemSchema = z.object({
   serviceId: z.string().optional(),
   productId: z.string().optional(),
   coachId: z.string().optional().nullable(),
+  isAiPlan: z.boolean().optional(),
   description: z.string().trim().min(1).optional(),
   quantity: z.number().int().min(1),
   unitPrice: z.number().int().min(0).optional(),
@@ -1366,8 +1371,35 @@ export interface GeneratedExerciseAlternative {
   notes?: string;
 }
 
+export interface MuscleGroupItem {
+  id: string;
+  code: string;
+  nameEn: string;
+  nameAr: string;
+  bodyRegion: string; // UPPER | LOWER | CORE
+  aliases: string[];
+  minWeeklySets: number;
+  maxWeeklySets: number;
+  sortOrder: number;
+}
+
+export interface MuscleWeeklyVolumeItem {
+  muscleGroupId: string | null;
+  code: string;
+  nameAr: string;
+  nameEn: string;
+  bodyRegion: string;
+  weeklySets: number;
+  exercisesCount: number;
+  daysCount: number;
+  minRecommendedSets: number;
+  maxRecommendedSets: number;
+  status: "LOW" | "OPTIMAL" | "HIGH";
+}
+
 export interface GeneratedWorkoutExerciseJson {
   orderIndex: number;
+  muscleGroupId?: string | null;
   exerciseName: string;
   exerciseNameAr?: string;
   targetMuscle?: string;
@@ -1381,6 +1413,7 @@ export interface GeneratedWorkoutExerciseJson {
   rirTarget?: string;
   instructions?: string[];
   alternatives?: GeneratedExerciseAlternative[];
+  videoUrl?: string | null;
   notes?: string;
 }
 
@@ -1465,91 +1498,299 @@ export interface AiChatResponse {
   provider?: string;
 }
 
-export const SaveWorkoutPlanSchema = z.object({
-  memberId: z.string().min(1),
-  name: z.string().min(1),
-  goal: TrainingGoalSchema.default("BULK"),
-  weeks: z.number().int().min(1).max(52).default(4),
+export const SaveWorkoutPlanSchema = z
+  .object({
+    memberId: z.string().optional().nullable(),
+    isTemplate: z.boolean().optional().default(false),
+    alsoSaveAsTemplate: z.boolean().optional().default(false),
+    templateName: z.string().optional().nullable(),
+    tags: z.array(z.string()).optional().default([]),
+    sourceTemplateId: z.string().optional().nullable(),
+    name: z.string().min(1),
+    goal: TrainingGoalSchema.default("BULK"),
+    weeks: z.number().int().min(1).max(52).default(4),
+    splitName: z.string().optional().nullable(),
+    phase: NasmPhaseSchema.optional().nullable(),
+    fitnessLevel: FitnessLevelSchema.optional().nullable(),
+    workoutPlace: z.string().optional().nullable(),
+    notes: z.string().optional().nullable(),
+    days: z
+      .array(
+        z.object({
+          dayIndex: z.number().int().min(0),
+          name: z.string().min(1),
+          targetMuscles: z.array(z.string()).optional(),
+          exercises: z.array(
+            z.object({
+              orderIndex: z.number().int().min(1),
+              muscleGroupId: z.string().optional().nullable(),
+              exerciseName: z.string().min(1),
+              exerciseNameAr: z.string().optional().nullable(),
+              targetMuscle: z.string().optional().nullable(),
+              secondaryMuscles: z.array(z.string()).optional(),
+              equipment: z.string().optional().nullable(),
+              sets: z.number().int().min(1).max(12).default(3),
+              repsMin: z.number().int().min(1).max(100).default(8),
+              repsMax: z.number().int().min(1).max(100).default(12),
+              restSeconds: z.number().int().min(0).max(600).default(90),
+              tempo: z.string().optional().nullable(),
+              rirTarget: z.string().optional().nullable(),
+              instructions: z.array(z.string()).optional(),
+              alternatives: z.any().optional(),
+              videoUrl: z
+                .string()
+                .trim()
+                .max(1000, "رابط الفيديو طويل جداً")
+                .refine(
+                  (v) => !v || /^https?:\/\/.+/i.test(v),
+                  "يجب أن يبدأ رابط الفيديو بـ http:// أو https://"
+                )
+                .optional()
+                .nullable(),
+              notes: z.string().optional().nullable(),
+            })
+          ),
+        })
+      )
+      .min(1),
+  })
+  .refine((data) => data.isTemplate || (data.memberId && data.memberId.trim().length > 0), {
+    message: "يجب اختيار متدرب أو تفعيل الحفظ كقالب في المكتبة",
+    path: ["memberId"],
+  });
+export type SaveWorkoutPlanDto = z.infer<typeof SaveWorkoutPlanSchema>;
+
+export const SaveNutritionPlanSchema = z
+  .object({
+    memberId: z.string().optional().nullable(),
+    isTemplate: z.boolean().optional().default(false),
+    alsoSaveAsTemplate: z.boolean().optional().default(false),
+    templateName: z.string().optional().nullable(),
+    tags: z.array(z.string()).optional().default([]),
+    sourceTemplateId: z.string().optional().nullable(),
+    name: z.string().min(1),
+    goal: TrainingGoalSchema.default("MAINTENANCE"),
+    weeks: z.number().int().min(1).max(52).default(4),
+    dietType: z.string().optional().nullable(),
+    dailyCalories: z.number().int().min(800).max(10000).default(2000),
+    dailyProtein: z.number().int().min(20).max(600).default(150),
+    dailyCarbs: z.number().int().min(0).max(1500).default(200),
+    dailyFat: z.number().int().min(10).max(400).default(65),
+    notes: z.string().optional().nullable(),
+    days: z
+      .array(
+        z.object({
+          dayIndex: z.number().int().min(0),
+          name: z.string().min(1),
+          dayType: z.string().optional().default("moderate"),
+          meals: z.array(
+            z.object({
+              orderIndex: z.number().int().min(0),
+              name: z.string().min(1),
+              time: z.string().optional().nullable(),
+              foods: z.array(
+                z.object({
+                  orderIndex: z.number().int().min(0),
+                  foodName: z.string().min(1),
+                  foodNameAr: z.string().optional().nullable(),
+                  quantity: z.number().positive(),
+                  unit: z.string().default("g"),
+                  calories: z.number().nonnegative().default(0),
+                  protein: z.number().nonnegative().default(0),
+                  carbs: z.number().nonnegative().default(0),
+                  fat: z.number().nonnegative().default(0),
+                  alternatives: z.any().optional(),
+                  notes: z.string().optional().nullable(),
+                })
+              ),
+            })
+          ),
+        })
+      )
+      .min(1),
+  })
+  .refine((data) => data.isTemplate || (data.memberId && data.memberId.trim().length > 0), {
+    message: "يجب اختيار متدرب أو تفعيل الحفظ كقالب في المكتبة",
+    path: ["memberId"],
+  });
+export type SaveNutritionPlanDto = z.infer<typeof SaveNutritionPlanSchema>;
+
+export const WorkoutPlanDaysSchema = z
+  .array(
+    z.object({
+      dayIndex: z.number().int().min(0),
+      name: z.string().min(1),
+      targetMuscles: z.array(z.string()).optional(),
+      exercises: z.array(
+        z.object({
+          orderIndex: z.number().int().min(1),
+          muscleGroupId: z.string().optional().nullable(),
+          exerciseName: z.string().min(1),
+          exerciseNameAr: z.string().optional().nullable(),
+          targetMuscle: z.string().optional().nullable(),
+          secondaryMuscles: z.array(z.string()).optional(),
+          equipment: z.string().optional().nullable(),
+          sets: z.number().int().min(1).max(12).default(3),
+          repsMin: z.number().int().min(1).max(100).default(8),
+          repsMax: z.number().int().min(1).max(100).default(12),
+          restSeconds: z.number().int().min(0).max(600).default(90),
+          tempo: z.string().optional().nullable(),
+          rirTarget: z.string().optional().nullable(),
+          instructions: z.array(z.string()).optional(),
+          alternatives: z.any().optional(),
+          videoUrl: z
+            .string()
+            .trim()
+            .max(1000, "رابط الفيديو طويل جداً")
+            .refine(
+              (v) => !v || /^https?:\/\/.+/i.test(v),
+              "يجب أن يبدأ رابط الفيديو بـ http:// أو https://"
+            )
+            .optional()
+            .nullable(),
+          notes: z.string().optional().nullable(),
+        })
+      ),
+    })
+  )
+  .min(1);
+
+export const NutritionPlanDaysSchema = z
+  .array(
+    z.object({
+      dayIndex: z.number().int().min(0),
+      name: z.string().min(1),
+      dayType: z.string().optional().default("moderate"),
+      meals: z.array(
+        z.object({
+          orderIndex: z.number().int().min(0),
+          name: z.string().min(1),
+          time: z.string().optional().nullable(),
+          foods: z.array(
+            z.object({
+              orderIndex: z.number().int().min(0),
+              foodName: z.string().min(1),
+              foodNameAr: z.string().optional().nullable(),
+              quantity: z.number().positive(),
+              unit: z.string().default("g"),
+              calories: z.number().nonnegative().default(0),
+              protein: z.number().nonnegative().default(0),
+              carbs: z.number().nonnegative().default(0),
+              fat: z.number().nonnegative().default(0),
+              alternatives: z.any().optional(),
+              notes: z.string().optional().nullable(),
+            })
+          ),
+        })
+      ),
+    })
+  )
+  .min(1);
+
+export const UpdateWorkoutTemplateSchema = z.object({
+  name: z.string().min(1).optional(),
+  goal: TrainingGoalSchema.optional(),
+  weeks: z.number().int().min(1).max(52).optional(),
   splitName: z.string().optional().nullable(),
   phase: NasmPhaseSchema.optional().nullable(),
   fitnessLevel: FitnessLevelSchema.optional().nullable(),
   workoutPlace: z.string().optional().nullable(),
   notes: z.string().optional().nullable(),
-  days: z
-    .array(
-      z.object({
-        dayIndex: z.number().int().min(0),
-        name: z.string().min(1),
-        targetMuscles: z.array(z.string()).optional(),
-        exercises: z.array(
-          z.object({
-            orderIndex: z.number().int().min(1),
-            exerciseName: z.string().min(1),
-            exerciseNameAr: z.string().optional().nullable(),
-            targetMuscle: z.string().optional().nullable(),
-            secondaryMuscles: z.array(z.string()).optional(),
-            equipment: z.string().optional().nullable(),
-            sets: z.number().int().min(1).max(12).default(3),
-            repsMin: z.number().int().min(1).max(100).default(8),
-            repsMax: z.number().int().min(1).max(100).default(12),
-            restSeconds: z.number().int().min(0).max(600).default(90),
-            tempo: z.string().optional().nullable(),
-            rirTarget: z.string().optional().nullable(),
-            instructions: z.array(z.string()).optional(),
-            alternatives: z.any().optional(),
-            notes: z.string().optional().nullable(),
-          })
-        ),
-      })
-    )
-    .min(1),
+  tags: z.array(z.string()).optional(),
+  days: WorkoutPlanDaysSchema.optional(),
 });
-export type SaveWorkoutPlanDto = z.infer<typeof SaveWorkoutPlanSchema>;
+export type UpdateWorkoutTemplateDto = z.infer<typeof UpdateWorkoutTemplateSchema>;
 
-export const SaveNutritionPlanSchema = z.object({
-  memberId: z.string().min(1),
-  name: z.string().min(1),
-  goal: TrainingGoalSchema.default("MAINTENANCE"),
-  weeks: z.number().int().min(1).max(52).default(4),
+export const UpdateNutritionTemplateSchema = z.object({
+  name: z.string().min(1).optional(),
+  goal: TrainingGoalSchema.optional(),
+  weeks: z.number().int().min(1).max(52).optional(),
   dietType: z.string().optional().nullable(),
-  dailyCalories: z.number().int().min(800).max(10000).default(2000),
-  dailyProtein: z.number().int().min(20).max(600).default(150),
-  dailyCarbs: z.number().int().min(0).max(1500).default(200),
-  dailyFat: z.number().int().min(10).max(400).default(65),
+  dailyCalories: z.number().int().min(800).max(10000).optional(),
+  dailyProtein: z.number().int().min(20).max(600).optional(),
+  dailyCarbs: z.number().int().min(0).max(1500).optional(),
+  dailyFat: z.number().int().min(10).max(400).optional(),
   notes: z.string().optional().nullable(),
-  days: z
-    .array(
-      z.object({
-        dayIndex: z.number().int().min(0),
-        name: z.string().min(1),
-        dayType: z.string().optional().default("moderate"),
-        meals: z.array(
-          z.object({
-            orderIndex: z.number().int().min(0),
-            name: z.string().min(1),
-            time: z.string().optional().nullable(),
-            foods: z.array(
-              z.object({
-                orderIndex: z.number().int().min(0),
-                foodName: z.string().min(1),
-                foodNameAr: z.string().optional().nullable(),
-                quantity: z.number().positive(),
-                unit: z.string().default("g"),
-                calories: z.number().nonnegative().default(0),
-                protein: z.number().nonnegative().default(0),
-                carbs: z.number().nonnegative().default(0),
-                fat: z.number().nonnegative().default(0),
-                alternatives: z.any().optional(),
-                notes: z.string().optional().nullable(),
-              })
-            ),
-          })
-        ),
-      })
-    )
-    .min(1),
+  tags: z.array(z.string()).optional(),
+  days: NutritionPlanDaysSchema.optional(),
 });
-export type SaveNutritionPlanDto = z.infer<typeof SaveNutritionPlanSchema>;
+export type UpdateNutritionTemplateDto = z.infer<typeof UpdateNutritionTemplateSchema>;
+
+export const AssignPlanTemplateSchema = z.object({
+  memberIds: z.array(z.string().min(1)).min(1),
+  customName: z.string().optional().nullable(),
+  notes: z.string().optional().nullable(),
+});
+export type AssignPlanTemplateDto = z.infer<typeof AssignPlanTemplateSchema>;
+
+export const SaveExistingPlanAsTemplateSchema = z.object({
+  name: z.string().min(1).optional(),
+  tags: z.array(z.string()).optional().default([]),
+});
+export type SaveExistingPlanAsTemplateDto = z.infer<
+  typeof SaveExistingPlanAsTemplateSchema
+>;
+
+export interface CoachDashboardSummary {
+  kpis: {
+    activeTraineesCount: number;
+    ptTraineesCount: number;
+    classTraineesCount: number;
+    todaySessionsCount: number;
+    todayClassesCount: number;
+    pendingAssignmentsCount: number;
+    unreadMessagesCount: number;
+    unreadNotificationsCount: number;
+    savedWorkoutTemplatesCount: number;
+    savedNutritionTemplatesCount: number;
+    traineesWithoutWorkoutCount: number;
+    traineesWithoutNutritionCount: number;
+    expiringSoonCount: number;
+    lowSessionsCount: number;
+    inactiveTraineesCount: number;
+    breaksUsedToday: number;
+    dailyBreakLimit: number;
+  };
+  rotation: {
+    pt: { position: number; total: number } | null;
+    fitnessProfile: { position: number; total: number } | null;
+  };
+  shiftStatus: {
+    isOnShiftNow: boolean;
+    todaySlots: Array<{ startTime: string; endTime: string }>;
+    currentSlot: { startTime: string; endTime: string; remainingMinutes: number } | null;
+  };
+  traineesStatus: Array<{
+    memberId: string;
+    memberName: string;
+    memberCode: string;
+    memberPhone: string;
+    hasWorkoutPlan: boolean;
+    workoutPlanName: string | null;
+    hasNutritionPlan: boolean;
+    nutritionPlanName: string | null;
+    sessionsRemaining: number | null;
+    daysRemaining: number | null;
+    planName: string | null;
+    planKind: string | null;
+    lastWorkoutAt: string | null;
+    daysSinceLastWorkout: number | null;
+    latestWeight: number | null;
+    latestWeightAt: string | null;
+    needsAttentionReasons: Array<
+      "NO_WORKOUT" | "NO_NUTRITION" | "LOW_SESSIONS" | "EXPIRING_SOON" | "INACTIVE"
+    >;
+  }>;
+  recentActivity: Array<{
+    id: string;
+    kind: "WORKOUT_LOG" | "BODY_WEIGHT";
+    memberId: string;
+    memberName: string;
+    title: string;
+    subtitle: string;
+    timestamp: string;
+  }>;
+}
 
 export const LogWorkoutSessionSchema = z.object({
   workoutDayId: z.string().optional().nullable(),
@@ -1601,9 +1842,15 @@ export const StartChatConversationSchema = z.object({
 });
 export type StartChatConversationDto = z.infer<typeof StartChatConversationSchema>;
 
-export const SendChatMessageSchema = z.object({
-  body: z.string().trim().min(1).max(2000),
-});
+export const SendChatMessageSchema = z
+  .object({
+    body: z.string().trim().max(2000).optional().default(""),
+    attachmentUrl: z.string().trim().max(1000).optional().nullable(),
+    attachmentType: z.enum(["IMAGE"]).optional().nullable(),
+  })
+  .refine((d) => Boolean(d.body?.trim() || d.attachmentUrl), {
+    message: "يجب كتابة رسالة أو إرفاق صورة",
+  });
 export type SendChatMessageDto = z.infer<typeof SendChatMessageSchema>;
 
 export interface ChatConversationItem {
@@ -1625,6 +1872,260 @@ export interface ChatMessageItem {
   senderType: "COACH" | "MEMBER";
   senderId: string;
   body: string;
+  attachmentUrl?: string | null;
+  attachmentType?: "IMAGE" | null;
   readAt: string | null;
   createdAt: string;
 }
+
+// ---------------------------------------------------------------------------
+// Online Payments (Kashier Gateway), Auto-Renewal & Member Dashboard Summary
+// ---------------------------------------------------------------------------
+
+export const OnlinePaymentPurposeSchema = z.enum([
+  "RENEWAL",
+  "NEW_SUBSCRIPTION",
+  "INSTALLMENT",
+  "AI_PLAN",
+]);
+export type OnlinePaymentPurpose = z.infer<typeof OnlinePaymentPurposeSchema>;
+
+export const MemberAiGeneratePlanSchema = z.object({
+  mode: z.enum(["WORKOUT", "NUTRITION", "BOTH"]).default("BOTH"),
+  goal: z
+    .enum(["BULK", "CUT", "RECOMP", "STRENGTH", "ENDURANCE", "MAINTAIN"])
+    .default("RECOMP"),
+  weightKg: z.number().positive().max(350).optional().nullable(),
+  heightCm: z.number().positive().max(260).optional().nullable(),
+  age: z.number().int().min(10).max(100).optional().nullable(),
+  gender: z.enum(["MALE", "FEMALE"]).optional().nullable(),
+  fitnessLevel: z
+    .enum(["BEGINNER", "INTERMEDIATE", "ADVANCED"])
+    .optional()
+    .nullable(),
+  trainingDaysPerWeek: z.number().int().min(2).max(7).optional().nullable(),
+  workoutPlace: z.enum(["GYM", "HOME"]).optional().nullable(),
+  trainingStyle: z.string().trim().max(200).optional().nullable(),
+  preferredMealsCount: z.number().int().min(2).max(7).optional().nullable(),
+  favoriteFoods: z.array(z.string().trim().min(1).max(80)).optional().default([]),
+  dislikedFoods: z.array(z.string().trim().min(1).max(80)).optional().default([]),
+  allergies: z.string().trim().max(400).optional().nullable(),
+  injuries: z.string().trim().max(500).optional().nullable(),
+  medicalConditions: z.string().trim().max(500).optional().nullable(),
+  extraNotes: z.string().trim().max(1000).optional().nullable(),
+});
+export type MemberAiGeneratePlanDto = z.infer<typeof MemberAiGeneratePlanSchema>;
+
+export const MemberAiChatSchema = z.object({
+  message: z.string().trim().min(1).max(2000),
+  history: z
+    .array(
+      z.object({
+        role: z.enum(["user", "assistant"]),
+        content: z.string().max(4000),
+      })
+    )
+    .max(16)
+    .optional()
+    .default([]),
+});
+export type MemberAiChatDto = z.infer<typeof MemberAiChatSchema>;
+
+export const CreateKashierCheckoutSchema = z.object({
+  purpose: OnlinePaymentPurposeSchema.default("RENEWAL"),
+  subscriptionId: z.string().optional().nullable(),
+  planId: z.string().optional().nullable(),
+  coachId: z.string().optional().nullable(),
+  classSlotIds: z.array(z.string().min(1)).optional().default([]),
+  enableAutoRenew: z.boolean().optional().default(false),
+  returnOrigin: z.string().optional().nullable(),
+});
+export type CreateKashierCheckoutDto = z.infer<typeof CreateKashierCheckoutSchema>;
+
+export const ToggleAutoRenewSchema = z.object({
+  enabled: z.boolean(),
+  planId: z.string().optional().nullable(),
+});
+export type ToggleAutoRenewDto = z.infer<typeof ToggleAutoRenewSchema>;
+
+export const VerifyKashierPaymentSchema = z.object({
+  merchantOrderId: z.string().min(1),
+  paymentStatus: z.string().optional().nullable(),
+  transactionId: z.string().optional().nullable(),
+  signature: z.string().optional().nullable(),
+  amount: z.string().optional().nullable(),
+  currency: z.string().optional().nullable(),
+  rawParams: z.record(z.string(), z.unknown()).optional(),
+  simulateSandboxSuccess: z.boolean().optional().default(false),
+});
+export type VerifyKashierPaymentDto = z.infer<typeof VerifyKashierPaymentSchema>;
+
+export interface OnlinePaymentOrderItem {
+  id: string;
+  merchantOrderId: string;
+  provider: string;
+  purpose: OnlinePaymentPurpose;
+  amount: Minor;
+  currency: string;
+  status: "PENDING" | "PAID" | "FAILED" | "CANCELLED" | "EXPIRED";
+  enableAutoRenew: boolean;
+  checkoutUrl: string | null;
+  planId: string | null;
+  planName: string | null;
+  subscriptionId: string | null;
+  invoiceId: string | null;
+  createdSubscriptionId: string | null;
+  paidAt: string | null;
+  failedReason: string | null;
+  createdAt: string;
+}
+
+export interface KashierCheckoutResponse {
+  orderId: string;
+  merchantOrderId: string;
+  amount: Minor;
+  amountMajor: string;
+  currency: string;
+  mode: "test" | "live";
+  isSandboxSimulation: boolean;
+  checkoutUrl: string;
+  planName: string;
+  purpose: OnlinePaymentPurpose;
+  enableAutoRenew: boolean;
+}
+
+export interface MemberDashboardSummary {
+  kashier: {
+    configured: boolean;
+    mode: "test" | "live";
+    sandboxSimulationAllowed: boolean;
+  };
+  aiSubscription: {
+    enabledByGym: boolean;
+    price: Minor;
+    durationDays: number;
+    dailyLimit: number; // 0 = unlimited
+    usedToday: number;
+    remainingToday: number | null;
+    hasActiveSubscription: boolean;
+    expiresAt: string | null;
+    daysLeft: number;
+  };
+  attendance: {
+    visitsThisMonth: number;
+    visitsLast30Days: number;
+    totalVisits: number;
+    lastCheckInAt: string | null;
+    recentCheckIns: Array<{
+      id: string;
+      scannedAt: string;
+      reason: string;
+      allowed: boolean;
+    }>;
+  };
+  autoRenew: {
+    enabledCount: number;
+    subscriptions: Array<{
+      subscriptionId: string;
+      planId: string;
+      planName: string;
+      autoRenewEnabled: boolean;
+      autoRenewPlanId: string | null;
+      endDate: string;
+    }>;
+  };
+  onlineOrders: OnlinePaymentOrderItem[];
+}
+
+// ---------------------------------------------------------------------------
+// Super Admin SaaS Platform Plans, Gym Subscriptions & Public Landing
+// ---------------------------------------------------------------------------
+
+export const CreateSaasPlanSchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  slug: z
+    .string()
+    .trim()
+    .min(2)
+    .max(60)
+    .regex(/^[a-z0-9-]+$/i, "Slug must contain letters, numbers, and hyphens only"),
+  tagline: z.string().trim().max(200).optional().nullable(),
+  description: z.string().trim().max(1000).optional().nullable(),
+  price: z.number().int().nonnegative(), // integer piasters (Minor)
+  durationDays: z.number().int().min(1).max(1825).default(30),
+  maxMembers: z.number().int().positive().optional().nullable(),
+  maxStaff: z.number().int().positive().optional().nullable(),
+  features: z.array(z.string().trim().min(1).max(200)).optional().default([]),
+  isPopular: z.boolean().optional().default(false),
+  allowSelfSignup: z.boolean().optional().default(true),
+  isActive: z.boolean().optional().default(true),
+  sortOrder: z.number().int().min(0).max(1000).optional().default(0),
+});
+export type CreateSaasPlanDto = z.infer<typeof CreateSaasPlanSchema>;
+
+export const UpdateSaasPlanSchema = CreateSaasPlanSchema.partial();
+export type UpdateSaasPlanDto = z.infer<typeof UpdateSaasPlanSchema>;
+
+export const UpdateGymPlatformSubscriptionSchema = z.object({
+  saasPlanId: z.string().optional().nullable(),
+  subscriptionStartedAt: z.string().optional().nullable(),
+  subscriptionExpiresAt: z.string().optional().nullable(),
+  extendDays: z.number().int().min(1).max(1825).optional(),
+  ownerPhone: z.string().trim().max(40).optional().nullable(),
+  subscriptionNotes: z.string().trim().max(1000).optional().nullable(),
+  isActive: z.boolean().optional(),
+});
+export type UpdateGymPlatformSubscriptionDto = z.infer<
+  typeof UpdateGymPlatformSubscriptionSchema
+>;
+
+export const PublicGymSubscribeSchema = z.object({
+  saasPlanId: z.string().min(1),
+  gymName: z.string().trim().min(2).max(120),
+  slug: z
+    .string()
+    .trim()
+    .min(2)
+    .max(60)
+    .regex(/^[a-z0-9-]+$/i, "المعرف يجب أن يحتوي على حروف إنجليزية وأرقام وشرطة فقط"),
+  timezone: z.string().default("Africa/Cairo"),
+  ownerName: z.string().trim().min(2).max(120),
+  ownerPhone: z.string().trim().min(8).max(40),
+  adminEmail: z.string().trim().email(),
+  adminPassword: z.string().min(10).max(100),
+});
+export type PublicGymSubscribeDto = z.infer<typeof PublicGymSubscribeSchema>;
+
+export const CreatePlatformLeadSchema = z.object({
+  gymName: z.string().trim().min(2).max(120),
+  contactName: z.string().trim().min(2).max(120),
+  phone: z.string().trim().min(8).max(40),
+  email: z.string().trim().email().optional().nullable().or(z.literal("")),
+  city: z.string().trim().max(80).optional().nullable(),
+  membersEstimate: z.string().trim().max(80).optional().nullable(),
+  saasPlanId: z.string().optional().nullable(),
+  notes: z.string().trim().max(1000).optional().nullable(),
+});
+export type CreatePlatformLeadDto = z.infer<typeof CreatePlatformLeadSchema>;
+
+export const UpdatePlatformLeadSchema = z.object({
+  status: z.enum(["NEW", "CONTACTED", "CONVERTED", "CLOSED"]).optional(),
+  notes: z.string().trim().max(1000).optional().nullable(),
+});
+export type UpdatePlatformLeadDto = z.infer<typeof UpdatePlatformLeadSchema>;
+
+export const UpdatePlatformConfigSchema = z.object({
+  brandName: z.string().trim().min(1).max(80).optional(),
+  supportPhone: z.string().trim().min(5).max(40).optional(),
+  supportWhatsapp: z.string().trim().min(5).max(40).optional(),
+  supportEmail: z.string().trim().email().optional(),
+  heroTitle: z.string().trim().min(5).max(200).optional(),
+  heroSubtitle: z.string().trim().min(5).max(500).optional(),
+});
+export type UpdatePlatformConfigDto = z.infer<typeof UpdatePlatformConfigSchema>;
+
+export const UpdateBackupConfigSchema = z.object({
+  autoBackupEnabled: z.boolean().optional(),
+  autoBackupRetentionDays: z.number().int().min(1).max(365).optional(),
+});
+export type UpdateBackupConfigDto = z.infer<typeof UpdateBackupConfigSchema>;

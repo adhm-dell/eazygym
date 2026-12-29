@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button, Input, useToast } from "@gym/ui";
 import { Lock, Mail, HelpCircle } from "lucide-react";
@@ -106,8 +107,19 @@ export default function StaffLoginPage() {
           <span>نسيت كلمة السر؟ تواصل مع مدير الجيم لإعادة تعيينها.</span>
         </div>
 
-        <div className="pt-2 text-center text-xs text-[#5B6470] border-t border-[#E1E5DF]">
-          <span>EazyGym Management System v2.0 · جميع الحقوق محفوظة</span>
+        <div className="pt-2 text-center text-xs text-[#5B6470] border-t border-[#E1E5DF] space-y-2">
+          <div>
+            <span>تملك جيم وتريد الاشتراك في المنصة؟ </span>
+            <Link
+              href="/landing"
+              className="font-black text-[#14181F] underline hover:text-[#4D6B00]"
+            >
+              عرض الباقات والاشتراك الأوتوماتيك
+            </Link>
+          </div>
+          <span className="block text-[11px]">
+            EazyGym Management System v2.0 · جميع الحقوق محفوظة
+          </span>
         </div>
       </div>
     </div>

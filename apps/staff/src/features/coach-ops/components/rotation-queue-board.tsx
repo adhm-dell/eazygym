@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useMemo } from "react";
 import { coachOpsApi, type CoachQueueItem, type RotationAssignmentItem } from "../api";
+import { subscribeStaffRealtime } from "../../../lib/realtime";
 import { Button, useToast,
   SearchableSelect,
 } from "@gym/ui";
@@ -55,8 +56,14 @@ export function RotationQueueBoard() {
 
   useEffect(() => {
     loadData();
-    const interval = setInterval(loadData, 30000); // 30s auto-refresh
-    return () => clearInterval(interval);
+    const unsub = subscribeStaffRealtime("staff:updated", () => {
+      loadData();
+    });
+    const interval = setInterval(loadData, 45000); // Safety fallback
+    return () => {
+      unsub();
+      clearInterval(interval);
+    };
   }, []);
 
   const handleManualAssign = async (e: React.FormEvent) => {

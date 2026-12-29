@@ -6,7 +6,10 @@ import {
   Query,
   Body,
   UseGuards,
+  UseInterceptors,
+  UploadedFile,
 } from "@nestjs/common";
+import { FileInterceptor } from "@nestjs/platform-express";
 import { ApiTags, ApiOperation, ApiBearerAuth } from "@nestjs/swagger";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
 import { RolesGuard } from "../../common/guards/roles.guard";
@@ -65,6 +68,26 @@ export class ChatController {
       { id: user.sub, role: user.role, gymId: user.gymId },
       id,
       limit ? parseInt(limit, 10) : 60
+    );
+  }
+
+  @Post("conversations/:id/upload-image")
+  @Roles("COACH", "MEMBER")
+  @UseInterceptors(
+    FileInterceptor("file", {
+      limits: { fileSize: 5 * 1024 * 1024 },
+    })
+  )
+  @ApiOperation({ summary: "Upload an image attachment for a chat conversation" })
+  async uploadImage(
+    @CurrentUser() user: any,
+    @Param("id") id: string,
+    @UploadedFile() file: Express.Multer.File
+  ) {
+    return this.chatService.uploadImage(
+      { id: user.sub, role: user.role, gymId: user.gymId },
+      id,
+      file
     );
   }
 

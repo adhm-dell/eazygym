@@ -17,8 +17,9 @@ import {
   settleTender,
   type CartItem,
 } from "@gym/domain";
-import { CommissionEntryStatus, decimalToPiasters, piastersToDecimal } from "@gym/db";
+import { CommissionEntryStatus, NotificationRecipientType, decimalToPiasters, piastersToDecimal } from "@gym/db";
 import type { CreateInvoiceDto, CollectPaymentDto } from "@gym/contracts";
+import { RealtimeGateway } from "../realtime/realtime.gateway";
 
 interface PricedItem {
   kind: any;
@@ -26,6 +27,8 @@ interface PricedItem {
   serviceId?: string | null;
   productId?: string | null;
   coachId?: string | null;
+  isAiPlan?: boolean;
+  aiPlanDurationDays?: number;
   description: string;
   quantity: number;
   unitPricePiasters: number;
@@ -44,7 +47,8 @@ export class InvoicesService {
     private readonly numberingService: NumberingService,
     private readonly promotionsService: PromotionsService,
     private readonly subscriptionsService: SubscriptionsService,
-    private readonly commissionsService: CommissionsService
+    private readonly commissionsService: CommissionsService,
+    private readonly realtimeGateway: RealtimeGateway
   ) {}
 
   private async getOpenShift(gymId: string, staffId: string) {
@@ -85,12 +89,14 @@ export class InvoicesService {
 
     // Walk-in check
     if (!dto.memberId) {
-      const hasSub = dto.items.some((i) => i.kind === "SUBSCRIPTION");
-      if (hasSub) {
+      const hasSubOrAi = dto.items.some(
+        (i) => i.kind === "SUBSCRIPTION" || (i.kind === "SERVICE" && i.isAiPlan)
+      );
+      if (hasSubOrAi) {
         throw new UnprocessableEntityException({
           statusCode: 422,
           code: "MEMBER_REQUIRED",
-          message: "A member is required to purchase subscriptions",
+          message: "يجب تحديد عضو مسجل لبيع الاشتراكات أو خطط الذكاء الاصطناعي",
         });
       }
     }
@@ -149,7 +155,35 @@ export class InvoicesService {
           resolvedCoachId = coach.id;
         }
 
-        if (item.serviceId) {
+        if (item.isAiPlan) {
+          if (!gym?.aiPlansEnabled) {
+            throw new UnprocessableEntityException({
+              statusCode: 422,
+              code: "AI_PLANS_DISABLED",
+              message: "اشتراك خطط الذكاء الاصطناعي غير مفعّل في إعدادات الجيم",
+            });
+          }
+          const durationDays = Math.max(1, gym.aiPlanDurationDays ?? 30);
+          const defaultAiPrice = decimalToPiasters(gym.aiPlanPrice ?? 300);
+          const unitPrice =
+            actorRole === "GYM_ADMIN" && item.unitPrice !== undefined
+              ? item.unitPrice
+              : defaultAiPrice;
+
+          pricedItems.push({
+            kind: "SERVICE",
+            serviceId: null,
+            coachId: null,
+            isAiPlan: true,
+            aiPlanDurationDays: durationDays,
+            description:
+              item.description?.trim() ||
+              `اشتراك خطط الذكاء الاصطناعي (AI Plans) — ${durationDays} يوم`,
+            quantity: item.quantity,
+            unitPricePiasters: unitPrice,
+            grossTotalPiasters: unitPrice * item.quantity,
+          });
+        } else if (item.serviceId) {
           const service = await this.prisma.service.findFirst({
             where: { id: item.serviceId, gymId, isActive: true },
           });
@@ -523,6 +557,24 @@ export class InvoicesService {
             where: { id: pItem.productId! },
             data: { stock: { decrement: pItem.quantity } },
           });
+        } else if (pItem.isAiPlan && dto.memberId) {
+          const memberRow = await tx.member.findUnique({
+            where: { id: dto.memberId },
+            select: { aiPlanExpiresAt: true },
+          });
+          const nowDate = new Date();
+          const baseDate =
+            memberRow?.aiPlanExpiresAt && memberRow.aiPlanExpiresAt > nowDate
+              ? memberRow.aiPlanExpiresAt
+              : nowDate;
+          const totalDays = (pItem.aiPlanDurationDays || 30) * pItem.quantity;
+          const nextExpiry = new Date(
+            baseDate.getTime() + totalDays * 24 * 60 * 60 * 1000
+          );
+          await tx.member.update({
+            where: { id: dto.memberId },
+            data: { aiPlanExpiresAt: nextExpiry },
+          });
         }
       }
 
@@ -765,6 +817,48 @@ export class InvoicesService {
       this.idempotencyCache.set(`${gymId}:${idempotencyKey}`, {
         result,
         createdAt: Date.now(),
+      });
+    }
+
+    // Notify & push live WebSocket update if an AI Plan was activated via POS Cashier
+    const aiPlanItems = pricedItems.filter((p) => p.isAiPlan);
+    if (aiPlanItems.length > 0 && dto.memberId) {
+      const totalDays = aiPlanItems.reduce(
+        (sum, p) => sum + (p.aiPlanDurationDays || 30) * p.quantity,
+        0
+      );
+      const aiNotif = await this.prisma.notification
+        .create({
+          data: {
+            gymId,
+            recipientType: NotificationRecipientType.MEMBER,
+            recipientId: dto.memberId,
+            type: "AI_PLAN_ACTIVATED",
+            title: "تم تفعيل اشتراك خطط الذكاء الاصطناعي بنجاح 🤖✨",
+            body: `تم تفعيل باقة خطط وشات الذكاء الاصطناعي لمدة ${totalDays} يوم عبر الاستقبال. افتح قسم «برنامجي» الآن لتصميم خطتك أو سؤال المدرب الذكي!`,
+            dedupeKey: `pos-ai-plan:${result.id}`,
+          },
+        })
+        .catch(() => null);
+
+      if (aiNotif) {
+        this.realtimeGateway.emitNotification(
+          gymId,
+          NotificationRecipientType.MEMBER,
+          dto.memberId,
+          {
+            id: aiNotif.id,
+            type: aiNotif.type,
+            title: aiNotif.title,
+            body: aiNotif.body,
+            createdAt: aiNotif.createdAt.toISOString(),
+            isRead: false,
+          }
+        );
+      }
+      this.realtimeGateway.emitMemberUpdate(gymId, dto.memberId, {
+        reason: "AI_PLAN_ACTIVATED_POS",
+        scopes: ["program", "dashboard", "notifications"],
       });
     }
 

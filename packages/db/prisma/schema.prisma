@@ -166,6 +166,21 @@ enum RotationQueueKind {
   PT // private training (PT & Premium/Bundle Gym+PT) distribution queue
 }
 
+enum OnlinePaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  CANCELLED
+  EXPIRED
+}
+
+enum OnlinePaymentPurpose {
+  RENEWAL
+  NEW_SUBSCRIPTION
+  INSTALLMENT
+  AI_PLAN
+}
+
 // ---------------------------------------------------------------------------
 // Tenant + people
 // ---------------------------------------------------------------------------
@@ -189,10 +204,26 @@ model Gym {
   coachBreakDurationMinutes Int      @default(30)
   freeSessionsOnFitnessProfile Int   @default(1) // free PT sessions when a coach accepts a new member
   manualDiscountLimitPercent Decimal @default(0) @db.Decimal(5, 2) // manual discounts above this % by non-admins need approval
+  kashierMerchantId         String?
+  kashierApiKey             String?
+  kashierMode               String   @default("test") // test | live
+  aiPlansEnabled            Boolean  @default(true)
+  aiPlanPrice               Decimal  @default(300) @db.Decimal(12, 2)
+  aiPlanDurationDays        Int      @default(30)
+  aiPlanDailyLimit          Int      @default(4) // 0 = unlimited
+  autoBackupEnabled         Boolean  @default(true)
+  autoBackupRetentionDays   Int      @default(14)
+  // Platform SaaS subscription fields (managed by SUPER_ADMIN)
+  saasPlanId                String?
+  subscriptionStartedAt     DateTime?
+  subscriptionExpiresAt     DateTime?
+  ownerPhone                String?
+  subscriptionNotes         String?
   isActive                  Boolean  @default(true)
   createdAt                 DateTime @default(now())
   updatedAt                 DateTime @updatedAt
 
+  saasPlan          SaasPlan? @relation(fields: [saasPlanId], references: [id], onDelete: SetNull)
   staff             Staff[]
   members           Member[]
   plans             Plan[]
@@ -215,6 +246,9 @@ model Gym {
   aiCoachingSessions AiCoachingSession[]
   chatConversations ChatConversation[]
   chatMessages      ChatMessage[]
+  onlinePaymentOrders OnlinePaymentOrder[]
+  memberAiUsageLogs MemberAiUsageLog[]
+  backups           GymBackup[]
 }
 
 model Staff {
@@ -271,6 +305,8 @@ model Member {
   blockedReason String?
   // Portal login (member app)
   passwordHash String?
+  // Active AI Plans subscription expiry (configured & priced by gym admin)
+  aiPlanExpiresAt DateTime?
   createdAt  DateTime  @default(now())
   updatedAt  DateTime  @updatedAt
 
@@ -293,6 +329,8 @@ model Member {
   bodyWeightLogs  BodyWeightLog[]
   aiCoachingSessions AiCoachingSession[]
   chatConversations ChatConversation[]
+  onlinePaymentOrders OnlinePaymentOrder[]
+  aiUsageLogs     MemberAiUsageLog[]
 
   @@unique([gymId, code])
   @@unique([gymId, phone])
@@ -383,6 +421,7 @@ model Plan {
   includedServices PlanService[]
   subscriptions Subscription[]
   promotionPlans PromotionPlan[]
+  onlinePaymentOrders OnlinePaymentOrder[]
 
   @@index([gymId, kind, isActive])
 }
@@ -659,6 +698,11 @@ model Subscription {
   usedInvitations Int @default(0)
   freePtSessions  Int @default(0)
 
+  // Online auto-renewal preferences (Kashier)
+  autoRenewEnabled   Boolean   @default(false)
+  autoRenewPlanId    String?
+  autoRenewUpdatedAt DateTime?
+
   createdById String
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
@@ -674,6 +718,7 @@ model Subscription {
   commissions CommissionEntry[]
   classSlots  SubscriptionClassSlot[]
   usages      ServiceUsage[]
+  onlinePaymentOrders OnlinePaymentOrder[]
 
   @@index([gymId, memberId, status])
   @@index([gymId, endDate])
@@ -1075,6 +1120,7 @@ model FitnessProfile {
   injuries              String?
   previousGymExperience String?
   notes                 String?
+  aiPreferences         Json?
   createdBySubscriptionId String?
   createdAt             DateTime @default(now())
   updatedAt             DateTime @updatedAt
@@ -1231,21 +1277,24 @@ enum NasmPhase {
 }
 
 model WorkoutPlan {
-  id           String       @id @default(uuid())
-  gymId        String
-  coachId      String
-  memberId     String?
-  name         String
-  goal         TrainingGoal @default(BULK)
-  weeks        Int          @default(4)
-  splitName    String?
-  phase        NasmPhase?
-  fitnessLevel FitnessLevel?
-  workoutPlace String?      @default("gym") // gym | home
-  notes        String?
-  isActive     Boolean      @default(true)
-  createdAt    DateTime     @default(now())
-  updatedAt    DateTime     @updatedAt
+  id               String        @id @default(uuid())
+  gymId            String
+  coachId          String
+  memberId         String?
+  name             String
+  goal             TrainingGoal  @default(BULK)
+  weeks            Int           @default(4)
+  splitName        String?
+  phase            NasmPhase?
+  fitnessLevel     FitnessLevel?
+  workoutPlace     String?       @default("gym") // gym | home
+  notes            String?
+  isActive         Boolean       @default(true)
+  isTemplate       Boolean       @default(false)
+  tags             String[]      @default([])
+  sourceTemplateId String?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
 
   gym    Gym          @relation(fields: [gymId], references: [id])
   coach  Staff        @relation(fields: [coachId], references: [id])
@@ -1254,6 +1303,8 @@ model WorkoutPlan {
 
   @@index([gymId, memberId, isActive])
   @@index([gymId, coachId])
+  @@index([gymId, coachId, isTemplate])
+  @@index([sourceTemplateId])
 }
 
 model WorkoutDay {
@@ -1270,9 +1321,27 @@ model WorkoutDay {
   @@unique([planId, dayIndex])
 }
 
+model MuscleGroup {
+  id            String   @id @default(uuid())
+  code          String   @unique
+  nameEn        String
+  nameAr        String
+  bodyRegion    String // UPPER | LOWER | CORE
+  aliases       String[] @default([])
+  minWeeklySets Int      @default(8)
+  maxWeeklySets Int      @default(20)
+  sortOrder     Int      @default(0)
+  isActive      Boolean  @default(true)
+
+  exercises WorkoutDayExercise[]
+
+  @@index([isActive, sortOrder])
+}
+
 model WorkoutDayExercise {
   id               String   @id @default(uuid())
   workoutDayId     String
+  muscleGroupId    String?
   orderIndex       Int
   exerciseName     String
   exerciseNameAr   String?
@@ -1287,32 +1356,38 @@ model WorkoutDayExercise {
   rirTarget        String?
   instructions     String[] @default([])
   alternatives     Json? // Array<{ name, nameAr?, equipment?, notes? }>
+  videoUrl         String? // Optional exercise demo video link (YouTube, Vimeo, Reels, direct MP4, etc.)
   notes            String?
 
   workoutDay   WorkoutDay           @relation(fields: [workoutDayId], references: [id], onDelete: Cascade)
+  muscleGroup  MuscleGroup?         @relation(fields: [muscleGroupId], references: [id], onDelete: SetNull)
   logExercises WorkoutLogExercise[]
 
   @@unique([workoutDayId, orderIndex])
   @@index([workoutDayId])
+  @@index([muscleGroupId])
 }
 
 model NutritionPlan {
-  id            String       @id @default(uuid())
-  gymId         String
-  coachId       String
-  memberId      String?
-  name          String
-  goal          TrainingGoal @default(MAINTENANCE)
-  weeks         Int          @default(4)
-  dietType      String?      @default("balanced") // balanced | high_protein | low_carb | keto | carb_cycling
-  dailyCalories Int          @default(2000)
-  dailyProtein  Int          @default(150)
-  dailyCarbs    Int          @default(200)
-  dailyFat      Int          @default(65)
-  notes         String?
-  isActive      Boolean      @default(true)
-  createdAt     DateTime     @default(now())
-  updatedAt     DateTime     @updatedAt
+  id               String       @id @default(uuid())
+  gymId            String
+  coachId          String
+  memberId         String?
+  name             String
+  goal             TrainingGoal @default(MAINTENANCE)
+  weeks            Int          @default(4)
+  dietType         String?      @default("balanced") // balanced | high_protein | low_carb | keto | carb_cycling
+  dailyCalories    Int          @default(2000)
+  dailyProtein     Int          @default(150)
+  dailyCarbs       Int          @default(200)
+  dailyFat         Int          @default(65)
+  notes            String?
+  isActive         Boolean      @default(true)
+  isTemplate       Boolean      @default(false)
+  tags             String[]     @default([])
+  sourceTemplateId String?
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
 
   gym    Gym            @relation(fields: [gymId], references: [id])
   coach  Staff          @relation(fields: [coachId], references: [id])
@@ -1321,6 +1396,8 @@ model NutritionPlan {
 
   @@index([gymId, memberId, isActive])
   @@index([gymId, coachId])
+  @@index([gymId, coachId, isTemplate])
+  @@index([sourceTemplateId])
 }
 
 model NutritionDay {
@@ -1495,7 +1572,9 @@ model ChatMessage {
   gymId          String
   senderType     ChatSenderType
   senderId       String
-  body           String
+  body           String         @default("")
+  attachmentUrl  String?
+  attachmentType String? // IMAGE
   readAt         DateTime?
   createdAt      DateTime       @default(now())
 
@@ -1504,4 +1583,135 @@ model ChatMessage {
 
   @@index([conversationId, createdAt])
   @@index([gymId, conversationId, readAt])
+}
+
+// ---------------------------------------------------------------------------
+// Online Payments & Auto-Renewal (Kashier Payment Gateway)
+// ---------------------------------------------------------------------------
+
+model OnlinePaymentOrder {
+  id                    String               @id @default(uuid())
+  gymId                 String
+  memberId              String
+  planId                String?
+  subscriptionId        String?
+  coachId               String?
+  classSlotIds          String[]             @default([])
+  purpose               OnlinePaymentPurpose @default(RENEWAL)
+  provider              String               @default("KASHIER")
+  merchantOrderId       String               @unique
+  providerTransactionId String?
+  amount                Decimal              @db.Decimal(12, 2)
+  currency              String               @default("EGP")
+  status                OnlinePaymentStatus  @default(PENDING)
+  enableAutoRenew       Boolean              @default(false)
+  checkoutUrl           String?
+  rawCallback           Json?
+  invoiceId             String?
+  createdSubscriptionId String?
+  paidAt                DateTime?
+  failedReason          String?
+  createdAt             DateTime             @default(now())
+  updatedAt             DateTime             @updatedAt
+
+  gym          Gym           @relation(fields: [gymId], references: [id])
+  member       Member        @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  plan         Plan?         @relation(fields: [planId], references: [id], onDelete: SetNull)
+  subscription Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+
+  @@index([gymId, memberId, createdAt])
+  @@index([gymId, status])
+}
+
+model MemberAiUsageLog {
+  id        String   @id @default(uuid())
+  gymId     String
+  memberId  String
+  action    String   @default("GENERATE_PLAN")
+  mode      String   @default("BOTH")
+  createdAt DateTime @default(now())
+
+  gym    Gym    @relation(fields: [gymId], references: [id])
+  member Member @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@index([gymId, memberId, createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Platform SaaS Plans, Leads & Landing Page Config (Super Admin)
+// ---------------------------------------------------------------------------
+
+model SaasPlan {
+  id              String   @id @default(uuid())
+  name            String
+  slug            String   @unique
+  tagline         String?
+  description     String?
+  price           Decimal  @db.Decimal(12, 2)
+  durationDays    Int      @default(30)
+  maxMembers      Int?
+  maxStaff        Int?
+  features        String[] @default([])
+  isPopular       Boolean  @default(false)
+  allowSelfSignup Boolean  @default(true)
+  isActive        Boolean  @default(true)
+  sortOrder       Int      @default(0)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  gyms  Gym[]
+  leads PlatformLead[]
+}
+
+model PlatformLead {
+  id              String   @id @default(uuid())
+  gymName         String
+  contactName     String
+  phone           String
+  email           String?
+  city            String?
+  membersEstimate String?
+  saasPlanId      String?
+  notes           String?
+  status          String   @default("NEW") // NEW | CONTACTED | CONVERTED | CLOSED
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  saasPlan SaasPlan? @relation(fields: [saasPlanId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+}
+
+model PlatformConfig {
+  id              String   @id @default("default")
+  brandName       String   @default("EazyGym")
+  supportPhone    String   @default("+20 100 000 0000")
+  supportWhatsapp String   @default("201000000000")
+  supportEmail    String   @default("sales@eazygym.app")
+  heroTitle       String   @default("أقوى نظام متكامل لإدارة الجيمات والمدربين بالذكاء الاصطناعي")
+  heroSubtitle    String   @default("منظومة سحابية شاملة للاستقبال والباركود، روتيشن الكباتن، العمولات، الدفع الأونلاين عبر Kashier، وبوابة المتدربين والخطط الذكية بالـ AI.")
+  updatedAt       DateTime @updatedAt
+}
+
+// ---------------------------------------------------------------------------
+// Per-Gym Automatic & Manual Backups
+// ---------------------------------------------------------------------------
+
+model GymBackup {
+  id            String   @id @default(uuid())
+  gymId         String
+  fileName      String
+  filePath      String
+  sizeBytes     Int      @default(0)
+  trigger       String   @default("MANUAL") // AUTO | MANUAL
+  status        String   @default("COMPLETED") // COMPLETED | FAILED
+  totalRecords  Int      @default(0)
+  tablesSummary Json?
+  createdById   String?
+  errorMessage  String?
+  createdAt     DateTime @default(now())
+
+  gym Gym @relation(fields: [gymId], references: [id], onDelete: Cascade)
+
+  @@index([gymId, createdAt])
 }

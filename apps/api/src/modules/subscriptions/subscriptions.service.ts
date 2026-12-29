@@ -23,7 +23,7 @@ import {
   type HeldMilestone,
   type AccessSubscription,
 } from "@gym/domain";
-import { decimalToPiasters, piastersToDecimal } from "@gym/db";
+import { decimalToPiasters, piastersToDecimal, NotificationRecipientType } from "@gym/db";
 import type {
   FreezeSubscriptionDto,
   UnfreezeSubscriptionDto,
@@ -33,6 +33,7 @@ import type {
   LogPtSessionDto,
 } from "@gym/contracts";
 import { FitnessProfilesService } from "../coach-ops/fitness-profiles.service";
+import { RealtimeGateway } from "../realtime/realtime.gateway";
 
 @Injectable()
 export class SubscriptionsService {
@@ -44,6 +45,7 @@ export class SubscriptionsService {
     private readonly invoicesService: InvoicesService,
     @Inject(forwardRef(() => FitnessProfilesService))
     private readonly fitnessProfilesService: FitnessProfilesService,
+    private readonly realtimeGateway: RealtimeGateway,
   ) {}
 
   /**
@@ -481,24 +483,66 @@ export class SubscriptionsService {
               update: { position: q.position },
             });
           }
-
-          // Send notification to the coach about the PT / Bundle assignment
-          const member = await tx.member.findUnique({
-            where: { id: params.memberId },
-            select: { name: true },
-          });
-          await tx.notification.create({
-            data: {
-              gymId: params.gymId,
-              recipientType: "STAFF",
-              recipientId: targetCoachId,
-              type: "NEW_MEMBER_ASSIGNMENT",
-              title: "مشترك خاص جديد (PT) بالدور",
-              body: `تم إسناد العضو ${member?.name || ""} لك في اشتراك تدريب خاص (${params.plan.name}) بنظام روتيشن البرايفت.`,
-              dedupeKey: `pt-assign:${sub.id}:${targetCoachId}`,
-            },
-          });
         }
+
+        // Send notification to the coach about the PT / Bundle assignment (both rotation AND manual pick!)
+        const member = await tx.member.findUnique({
+          where: { id: params.memberId },
+          select: { name: true },
+        });
+        const ptNotifTitle = assignedViaRotation
+          ? "مشترك خاص جديد (PT) بالدور 🔥"
+          : "مشترك خاص جديد (PT) معك 💪";
+        const ptNotifBody = assignedViaRotation
+          ? `تم إسناد العضو ${member?.name || ""} لك في اشتراك تدريب خاص (${params.plan.name}) بنظام روتيشن البرايفت.`
+          : `اشترك العضو ${member?.name || ""} معك في باقة التدريب الخاص (${params.plan.name}).`;
+
+        const ptNotif = await tx.notification.create({
+          data: {
+            gymId: params.gymId,
+            recipientType: "STAFF",
+            recipientId: targetCoachId,
+            type: "NEW_MEMBER_ASSIGNMENT",
+            title: ptNotifTitle,
+            body: ptNotifBody,
+            dedupeKey: `pt-assign:${sub.id}:${targetCoachId}`,
+          },
+        });
+
+        setTimeout(() => {
+          this.realtimeGateway.emitNotification(
+            params.gymId,
+            NotificationRecipientType.STAFF,
+            targetCoachId,
+            {
+              id: ptNotif.id,
+              type: ptNotif.type,
+              title: ptNotif.title,
+              body: ptNotif.body,
+              createdAt: ptNotif.createdAt.toISOString(),
+              isRead: false,
+            },
+          );
+          this.realtimeGateway.emitCoachUpdate(params.gymId, targetCoachId, {
+            reason: assignedViaRotation
+              ? "PT_ROTATION_ASSIGNED"
+              : "PT_MANUAL_SUBSCRIPTION",
+            scopes: ["dashboard", "trainees", "commission", "notifications"],
+            memberId: params.memberId,
+            title: ptNotifTitle,
+            body: ptNotifBody,
+          });
+          this.realtimeGateway.emitMemberUpdate(params.gymId, params.memberId, {
+            reason: "PT_SUBSCRIPTION_CREATED",
+            scopes: ["subscriptions", "dashboard", "program"],
+          });
+          this.realtimeGateway.emitStaffUpdate(params.gymId, {
+            reason: "PT_SUBSCRIPTION_CREATED",
+            scopes: ["coach-ops", "subscriptions", "dashboard"],
+            memberId: params.memberId,
+            coachId: targetCoachId,
+          });
+        }, 180);
       }
     }
 
@@ -576,6 +620,52 @@ export class SubscriptionsService {
             coachShares,
           );
         }
+
+        const classMember = await tx.member.findUnique({
+          where: { id: params.memberId },
+          select: { name: true },
+        });
+        for (const share of coachShares) {
+          const clsNotif = await tx.notification.create({
+            data: {
+              gymId: params.gymId,
+              recipientType: "STAFF",
+              recipientId: share.coachId,
+              type: "NEW_CLASS_SUBSCRIBER",
+              title: "مشترك جديد في الكلاس الجماعي 🎯",
+              body: `اشترك العضو ${classMember?.name || ""} في حصتك (${params.plan.name}).`,
+              dedupeKey: `class-assign:${sub.id}:${share.coachId}`,
+            },
+          });
+          setTimeout(() => {
+            this.realtimeGateway.emitNotification(
+              params.gymId,
+              NotificationRecipientType.STAFF,
+              share.coachId,
+              {
+                id: clsNotif.id,
+                type: clsNotif.type,
+                title: clsNotif.title,
+                body: clsNotif.body,
+                createdAt: clsNotif.createdAt.toISOString(),
+                isRead: false,
+              },
+            );
+            this.realtimeGateway.emitCoachUpdate(params.gymId, share.coachId, {
+              reason: "CLASS_SUBSCRIPTION_CREATED",
+              scopes: ["dashboard", "trainees", "commission", "notifications"],
+              memberId: params.memberId,
+              title: clsNotif.title,
+              body: clsNotif.body,
+            });
+          }, 180);
+        }
+        setTimeout(() => {
+          this.realtimeGateway.emitMemberUpdate(params.gymId, params.memberId, {
+            reason: "CLASS_SUBSCRIPTION_CREATED",
+            scopes: ["subscriptions", "dashboard"],
+          });
+        }, 180);
       }
     }
 
@@ -1400,6 +1490,8 @@ export class SubscriptionsService {
     const sub = await this.prisma.subscription.findFirst({
       where: { id, gymId },
       include: {
+        plan: { select: { id: true, name: true } },
+        member: { select: { id: true, name: true, code: true } },
         assignments: { where: { toDate: null } },
         classSlots: true,
       },
@@ -1527,6 +1619,8 @@ export class SubscriptionsService {
     const sub = await this.prisma.subscription.findFirst({
       where: { id, gymId },
       include: {
+        plan: { select: { id: true, name: true } },
+        member: { select: { id: true, name: true, code: true } },
         assignments: { where: { toDate: null } },
         classSlots: true,
       },
@@ -1617,6 +1711,113 @@ export class SubscriptionsService {
       entityType: "Subscription",
       entityId: id,
       after: { newCoachId: dto.newCoachId, reason: dto.reason },
+    });
+
+    // Notify & push LIVE WebSocket updates to new coach, previous coach, member, and staff!
+    const memberLabel = sub.member?.name || "متدرب";
+    const planLabel = sub.plan?.name || "التدريب الخاص";
+    const newCoachNotif = await this.prisma.notification.create({
+      data: {
+        gymId,
+        recipientType: "STAFF",
+        recipientId: dto.newCoachId,
+        type: "COACH_TRANSFER_IN",
+        title: "تحويل متدرب جديد إليك 🔄",
+        body: `تم تحويل المتدرب ${memberLabel} إليك لمتابعة اشتراك (${planLabel})${dto.reason ? ` — السبب: ${dto.reason}` : ""}.`,
+        dedupeKey: `coach-transfer-in:${sub.id}:${dto.newCoachId}:${Date.now()}`,
+      },
+    });
+
+    this.realtimeGateway.emitNotification(
+      gymId,
+      NotificationRecipientType.STAFF,
+      dto.newCoachId,
+      {
+        id: newCoachNotif.id,
+        type: newCoachNotif.type,
+        title: newCoachNotif.title,
+        body: newCoachNotif.body,
+        createdAt: newCoachNotif.createdAt.toISOString(),
+        isRead: false,
+      },
+    );
+    this.realtimeGateway.emitCoachUpdate(gymId, dto.newCoachId, {
+      reason: "MEMBER_TRANSFERRED_IN",
+      scopes: ["dashboard", "trainees", "commission", "notifications"],
+      memberId: sub.memberId,
+      title: newCoachNotif.title,
+      body: newCoachNotif.body,
+    });
+
+    if (currentAssignment?.coachId) {
+      const oldCoachNotif = await this.prisma.notification.create({
+        data: {
+          gymId,
+          recipientType: "STAFF",
+          recipientId: currentAssignment.coachId,
+          type: "COACH_TRANSFER_OUT",
+          title: "تحويل متدرب إلى مدرب آخر",
+          body: `تم تحويل المتدرب ${memberLabel} (${planLabel}) إلى كابتن ${newCoach.name}.`,
+          dedupeKey: `coach-transfer-out:${sub.id}:${currentAssignment.coachId}:${Date.now()}`,
+        },
+      });
+      this.realtimeGateway.emitNotification(
+        gymId,
+        NotificationRecipientType.STAFF,
+        currentAssignment.coachId,
+        {
+          id: oldCoachNotif.id,
+          type: oldCoachNotif.type,
+          title: oldCoachNotif.title,
+          body: oldCoachNotif.body,
+          createdAt: oldCoachNotif.createdAt.toISOString(),
+          isRead: false,
+        },
+      );
+      this.realtimeGateway.emitCoachUpdate(gymId, currentAssignment.coachId, {
+        reason: "MEMBER_TRANSFERRED_OUT",
+        scopes: ["dashboard", "trainees", "commission", "notifications"],
+        memberId: sub.memberId,
+        title: oldCoachNotif.title,
+        body: oldCoachNotif.body,
+      });
+    }
+
+    const memberNotif = await this.prisma.notification.create({
+      data: {
+        gymId,
+        recipientType: "MEMBER",
+        recipientId: sub.memberId,
+        type: "COACH_ASSIGNED",
+        title: "تحديث الكابتن المسؤول عن اشتراكك 💪",
+        body: `تم تعيين كابتن ${newCoach.name} لمتابعة اشتراكك (${planLabel}). يمكنك مراسلته مباشرة من قسم المحادثات.`,
+        dedupeKey: `member-coach-change:${sub.id}:${dto.newCoachId}:${Date.now()}`,
+      },
+    });
+    this.realtimeGateway.emitNotification(
+      gymId,
+      NotificationRecipientType.MEMBER,
+      sub.memberId,
+      {
+        id: memberNotif.id,
+        type: memberNotif.type,
+        title: memberNotif.title,
+        body: memberNotif.body,
+        createdAt: memberNotif.createdAt.toISOString(),
+        isRead: false,
+      },
+    );
+    this.realtimeGateway.emitMemberUpdate(gymId, sub.memberId, {
+      reason: "COACH_CHANGED",
+      scopes: ["subscriptions", "program", "dashboard", "notifications"],
+      title: memberNotif.title,
+      body: memberNotif.body,
+    });
+    this.realtimeGateway.emitStaffUpdate(gymId, {
+      reason: "COACH_CHANGED",
+      scopes: ["coach-ops", "subscriptions"],
+      memberId: sub.memberId,
+      coachId: dto.newCoachId,
     });
 
     return { success: true };

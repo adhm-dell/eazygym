@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException, BadRequestException } from "@nestjs/common";
 import * as bcrypt from "bcryptjs";
+import { decimalToPiasters, piastersToDecimal } from "@gym/db";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import type { UpdateGymSettingsDto } from "@gym/contracts";
@@ -10,6 +11,31 @@ export class GymsService {
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService
   ) {}
+
+  async getAiPlanOffer(gymId: string) {
+    const gym = await this.prisma.gym.findUnique({
+      where: { id: gymId },
+      select: {
+        aiPlansEnabled: true,
+        aiPlanPrice: true,
+        aiPlanDurationDays: true,
+        aiPlanDailyLimit: true,
+      },
+    });
+    if (!gym) {
+      throw new NotFoundException({
+        statusCode: 404,
+        code: "NOT_FOUND",
+        message: "Gym not found",
+      });
+    }
+    return {
+      enabled: Boolean(gym.aiPlansEnabled),
+      price: decimalToPiasters(gym.aiPlanPrice ?? 300),
+      durationDays: gym.aiPlanDurationDays ?? 30,
+      dailyLimit: gym.aiPlanDailyLimit ?? 4,
+    };
+  }
 
   async getSettings(gymId: string) {
     const gym = await this.prisma.gym.findUnique({
@@ -41,6 +67,10 @@ export class GymsService {
       coachBreakDurationMinutes: gym.coachBreakDurationMinutes,
       freeSessionsOnFitnessProfile: gym.freeSessionsOnFitnessProfile,
       manualDiscountLimitPercent: Number(gym.manualDiscountLimitPercent),
+      aiPlansEnabled: Boolean(gym.aiPlansEnabled),
+      aiPlanPrice: decimalToPiasters(gym.aiPlanPrice ?? 300),
+      aiPlanDurationDays: gym.aiPlanDurationDays ?? 30,
+      aiPlanDailyLimit: gym.aiPlanDailyLimit ?? 4,
       isActive: gym.isActive,
     };
   }
@@ -132,6 +162,39 @@ export class GymsService {
     if (dto.manualDiscountLimitPercent !== undefined) {
       data.manualDiscountLimitPercent = dto.manualDiscountLimitPercent;
     }
+    if (dto.aiPlansEnabled !== undefined) {
+      data.aiPlansEnabled = Boolean(dto.aiPlansEnabled);
+    }
+    if (dto.aiPlanPrice !== undefined) {
+      if (dto.aiPlanPrice < 0) {
+        throw new BadRequestException({
+          statusCode: 400,
+          code: "INVALID_RANGE",
+          message: "aiPlanPrice must be non-negative",
+        });
+      }
+      data.aiPlanPrice = piastersToDecimal(dto.aiPlanPrice);
+    }
+    if (dto.aiPlanDurationDays !== undefined) {
+      if (dto.aiPlanDurationDays < 1 || dto.aiPlanDurationDays > 365) {
+        throw new BadRequestException({
+          statusCode: 400,
+          code: "INVALID_RANGE",
+          message: "aiPlanDurationDays must be between 1 and 365",
+        });
+      }
+      data.aiPlanDurationDays = dto.aiPlanDurationDays;
+    }
+    if (dto.aiPlanDailyLimit !== undefined) {
+      if (dto.aiPlanDailyLimit < 0 || dto.aiPlanDailyLimit > 100) {
+        throw new BadRequestException({
+          statusCode: 400,
+          code: "INVALID_RANGE",
+          message: "aiPlanDailyLimit must be between 0 and 100",
+        });
+      }
+      data.aiPlanDailyLimit = dto.aiPlanDailyLimit;
+    }
 
     const updated = await this.prisma.gym.update({
       where: { id: gymId },
@@ -184,6 +247,10 @@ export class GymsService {
     name: string;
     slug: string;
     timezone?: string;
+    saasPlanId?: string | null;
+    subscriptionExpiresAt?: string | null;
+    ownerPhone?: string | null;
+    subscriptionNotes?: string | null;
     admin: { name: string; email: string; password?: string };
   }) {
     const existing = await this.prisma.gym.findUnique({
@@ -220,6 +287,33 @@ export class GymsService {
     }
     const passwordHash = await bcrypt.hash(rawPassword, 12);
 
+    const now = new Date();
+    let resolvedExpiresAt: Date | null = null;
+    let resolvedPlanId: string | null = dto.saasPlanId || null;
+
+    if (dto.subscriptionExpiresAt) {
+      const parsed = new Date(dto.subscriptionExpiresAt);
+      if (!Number.isNaN(parsed.getTime())) {
+        if (/^\d{4}-\d{2}-\d{2}$/.test(dto.subscriptionExpiresAt)) {
+          parsed.setHours(23, 59, 59, 999);
+        }
+        resolvedExpiresAt = parsed;
+      }
+    }
+
+    if (resolvedPlanId) {
+      const plan = await this.prisma.saasPlan.findUnique({
+        where: { id: resolvedPlanId },
+      });
+      if (!plan) {
+        resolvedPlanId = null;
+      } else if (!resolvedExpiresAt) {
+        resolvedExpiresAt = new Date(
+          now.getTime() + plan.durationDays * 24 * 60 * 60 * 1000
+        );
+      }
+    }
+
     return this.prisma.$transaction(async (tx) => {
       const gym = await tx.gym.create({
         data: {
@@ -237,6 +331,11 @@ export class GymsService {
           coachBreakDurationMinutes: 20,
           freeSessionsOnFitnessProfile: 1,
           manualDiscountLimitPercent: 10,
+          saasPlanId: resolvedPlanId,
+          subscriptionStartedAt: resolvedPlanId || resolvedExpiresAt ? now : null,
+          subscriptionExpiresAt: resolvedExpiresAt,
+          ownerPhone: dto.ownerPhone?.trim() || null,
+          subscriptionNotes: dto.subscriptionNotes?.trim() || null,
           isActive: true,
         },
       });

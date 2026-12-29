@@ -2,6 +2,8 @@ import { Injectable, Logger } from "@nestjs/common";
 import { Cron, CronExpression } from "@nestjs/schedule";
 import { PrismaService } from "../../prisma/prisma.service";
 import { NotificationsService } from "../notifications/notifications.service";
+import { OnlinePaymentsService } from "../online-payments/online-payments.service";
+import { BackupsService } from "../backups/backups.service";
 import { NotificationRecipientType } from "@gym/db";
 
 @Injectable()
@@ -10,7 +12,9 @@ export class JobsService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly notificationsService: NotificationsService
+    private readonly notificationsService: NotificationsService,
+    private readonly onlinePaymentsService: OnlinePaymentsService,
+    private readonly backupsService: BackupsService
   ) {}
 
   /**
@@ -214,6 +218,38 @@ export class JobsService {
       return { markedEarned: dueMilestones.count };
     } catch (err: any) {
       this.logger.error(`[commission.markEarned] Error: ${err.message}`);
+      return { error: err.message };
+    }
+  }
+
+  /**
+   * Prepare Kashier auto-renewal payment orders for subscriptions expiring within 24h (hourly)
+   */
+  @Cron(CronExpression.EVERY_HOUR)
+  async processAutoRenewals() {
+    try {
+      const res = await this.onlinePaymentsService.processDueAutoRenewals();
+      if (res.prepared > 0) {
+        this.logger.log(
+          `[online-payments.autoRenew] Prepared ${res.prepared} Kashier auto-renewal orders`
+        );
+      }
+      return res;
+    } catch (err: any) {
+      this.logger.error(`[online-payments.autoRenew] Error: ${err.message}`);
+      return { error: err.message };
+    }
+  }
+
+  /**
+   * Automatic per-gym daily full database backup (03:00 AM daily)
+   */
+  @Cron("0 3 * * *")
+  async runDailyAutoBackups() {
+    try {
+      return await this.backupsService.runScheduledAutoBackups();
+    } catch (err: any) {
+      this.logger.error(`[backups.dailyAuto] Error: ${err.message}`);
       return { error: err.message };
     }
   }

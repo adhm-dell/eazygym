@@ -226,6 +226,28 @@ export class AuthService {
 
     this.clearFailedAttempts(dto.email);
 
+    // Enforce gym active status & SaaS subscription expiry for non-SUPER_ADMIN staff
+    if (staff.role !== "SUPER_ADMIN" && staff.gym) {
+      if (!staff.gym.isActive) {
+        throw new ForbiddenException({
+          statusCode: 403,
+          code: "GYM_SUSPENDED",
+          message:
+            "تم إيقاف حساب الجيم مؤقتاً من قبل إدارة المنصة. يرجى التواصل مع خدمة العملاء لإعادة التفعيل.",
+        });
+      }
+      if (
+        staff.gym.subscriptionExpiresAt &&
+        staff.gym.subscriptionExpiresAt.getTime() < Date.now()
+      ) {
+        throw new ForbiddenException({
+          statusCode: 403,
+          code: "GYM_SUBSCRIPTION_EXPIRED",
+          message: `انتهت صلاحية اشتراك الجيم في المنصة بتاريخ ${staff.gym.subscriptionExpiresAt.toLocaleDateString("ar-EG")}. يرجى التواصل مع خدمة العملاء لتجديد الباقة.`,
+        });
+      }
+    }
+
     await this.prisma.staff.update({
       where: { id: staff.id },
       data: { lastLoginAt: new Date() },
@@ -399,7 +421,7 @@ export class AuthService {
           { sub: staff.id, type: "refresh" },
           { secret: ENV.JWT_REFRESH_SECRET, expiresIn: "7d" }
         );
-        return { accessToken, refreshToken };
+        return { accessToken, refreshToken, role: staff.role };
       }
 
       // Check if it's member
@@ -422,7 +444,7 @@ export class AuthService {
           { sub: member.id, type: "refresh" },
           { secret: ENV.JWT_REFRESH_SECRET, expiresIn: "7d" }
         );
-        return { accessToken, refreshToken };
+        return { accessToken, refreshToken, role: "MEMBER" };
       }
 
       throw new UnauthorizedException({

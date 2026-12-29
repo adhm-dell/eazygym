@@ -20,7 +20,7 @@ import {
   type Tier,
   type HeldMilestone,
 } from "@gym/domain";
-import { CommissionEntryStatus } from "@gym/db";
+import { CommissionEntryStatus, PayrollLineKind } from "@gym/db";
 import type { CommissionTierItem } from "@gym/contracts";
 
 @Injectable()
@@ -689,16 +689,72 @@ export class CommissionsService {
     const sortedTiers = [...domainTiers].sort((a, b) => a.minRevenue - b.minRevenue);
     const nextTier = sortedTiers.find((t) => t.minRevenue > ptCollectedMinor);
 
+    // 4. Fetch monthly PayrollRun manual lines (BONUS / DEDUCTION / ADJUSTMENT) for this coach
+    const payrollRun = await this.prisma.payrollRun.findUnique({
+      where: { gymId_year_month: { gymId, year, month } },
+      include: {
+        lines: {
+          where: {
+            staffId: coachId,
+            kind: {
+              in: [
+                PayrollLineKind.BONUS,
+                PayrollLineKind.DEDUCTION,
+                PayrollLineKind.ADJUSTMENT,
+              ],
+            },
+          },
+          orderBy: { id: "asc" },
+        },
+      },
+    });
+
+    let bonusesMinor = 0;
+    let deductionsMinor = 0;
+    let adjustmentsMinor = 0;
+
+    const payrollAdjustments = (payrollRun?.lines || []).map((line) => {
+      const val = Number(line.amount);
+      const minor = toMinor(val);
+      if (line.kind === PayrollLineKind.BONUS) {
+        bonusesMinor += Math.abs(minor);
+      } else if (line.kind === PayrollLineKind.DEDUCTION) {
+        deductionsMinor += Math.abs(minor);
+      } else if (line.kind === PayrollLineKind.ADJUSTMENT) {
+        adjustmentsMinor += minor;
+      }
+      return {
+        id: line.id,
+        kind: line.kind as "BONUS" | "DEDUCTION" | "ADJUSTMENT",
+        amount:
+          line.kind === PayrollLineKind.DEDUCTION
+            ? -Math.abs(val)
+            : line.kind === PayrollLineKind.BONUS
+            ? Math.abs(val)
+            : val,
+        description: line.description || null,
+      };
+    });
+
+    const baseSalaryMinor = toMinor(Number(coach.baseSalary || 0));
+    const netExpectedIncomeMinor =
+      baseSalaryMinor +
+      totalCommissionMinor +
+      bonusesMinor -
+      deductionsMinor +
+      adjustmentsMinor;
+
     return {
       coachId: coach.id,
       coach: {
         id: coach.id,
         name: coach.name,
         email: coach.email,
-        baseSalary: Number(coach.baseSalary || 0),
+        baseSalary: fromMinor(baseSalaryMinor),
       },
       year,
       month,
+      payrollStatus: payrollRun?.status || null,
       collectedRevenue: fromMinor(ptCollectedMinor),
       tier: {
         minRevenue: fromMinor(currentTier.minRevenue),
@@ -724,6 +780,11 @@ export class CommissionsService {
       classSubscribersCount,
       commissionableBase: fromMinor(totalCommissionableBaseMinor),
       commissionAmount: fromMinor(totalCommissionMinor),
+      bonusesTotal: fromMinor(bonusesMinor),
+      deductionsTotal: fromMinor(deductionsMinor),
+      adjustmentsTotal: fromMinor(adjustmentsMinor),
+      netExpectedIncome: fromMinor(netExpectedIncomeMinor),
+      payrollAdjustments,
       entries: entries.map((e) => {
         const isClass = e.subscription?.kind === "CLASS";
         const appliedPercent =

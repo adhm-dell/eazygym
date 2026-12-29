@@ -24,6 +24,9 @@ import {
   Building2,
   Dumbbell,
   ShieldCheck,
+  Sparkles,
+  ShoppingBag,
+  PieChart,
 } from "lucide-react";
 import { useToast, Button,
   SearchableSelect,
@@ -549,6 +552,121 @@ export default function ComprehensiveReportsPage() {
           </div>
         </div>
       </div>
+
+      {/* ADMIN-ONLY SECTION: Revenue Breakdown by Subscription & Activity Type */}
+      {(currentUser?.role === "GYM_ADMIN" ||
+        currentUser?.role === "SUPER_ADMIN") &&
+        reportData?.revenueByCategory &&
+        reportData.revenueByCategory.length > 0 && (
+          <div className="bg-white rounded-2xl border border-[#E1E5DF] shadow-subtle p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-[#E1E5DF]">
+              <div className="flex items-center gap-2.5">
+                <div className="h-9 w-9 rounded-xl bg-[#14181F] text-[#C6F24E] flex items-center justify-center shrink-0">
+                  <PieChart className="h-5 w-5" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-[15px] font-black text-[#14181F]">
+                      توزيع الإيرادات حسب نوع الاشتراك والنشاط
+                    </h2>
+                    <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-[#C6F24E] text-[#14181F]">
+                      مدير الجيم فقط
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[#5B6470]">
+                    صافي المقبوضات الفعلية خلال الفترة مقسمة بدقة: الجيم، البرايفت، الكلاسيس، خطط الـ AI، البار، والخدمات (مع فصل حصة الباقات الشاملة)
+                  </p>
+                </div>
+              </div>
+              <div className="text-xs font-mono font-black text-[#14181F] bg-[#F2F4F1] px-3 py-1.5 rounded-xl shrink-0">
+                الإجمالي: {formatMoney(totals.totalInflow)}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+              {reportData.revenueByCategory.map((cat) => {
+                const styleMap: Record<
+                  string,
+                  { badgeBg: string; barBg: string; icon: any }
+                > = {
+                  GYM: {
+                    badgeBg: "bg-emerald-50 text-emerald-800 border-emerald-200",
+                    barBg: "bg-emerald-600",
+                    icon: Building2,
+                  },
+                  PT: {
+                    badgeBg: "bg-purple-50 text-purple-800 border-purple-200",
+                    barBg: "bg-purple-600",
+                    icon: Dumbbell,
+                  },
+                  CLASS: {
+                    badgeBg: "bg-blue-50 text-blue-800 border-blue-200",
+                    barBg: "bg-blue-600",
+                    icon: Users,
+                  },
+                  AI_PLAN: {
+                    badgeBg: "bg-[#14181F] text-[#C6F24E] border-[#14181F]",
+                    barBg: "bg-[#14181F]",
+                    icon: Sparkles,
+                  },
+                  PRODUCT: {
+                    badgeBg: "bg-amber-50 text-amber-800 border-amber-200",
+                    barBg: "bg-amber-500",
+                    icon: ShoppingBag,
+                  },
+                  SERVICE: {
+                    badgeBg: "bg-teal-50 text-teal-800 border-teal-200",
+                    barBg: "bg-teal-600",
+                    icon: Receipt,
+                  },
+                  OTHER: {
+                    badgeBg: "bg-gray-100 text-gray-700 border-gray-200",
+                    barBg: "bg-gray-500",
+                    icon: Coins,
+                  },
+                };
+                const st = styleMap[cat.key] || styleMap.OTHER!;
+                const Icon = st.icon;
+                return (
+                  <div
+                    key={cat.key}
+                    className="p-4 rounded-2xl bg-[#FBFBFA] border border-[#E1E5DF] space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={`inline-flex items-center gap-1.5 text-[11px] font-black px-2.5 py-1 rounded-xl border ${st.badgeBg}`}
+                      >
+                        <Icon className="h-3.5 w-3.5" />
+                        <span>{cat.labelAr}</span>
+                      </span>
+                      <span className="text-xs font-mono font-black text-[#14181F]">
+                        {cat.percent}%
+                      </span>
+                    </div>
+
+                    <div className="flex items-baseline justify-between gap-2">
+                      <b className="text-[20px] font-black font-mono text-[#14181F]">
+                        {formatMoney(cat.amount)}
+                      </b>
+                      <span className="text-[11px] text-[#5B6470] font-semibold">
+                        {cat.itemsCount} عملية
+                      </span>
+                    </div>
+
+                    <div className="h-2 rounded-full bg-[#E8ECE6] overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all duration-500 ${st.barBg}`}
+                        style={{
+                          width: `${Math.min(100, Math.max(cat.amount > 0 ? 4 : 0, cat.percent))}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
       {/* SECTION 1: Itemized Subscriptions Table (Collapsible) */}
       <div className="bg-white rounded-2xl border border-[#E1E5DF] shadow-subtle overflow-hidden">

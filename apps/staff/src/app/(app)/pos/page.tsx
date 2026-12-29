@@ -84,6 +84,7 @@ interface CartLine {
   planId?: string;
   serviceId?: string;
   productId?: string;
+  isAiPlan?: boolean;
   quantity: number;
   unitPrice: Minor;
   startDate?: string;
@@ -111,6 +112,12 @@ export default function PosSellPage() {
   const [plans, setPlans] = useState<Plan[]>([]);
   const [services, setServices] = useState<Service[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
+  const [aiPlanOffer, setAiPlanOffer] = useState<{
+    enabled: boolean;
+    price: number;
+    durationDays: number;
+    dailyLimit: number;
+  } | null>(null);
   const [promotions, setPromotions] = useState<Promotion[]>([]);
   const [coaches, setCoaches] = useState<Staff[]>([]);
   const [classSchedules, setClassSchedules] = useState<ClassScheduleWithDetails[]>([]);
@@ -271,7 +278,7 @@ export default function PosSellPage() {
   const loadCatalog = async () => {
     try {
       setLoading(true);
-      const [p, s, prod, promo, c, cs, mPage] = await Promise.all([
+      const [p, s, prod, promo, c, cs, mPage, aiOffer] = await Promise.all([
         sellApi.listPlans(),
         sellApi.listServices(),
         sellApi.listProducts(),
@@ -279,10 +286,12 @@ export default function PosSellPage() {
         sellApi.listCoaches(),
         sellApi.listClassSchedules(),
         sellApi.listMembersPage(1, 20, undefined, true),
+        sellApi.getAiPlanOffer(),
       ]);
       setPlans(p);
       setServices(s);
       setProducts(prod);
+      setAiPlanOffer(aiOffer);
       setPromotions(promo);
       setCoaches(c);
       setClassSchedules(cs);
@@ -1197,8 +1206,11 @@ export default function PosSellPage() {
         serviceId: i.serviceId,
         productId: i.productId,
         coachId: i.kind === "SERVICE" ? i.coachId || null : undefined,
+        isAiPlan: i.isAiPlan ? true : undefined,
         description:
-          i.kind === "SERVICE" && i.coachName
+          i.isAiPlan
+            ? i.title
+            : i.kind === "SERVICE" && i.coachName
             ? `${i.title} · ${i.coachName}`
             : undefined,
         quantity: i.quantity,
@@ -1299,10 +1311,12 @@ export default function PosSellPage() {
     }
 
     const hasSub = cart.some((i) => i.kind === "SUBSCRIPTION");
-    if (hasSub && !selectedMember) {
+    const hasAiPlan = cart.some((i) => i.isAiPlan);
+    if ((hasSub || hasAiPlan) && !selectedMember) {
       toast({
         title: "تحديد العضو مطلوب",
-        description: "لا يمكن شراء اشتراكات للعميل الزائر (Walk-in)، يرجى تحديد عضو مسجل",
+        description:
+          "لا يمكن شراء اشتراكات أو خطط الذكاء الاصطناعي للزائر (Walk-in)، يرجى تحديد عضو مسجل",
         variant: "error",
       });
       return;
@@ -2187,6 +2201,93 @@ export default function PosSellPage() {
                 جاري تحميل الكتالوج والبيانات...
               </div>
             )}
+            {/* AI PLANS SPECIAL CARD (Cashier can sell AI Plans directly in Plans & Services tabs!) */}
+            {!loading &&
+              aiPlanOffer?.enabled &&
+              (activeTab === "plans" || activeTab === "services") &&
+              (activeTab === "services" || planKindFilter === "ALL") &&
+              (!catalogSearch.trim() ||
+                "اشتراك خطط الذكاء الاصطناعي ai plans".includes(
+                  catalogSearch.trim().toLowerCase()
+                )) && (
+                <div className="bg-[#14181F] text-white rounded-2xl border-2 border-[#14181F] p-4 flex flex-col justify-between shadow-sm">
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <span className="text-[11px] font-black px-2.5 py-0.5 rounded-full bg-[#C6F24E] text-[#14181F] inline-flex items-center gap-1">
+                        <Sparkles className="h-3 w-3" />
+                        <span>خطط الذكاء الاصطناعي (AI)</span>
+                      </span>
+                      <span className="text-[12px] font-bold text-white/75">
+                        {aiPlanOffer.durationDays} يوم
+                      </span>
+                    </div>
+                    <h3 className="text-[16px] font-black text-white mb-1.5">
+                      اشتراك خطط وشات الذكاء الاصطناعي (AI Plans)
+                    </h3>
+                    <div className="text-[12px] text-white/75 space-y-1">
+                      <div>• تفعيل فوري على حساب العضو في بوابة الأعضاء</div>
+                      <div>
+                        • الحد اليومي:{" "}
+                        {aiPlanOffer.dailyLimit > 0
+                          ? `${aiPlanOffer.dailyLimit} رسائل / يوم`
+                          : "غير محدود"}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="mt-4 pt-3 border-t border-white/15 flex items-center justify-between">
+                    <b className="text-[18px] font-black font-mono text-[#C6F24E]">
+                      {formatMoney(aiPlanOffer.price)}
+                    </b>
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        if (!selectedMember) {
+                          toast({
+                            title: "اختر العضو أولاً",
+                            description:
+                              "يجب تحديد عضو مسجل لبيع وتفعيل اشتراك خطط الذكاء الاصطناعي على حسابه.",
+                            variant: "warning",
+                          });
+                          return;
+                        }
+                        setCart((prev) => {
+                          const existing = prev.find((l) => l.isAiPlan);
+                          if (existing) {
+                            return prev.map((l) =>
+                              l.cartId === existing.cartId
+                                ? { ...l, quantity: l.quantity + 1 }
+                                : l
+                            );
+                          }
+                          return [
+                            ...prev,
+                            {
+                              cartId: `ai_plan_${Date.now()}`,
+                              kind: "SERVICE",
+                              isAiPlan: true,
+                              title: `اشتراك خطط الذكاء الاصطناعي (AI Plans) — ${aiPlanOffer.durationDays} يوم`,
+                              quantity: 1,
+                              unitPrice: aiPlanOffer.price,
+                              durationDays: aiPlanOffer.durationDays,
+                            },
+                          ];
+                        });
+                        toast({
+                          title: "تمت الإضافة للفاتورة 🤖",
+                          description: `اشتراك خطط الذكاء الاصطناعي (${aiPlanOffer.durationDays} يوم) — ${formatMoney(aiPlanOffer.price)}`,
+                          variant: "success",
+                        });
+                      }}
+                      className="bg-[#C6F24E] text-[#14181F] hover:bg-[#b5e03e] font-black rounded-xl"
+                    >
+                      <Plus className="h-4 w-4 me-1" />
+                      إضافة
+                    </Button>
+                  </div>
+                </div>
+              )}
+
             {/* PLANS TAB */}
             {activeTab === "plans" && (() => {
               const filteredPlans = plans.filter((p) => {

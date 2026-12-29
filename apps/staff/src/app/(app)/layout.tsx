@@ -27,6 +27,7 @@ import {
 import { cn, Button } from "@gym/ui";
 import { ShiftProvider, useShift } from "../../lib/shift-context";
 import { clearStoredAuth } from "../../lib/api";
+import { subscribeStaffRealtime, disconnectStaffSocket } from "../../lib/realtime";
 import { OpenShiftDialog } from "../../features/shift/components/open-shift-dialog";
 import { NotificationHeaderBell } from "../../features/notifications/components/notification-header-bell";
 import { coachOpsApi } from "../../features/coach-ops/api";
@@ -81,6 +82,7 @@ function SidebarUserFooter() {
           <button
             type="button"
             onClick={() => {
+              disconnectStaffSocket();
               clearStoredAuth();
               window.location.href = "/login";
             }}
@@ -117,9 +119,13 @@ function MainLayoutContent({ children }: { children: React.ReactNode }) {
       }
     };
     fetchBadge();
-    const interval = setInterval(fetchBadge, 15000);
+    const unsubStaff = subscribeStaffRealtime("staff:updated", () => {
+      fetchBadge();
+    });
+    const interval = setInterval(fetchBadge, 45000);
     return () => {
       mounted = false;
+      unsubStaff();
       clearInterval(interval);
     };
   }, [currentUser]);

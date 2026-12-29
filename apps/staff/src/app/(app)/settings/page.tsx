@@ -16,6 +16,7 @@ import {
   AlertCircle,
   Clock,
   ShieldAlert,
+  Sparkles,
 } from "lucide-react";
 import { Button, useToast,
   SearchableSelect,
@@ -23,6 +24,7 @@ import { Button, useToast,
 import { useTranslation } from "@gym/i18n";
 import Link from "next/link";
 import { settingsApi, type GymSettings } from "../../../features/settings/api";
+import { GymBackupsPanel } from "../../../features/backups/components/gym-backups-panel";
 import { useShift } from "../../../lib/shift-context";
 
 export default function SettingsPage() {
@@ -52,6 +54,10 @@ export default function SettingsPage() {
   const [maxCoachBreaks, setMaxCoachBreaks] = useState(2);
   const [coachBreakDuration, setCoachBreakDuration] = useState(30);
   const [freeSessionsOnFitnessProfile, setFreeSessionsOnFitnessProfile] = useState(1);
+  const [aiPlansEnabled, setAiPlansEnabled] = useState(true);
+  const [aiPlanPriceEgp, setAiPlanPriceEgp] = useState<number>(300);
+  const [aiPlanDurationDays, setAiPlanDurationDays] = useState<number>(30);
+  const [aiPlanDailyLimit, setAiPlanDailyLimit] = useState<number>(4);
 
   const fetchSettings = async () => {
     setIsLoading(true);
@@ -71,6 +77,10 @@ export default function SettingsPage() {
       setMaxCoachBreaks(data.maxCoachBreaksPerDay ?? 2);
       setCoachBreakDuration(data.coachBreakDurationMinutes ?? 30);
       setFreeSessionsOnFitnessProfile(data.freeSessionsOnFitnessProfile ?? 1);
+      setAiPlansEnabled(data.aiPlansEnabled ?? true);
+      setAiPlanPriceEgp(Math.round((data.aiPlanPrice ?? 30000)) / 100);
+      setAiPlanDurationDays(data.aiPlanDurationDays ?? 30);
+      setAiPlanDailyLimit(data.aiPlanDailyLimit ?? 4);
     } catch (err: any) {
       toast({
         title: "تعذر تحميل إعدادات الجيم",
@@ -604,7 +614,141 @@ export default function SettingsPage() {
           </div>
         </div>
 
-        {/* CARD 5: General & Timezone */}
+        {/* CARD 5: AI Plans Subscription Pricing for Members */}
+        <div className="p-6 bg-white border border-[#E1E5DF] rounded-2xl space-y-4 shadow-xs md:col-span-2 flex flex-col justify-between">
+          <div>
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#E1E5DF]">
+              <div className="flex items-center gap-2">
+                <div className="p-2 rounded-xl bg-[#14181F] text-[#C6F24E]">
+                  <Sparkles className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-[#14181F] text-base">
+                    تسعير اشتراك خطط الذكاء الاصطناعي للأعضاء (AI Plans)
+                  </h3>
+                  <p className="text-xs text-[#5B6470]">
+                    تحكم في تفعيل وسعر ومدة اشتراك خطط التمرين والتغذية التلقائية بالذكاء الاصطناعي في بوابة الأعضاء (عبر Kashier)
+                  </p>
+                </div>
+              </div>
+
+              <label className="inline-flex items-center gap-2.5 px-3.5 py-2 rounded-xl bg-[#F6F8F5] border border-[#E1E5DF] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={aiPlansEnabled}
+                  onChange={(e) => setAiPlansEnabled(e.target.checked)}
+                  className="w-4 h-4 accent-[#14181F] cursor-pointer"
+                />
+                <span className="text-xs font-black text-[#14181F]">
+                  {aiPlansEnabled ? "مفعّل للأعضاء" : "موقوف حالياً"}
+                </span>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-4 text-xs">
+              <div className="p-3.5 bg-[#F6F8F5] border border-[#E1E5DF] rounded-xl space-y-2">
+                <label className="font-bold text-[#14181F] block">
+                  سعر اشتراك خطط الـ AI (بالجنيه المصري)
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={aiPlanPriceEgp}
+                    onChange={(e) =>
+                      setAiPlanPriceEgp(Math.max(0, Number(e.target.value) || 0))
+                    }
+                    className="w-full h-10 px-3 bg-white border border-[#E1E5DF] rounded-xl text-sm font-black font-mono focus:outline-none focus:ring-2 focus:ring-[#C6F24E]"
+                  />
+                  <span className="font-black text-[#14181F] shrink-0">ج.م</span>
+                </div>
+                <p className="text-[11px] text-[#5B6470] leading-relaxed">
+                  يظهر هذا السعر مباشرةً للعضو في شاشة «برنامجي» عند اختيار الاشتراك في خطط الذكاء الاصطناعي، ويتم تحصيله أونلاين عبر Kashier.
+                </p>
+              </div>
+
+              <div className="p-3.5 bg-[#F6F8F5] border border-[#E1E5DF] rounded-xl space-y-2">
+                <label className="font-bold text-[#14181F] block">
+                  مدة صلاحية اشتراك خطط الـ AI (بالأيام)
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min="1"
+                    max="365"
+                    value={aiPlanDurationDays}
+                    onChange={(e) =>
+                      setAiPlanDurationDays(
+                        Math.max(1, Math.min(365, Number(e.target.value) || 30))
+                      )
+                    }
+                    className="w-full h-10 px-3 bg-white border border-[#E1E5DF] rounded-xl text-sm font-black font-mono focus:outline-none focus:ring-2 focus:ring-[#C6F24E]"
+                  />
+                  <span className="font-black text-[#14181F] shrink-0">يوم</span>
+                </div>
+                <p className="text-[11px] text-[#5B6470] leading-relaxed">
+                  خلال هذه المدة يمكن للعضو استكمال بياناته وتوليد أو تحديث نظامه التدريبي والغذائي تلقائياً بالذكاء الاصطناعي.
+                </p>
+              </div>
+
+              <div className="p-3.5 bg-[#F6F8F5] border border-[#E1E5DF] rounded-xl space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="font-bold text-[#14181F] block">
+                    الحد اليومي للاستخدام (AI Limit / يوم)
+                  </label>
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#14181F] text-[#C6F24E]">
+                    {aiPlanDailyLimit === 0 ? "غير محدود" : `${aiPlanDailyLimit} / يوم`}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="1"
+                    value={aiPlanDailyLimit}
+                    onChange={(e) =>
+                      setAiPlanDailyLimit(
+                        Math.max(0, Math.min(100, Number(e.target.value) || 0))
+                      )
+                    }
+                    className="w-full h-10 px-3 bg-white border border-[#E1E5DF] rounded-xl text-sm font-black font-mono focus:outline-none focus:ring-2 focus:ring-[#C6F24E]"
+                  />
+                  <span className="font-black text-[#14181F] shrink-0">رسالة / يوم</span>
+                </div>
+                <p className="text-[11px] text-[#5B6470] leading-relaxed">
+                  أقصى عدد رسائل أو محاولات توليد خطط بالـ AI لكل عضو في اليوم الواحد للتحكم في التكلفة (ضع 0 للاستخدام غير المحدود).
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="pt-4 border-t border-[#E1E5DF] flex justify-end">
+            <Button
+              variant="lime"
+              size="sm"
+              disabled={isSaving}
+              onClick={() =>
+                handleSaveCard("تسعير وحدود خطط الذكاء الاصطناعي للأعضاء", {
+                  aiPlansEnabled,
+                  aiPlanPrice: Math.round((Number(aiPlanPriceEgp) || 0) * 100),
+                  aiPlanDurationDays,
+                  aiPlanDailyLimit,
+                })
+              }
+              className="font-bold flex items-center gap-1.5"
+            >
+              <Save className="w-4 h-4" />
+              <span>{t("settings.saveCard")}</span>
+            </Button>
+          </div>
+        </div>
+
+        {/* CARD 6: Per-Gym Auto Backup & Local Download */}
+        <GymBackupsPanel />
+
+        {/* CARD 7: General & Timezone */}
         <div className="p-6 bg-white border border-[#E1E5DF] rounded-2xl space-y-4 shadow-xs md:col-span-2 flex flex-col justify-between">
           <div>
             <div className="flex items-center gap-2 pb-3 border-b border-[#E1E5DF]">

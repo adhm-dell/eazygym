@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import Link from "next/link";
 import { Badge } from "@gym/ui";
 import {
   Dumbbell,
@@ -11,21 +12,50 @@ import {
   Calendar,
   ChevronDown,
   ChevronUp,
+  BookMarked,
+  Loader2,
 } from "lucide-react";
-import type { TraineeTrainingOverview } from "../api";
+import { coachTrainingApi, type TraineeTrainingOverview } from "../api";
 
 interface TraineeTrainingProgressCardProps {
   overview: TraineeTrainingOverview | null;
   loading?: boolean;
   onOpenAiBuilder: () => void;
+  onOpenAssignLibrary?: (kind: "workout" | "nutrition") => void;
+  onTemplateSaved?: (msg: string) => void;
 }
 
 export function TraineeTrainingProgressCard({
   overview,
   loading,
   onOpenAiBuilder,
+  onOpenAssignLibrary,
+  onTemplateSaved,
 }: TraineeTrainingProgressCardProps) {
   const [expandedSessionId, setExpandedSessionId] = useState<string | null>(null);
+  const [savingTplKind, setSavingTplKind] = useState<"workout" | "nutrition" | null>(null);
+
+  const handleSaveExistingAsTemplate = async (
+    kind: "workout" | "nutrition",
+    planId: string,
+    planName: string
+  ) => {
+    setSavingTplKind(kind);
+    try {
+      if (kind === "workout") {
+        await coachTrainingApi.saveWorkoutPlanAsTemplate(planId, { name: planName });
+      } else {
+        await coachTrainingApi.saveNutritionPlanAsTemplate(planId, { name: planName });
+      }
+      onTemplateSaved?.(
+        `تم حفظ ${kind === "workout" ? "نظام التمرين" : "نظام التغذية"} "${planName}" في مكتبتك لإعادة استخدامه!`
+      );
+    } catch {
+      // handled quietly or via toast
+    } finally {
+      setSavingTplKind(null);
+    }
+  };
 
   if (loading) {
     return (
@@ -39,58 +69,160 @@ export function TraineeTrainingProgressCard({
 
   return (
     <div className="space-y-2.5 text-start">
-      {/* Active Plans Summary + AI Quick Trigger */}
+      {/* Active Plans Summary + Library & AI Quick Triggers */}
       <div className="bg-[#F8FAF6] border border-[#E1E5DF] rounded-xl p-3 space-y-2">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
           <span className="text-xs font-black text-[#14181F] flex items-center gap-1.5">
             <Sparkles className="h-3.5 w-3.5 text-[#14181F]" />
             <span>الأنظمة التدريبية والتغذية</span>
           </span>
-          <button
-            type="button"
-            onClick={onOpenAiBuilder}
-            className="px-2.5 py-1 rounded-lg bg-[#14181F] text-[#C6F24E] text-[10px] font-bold hover:bg-black transition-colors cursor-pointer flex items-center gap-1"
-          >
-            <Sparkles className="h-3 w-3" />
-            <span>توليد بالـ AI</span>
-          </button>
+          <div className="flex items-center gap-1.5">
+            {onOpenAssignLibrary && (
+              <button
+                type="button"
+                onClick={() => onOpenAssignLibrary("workout")}
+                className="px-2.5 py-1 rounded-lg bg-[#C6F24E] text-[#14181F] text-[10px] font-black hover:bg-[#b5e03e] transition-colors cursor-pointer flex items-center gap-1"
+              >
+                <BookMarked className="h-3 w-3" />
+                <span>إسناد من مكتبتي</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onOpenAiBuilder}
+              className="px-2.5 py-1 rounded-lg bg-[#14181F] text-[#C6F24E] text-[10px] font-bold hover:bg-black transition-colors cursor-pointer flex items-center gap-1"
+            >
+              <Sparkles className="h-3 w-3" />
+              <span>توليد بالـ AI</span>
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
-          <div className="p-2 rounded-lg bg-white border border-[#E1E5DF]">
-            <div className="flex items-center gap-1 text-[#5B6470] text-[10px]">
-              <Dumbbell className="h-3 w-3 text-[#14181F]" />
-              <span>نظام التمرين النشط</span>
+          <div className="p-2.5 rounded-lg bg-white border border-[#E1E5DF] space-y-1.5">
+            <div className="flex items-center justify-between gap-1">
+              <div className="flex items-center gap-1 text-[#5B6470] text-[10px]">
+                <Dumbbell className="h-3 w-3 text-[#14181F]" />
+                <span>نظام التمرين النشط</span>
+              </div>
+              {overview?.workoutPlan ? (
+                <button
+                  type="button"
+                  disabled={savingTplKind === "workout"}
+                  onClick={() =>
+                    handleSaveExistingAsTemplate(
+                      "workout",
+                      overview.workoutPlan.id,
+                      overview.workoutPlan.name
+                    )
+                  }
+                  className="text-[9px] font-bold text-emerald-700 hover:underline flex items-center gap-0.5 cursor-pointer"
+                  title="حفظ نسخة من هذا النظام في مكتبتي لإعادة إسناده لمتدربين آخرين"
+                >
+                  {savingTplKind === "workout" ? (
+                    <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                  ) : (
+                    <BookMarked className="h-2.5 w-2.5" />
+                  )}
+                  <span>حفظ بالمكتبة</span>
+                </button>
+              ) : onOpenAssignLibrary ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenAssignLibrary("workout")}
+                  className="text-[9px] font-bold text-[#14181F] underline cursor-pointer"
+                >
+                  إسناد الآن
+                </button>
+              ) : null}
             </div>
             {overview?.workoutPlan ? (
-              <div className="mt-0.5">
-                <b className="text-[#14181F] block truncate">{overview.workoutPlan.name}</b>
-                <span className="text-[10px] text-[#5B6470]">
-                  {overview.workoutPlan.days?.length || 0} أيام · {overview.workoutPlan.weeks} أسابيع
-                </span>
+              <div className="space-y-1">
+                <Link
+                  href={`/plans/workout/${overview.workoutPlan.id}`}
+                  className="text-[#14181F] font-bold block truncate hover:underline"
+                >
+                  {overview.workoutPlan.name}
+                </Link>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] text-[#5B6470]">
+                    {overview.workoutPlan.days?.length || 0} أيام · {overview.workoutPlan.weeks} أسابيع
+                  </span>
+                  <Link
+                    href={`/plans/workout/${overview.workoutPlan.id}`}
+                    className="text-[10px] font-black text-[#14181F] underline"
+                  >
+                    عرض / تعديل
+                  </Link>
+                </div>
               </div>
             ) : (
-              <span className="text-[10px] text-[#5B6470] block mt-0.5">
-                لا يوجد نظام تمرين بعد
+              <span className="text-[10px] text-amber-700 font-semibold block">
+                ⚠️ لا يوجد نظام تمرين نشط بعد
               </span>
             )}
           </div>
 
-          <div className="p-2 rounded-lg bg-white border border-[#E1E5DF]">
-            <div className="flex items-center gap-1 text-[#5B6470] text-[10px]">
-              <Utensils className="h-3 w-3 text-emerald-700" />
-              <span>نظام التغذية النشط</span>
+          <div className="p-2.5 rounded-lg bg-white border border-[#E1E5DF] space-y-1.5">
+            <div className="flex items-center justify-between gap-1">
+              <div className="flex items-center gap-1 text-[#5B6470] text-[10px]">
+                <Utensils className="h-3 w-3 text-emerald-700" />
+                <span>نظام التغذية النشط</span>
+              </div>
+              {overview?.nutritionPlan ? (
+                <button
+                  type="button"
+                  disabled={savingTplKind === "nutrition"}
+                  onClick={() =>
+                    handleSaveExistingAsTemplate(
+                      "nutrition",
+                      overview.nutritionPlan.id,
+                      overview.nutritionPlan.name
+                    )
+                  }
+                  className="text-[9px] font-bold text-emerald-700 hover:underline flex items-center gap-0.5 cursor-pointer"
+                  title="حفظ نسخة من نظام التغذية في مكتبتي"
+                >
+                  {savingTplKind === "nutrition" ? (
+                    <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                  ) : (
+                    <BookMarked className="h-2.5 w-2.5" />
+                  )}
+                  <span>حفظ بالمكتبة</span>
+                </button>
+              ) : onOpenAssignLibrary ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenAssignLibrary("nutrition")}
+                  className="text-[9px] font-bold text-emerald-700 underline cursor-pointer"
+                >
+                  إسناد الآن
+                </button>
+              ) : null}
             </div>
             {overview?.nutritionPlan ? (
-              <div className="mt-0.5">
-                <b className="text-[#14181F] block truncate">{overview.nutritionPlan.name}</b>
-                <span className="text-[10px] text-emerald-800 font-mono">
-                  {overview.nutritionPlan.dailyCalories} kcal · P:{overview.nutritionPlan.dailyProtein}g
-                </span>
+              <div className="space-y-1">
+                <Link
+                  href={`/plans/nutrition/${overview.nutritionPlan.id}`}
+                  className="text-[#14181F] font-bold block truncate hover:underline"
+                >
+                  {overview.nutritionPlan.name}
+                </Link>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] text-emerald-800 font-mono">
+                    {overview.nutritionPlan.dailyCalories} kcal · P:{overview.nutritionPlan.dailyProtein}g
+                  </span>
+                  <Link
+                    href={`/plans/nutrition/${overview.nutritionPlan.id}`}
+                    className="text-[10px] font-black text-emerald-800 underline"
+                  >
+                    عرض / تعديل
+                  </Link>
+                </div>
               </div>
             ) : (
-              <span className="text-[10px] text-[#5B6470] block mt-0.5">
-                لا يوجد نظام تغذية بعد
+              <span className="text-[10px] text-amber-700 font-semibold block">
+                ⚠️ لا يوجد نظام تغذية نشط بعد
               </span>
             )}
           </div>

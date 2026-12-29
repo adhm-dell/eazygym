@@ -21,6 +21,17 @@ export interface CoachCommissionData {
     neededRevenue: number;
   } | null;
   commissionAmount: number;
+  payrollStatus?: "DRAFT" | "CLOSED" | null;
+  bonusesTotal?: number;
+  deductionsTotal?: number;
+  adjustmentsTotal?: number;
+  netExpectedIncome?: number;
+  payrollAdjustments?: Array<{
+    id: string;
+    kind: "BONUS" | "DEDUCTION" | "ADJUSTMENT";
+    amount: number;
+    description: string | null;
+  }>;
   ptCommissionableBase?: number;
   ptCommissionAmount?: number;
   classCommissionPercent?: number;

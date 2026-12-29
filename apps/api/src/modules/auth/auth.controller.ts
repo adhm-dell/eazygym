@@ -7,6 +7,7 @@ import {
   Res,
   UseGuards,
   UnauthorizedException,
+  ForbiddenException,
   HttpCode,
   HttpStatus,
 } from "@nestjs/common";
@@ -25,6 +26,53 @@ import {
   type MemberLoginRequest,
 } from "@gym/contracts";
 
+type PortalType = "staff" | "coach" | "member";
+
+function resolvePortal(req: Request): PortalType | null {
+  const raw = String(req.headers["x-portal"] || "").trim().toLowerCase();
+  if (raw === "staff" || raw === "coach" || raw === "member") {
+    return raw;
+  }
+  return null;
+}
+
+function getRefreshCookieName(portal: PortalType | null): string {
+  if (portal === "staff") return "staff_refresh_token";
+  if (portal === "coach") return "coach_refresh_token";
+  if (portal === "member") return "member_refresh_token";
+  return "refresh_token";
+}
+
+function assertPortalRole(portal: PortalType | null, role: string) {
+  if (!portal) return;
+  if (portal === "coach" && role !== "COACH") {
+    throw new ForbiddenException({
+      statusCode: 403,
+      code: "PORTAL_ACCESS_DENIED",
+      message:
+        "هذا الحساب غير مصرح له بالدخول إلى بوابة المدربين (مخصص لحسابات المدربين فقط).",
+    });
+  }
+  if (
+    portal === "staff" &&
+    !["SUPER_ADMIN", "GYM_ADMIN", "RECEPTION"].includes(role)
+  ) {
+    throw new ForbiddenException({
+      statusCode: 403,
+      code: "PORTAL_ACCESS_DENIED",
+      message:
+        "هذا الحساب غير مصرح له بالدخول إلى لوحة الإدارة والاستقبال (يرجى استخدام البوابة المخصصة لدورك).",
+    });
+  }
+  if (portal === "member" && role !== "MEMBER") {
+    throw new ForbiddenException({
+      statusCode: 403,
+      code: "PORTAL_ACCESS_DENIED",
+      message: "هذا الحساب غير مصرح له بالدخول إلى بوابة الأعضاء.",
+    });
+  }
+}
+
 @ApiTags("Auth")
 @Controller("auth")
 export class AuthController {
@@ -34,9 +82,11 @@ export class AuthController {
   @Post("switch")
   @ApiOperation({ summary: "Switch user in development/portal and return access token" })
   async switchUser(
+    @Req() req: Request,
     @Body() body: { email?: string; staffId?: string; memberPhone?: string; memberId?: string; memberCode?: string },
     @Res({ passthrough: true }) res: Response
   ) {
+    const portal = resolvePortal(req);
     const result = await this.authService.switchUser(
       body.email,
       body.staffId,
@@ -44,7 +94,9 @@ export class AuthController {
       body.memberId,
       body.memberCode
     );
-    res.cookie("refresh_token", result.refreshToken, {
+    assertPortalRole(portal, result.user.role);
+    const cookieName = getRefreshCookieName(portal);
+    res.cookie(cookieName, result.refreshToken, {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
       sameSite: "lax",
@@ -62,12 +114,18 @@ export class AuthController {
   @Post("login")
   @ApiOperation({ summary: "Staff login with email and password" })
   async loginStaff(
+    @Req() req: Request,
     @Body(new ZodValidationPipe(LoginRequestSchema)) dto: LoginRequest,
     @Res({ passthrough: true }) res: Response
   ) {
+    const portal = resolvePortal(req);
     const result = await this.authService.loginStaff(dto);
 
-    res.cookie("refresh_token", result.refreshToken, {
+    // Strictly enforce portal role isolation BEFORE setting any session cookie
+    assertPortalRole(portal, result.user.role);
+
+    const cookieName = getRefreshCookieName(portal);
+    res.cookie(cookieName, result.refreshToken, {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
       sameSite: "lax",
@@ -86,12 +144,17 @@ export class AuthController {
   @Post("member/login")
   @ApiOperation({ summary: "Member login with phone and password" })
   async loginMember(
+    @Req() req: Request,
     @Body(new ZodValidationPipe(MemberLoginRequestSchema)) dto: MemberLoginRequest,
     @Res({ passthrough: true }) res: Response
   ) {
+    const portal = resolvePortal(req);
     const result = await this.authService.loginMember(dto);
 
-    res.cookie("refresh_token", result.refreshToken, {
+    assertPortalRole(portal, "MEMBER");
+
+    const cookieName = getRefreshCookieName(portal);
+    res.cookie(cookieName, result.refreshToken, {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
       sameSite: "lax",
@@ -114,7 +177,9 @@ export class AuthController {
     @Body("refreshToken") bodyToken: string,
     @Res({ passthrough: true }) res: Response
   ) {
-    const refreshToken = (req.cookies && req.cookies.refresh_token) || bodyToken;
+    const portal = resolvePortal(req);
+    const cookieName = getRefreshCookieName(portal);
+    const refreshToken = (req.cookies && req.cookies[cookieName]) || bodyToken;
     if (!refreshToken) {
       throw new UnauthorizedException({
         statusCode: 401,
@@ -125,7 +190,14 @@ export class AuthController {
 
     const result = await this.authService.refreshTokens(refreshToken);
 
-    res.cookie("refresh_token", result.refreshToken, {
+    try {
+      assertPortalRole(portal, result.role);
+    } catch (err) {
+      res.clearCookie(cookieName, { path: "/" });
+      throw err;
+    }
+
+    res.cookie(cookieName, result.refreshToken, {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
       sameSite: "lax",
@@ -133,13 +205,17 @@ export class AuthController {
       maxAge: 7 * 24 * 3600 * 1000,
     });
 
-    return { accessToken: result.accessToken };
+    return { accessToken: result.accessToken, role: result.role };
   }
 
   @Public()
   @Post("logout")
   @ApiOperation({ summary: "Logout and revoke refresh token" })
-  async logout(@Res({ passthrough: true }) res: Response) {
+  async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    const portal = resolvePortal(req);
+    const cookieName = getRefreshCookieName(portal);
+    res.clearCookie(cookieName, { path: "/" });
+    // Also clean legacy shared cookie if present
     res.clearCookie("refresh_token", { path: "/" });
     return { success: true };
   }

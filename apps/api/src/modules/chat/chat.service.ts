@@ -4,8 +4,12 @@ import {
   ForbiddenException,
   BadRequestException,
 } from "@nestjs/common";
+import * as fs from "fs";
+import * as path from "path";
+import * as crypto from "crypto";
 import { PrismaService } from "../../prisma/prisma.service";
 import { NotificationsService } from "../notifications/notifications.service";
+import { RealtimeGateway } from "../realtime/realtime.gateway";
 import { ChatSenderType, NotificationRecipientType } from "@gym/db";
 import type {
   ChatConversationItem,
@@ -24,7 +28,8 @@ interface ChatUserContext {
 export class ChatService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly notificationsService: NotificationsService
+    private readonly notificationsService: NotificationsService,
+    private readonly realtimeGateway: RealtimeGateway
   ) {}
 
   /**
@@ -383,15 +388,24 @@ export class ChatService {
     // Mark incoming unread messages as read automatically when opening thread
     const incomingSenderType =
       user.role === "COACH" ? ChatSenderType.MEMBER : ChatSenderType.COACH;
-    await this.prisma.chatMessage.updateMany({
+    const readAt = new Date();
+    const markRes = await this.prisma.chatMessage.updateMany({
       where: {
         gymId: user.gymId,
         conversationId: conv.id,
         senderType: incomingSenderType,
         readAt: null,
       },
-      data: { readAt: new Date() },
+      data: { readAt },
     });
+
+    if (markRes.count > 0) {
+      this.realtimeGateway.emitChatRead(user.gymId, conv.coachId, conv.memberId, {
+        conversationId: conv.id,
+        readerRole: user.role === "COACH" ? "COACH" : "MEMBER",
+        readAt: readAt.toISOString(),
+      });
+    }
 
     const rows = await this.prisma.chatMessage.findMany({
       where: { gymId: user.gymId, conversationId: conv.id },
@@ -406,6 +420,8 @@ export class ChatService {
       senderType: m.senderType,
       senderId: m.senderId,
       body: m.body,
+      attachmentUrl: m.attachmentUrl || null,
+      attachmentType: (m.attachmentType as "IMAGE" | null) || null,
       readAt: m.readAt ? m.readAt.toISOString() : null,
       createdAt: m.createdAt.toISOString(),
     }));
@@ -423,17 +439,75 @@ export class ChatService {
     };
   }
 
+  async uploadImage(
+    user: ChatUserContext,
+    conversationId: string,
+    file?: { mimetype?: string; size?: number; buffer?: Buffer; originalname?: string }
+  ): Promise<{ url: string; type: "IMAGE" }> {
+    await this.getAuthorizedConversation(user, conversationId);
+
+    if (!file || !file.buffer) {
+      throw new BadRequestException("يرجى اختيار صورة للرفع");
+    }
+
+    const allowedMimes: Record<string, string> = {
+      "image/jpeg": "jpg",
+      "image/jpg": "jpg",
+      "image/png": "png",
+      "image/webp": "webp",
+      "image/gif": "gif",
+    };
+
+    const ext = file.mimetype ? allowedMimes[file.mimetype.toLowerCase()] : undefined;
+    if (!ext) {
+      throw new BadRequestException(
+        "نوع الملف غير مدعوم. الصيغ المسموحة: JPG, PNG, WEBP, GIF"
+      );
+    }
+
+    const maxBytes = 5 * 1024 * 1024; // 5MB
+    if ((file.size ?? file.buffer.length) > maxBytes) {
+      throw new BadRequestException("الحد الأقصى لحجم الصورة هو 5 ميجابايت");
+    }
+
+    const safeGymId = user.gymId.replace(/[^a-zA-Z0-9_-]/g, "");
+    const dir = path.join(process.cwd(), "uploads", "chat", safeGymId);
+    fs.mkdirSync(dir, { recursive: true });
+
+    const filename = `${Date.now()}-${crypto.randomBytes(6).toString("hex")}.${ext}`;
+    const fullPath = path.join(dir, filename);
+    fs.writeFileSync(fullPath, file.buffer);
+
+    return {
+      url: `/api/v1/uploads/chat/${safeGymId}/${filename}`,
+      type: "IMAGE",
+    };
+  }
+
   async sendMessage(
     user: ChatUserContext,
     conversationId: string,
     dto: SendChatMessageDto
   ): Promise<ChatMessageItem> {
     const conv = await this.getAuthorizedConversation(user, conversationId);
-    const body = dto.body.trim();
+    const body = (dto.body || "").trim();
+    const attachmentUrl = dto.attachmentUrl?.trim() || null;
+    const attachmentType = attachmentUrl ? dto.attachmentType || "IMAGE" : null;
+
+    if (!body && !attachmentUrl) {
+      throw new BadRequestException("يجب كتابة رسالة أو إرفاق صورة");
+    }
+
     const senderType =
       user.role === "COACH" ? ChatSenderType.COACH : ChatSenderType.MEMBER;
     const now = new Date();
-    const preview = body.length > 90 ? `${body.slice(0, 90)}...` : body;
+    const previewBase = attachmentUrl
+      ? body
+        ? `📷 ${body}`
+        : "📷 صورة"
+      : body;
+    const preview =
+      previewBase.length > 90 ? `${previewBase.slice(0, 90)}...` : previewBase;
 
     const msg = await this.prisma.$transaction(async (tx) => {
       const created = await tx.chatMessage.create({
@@ -443,6 +517,8 @@ export class ChatService {
           senderType,
           senderId: user.id,
           body,
+          attachmentUrl,
+          attachmentType,
           createdAt: now,
         },
       });
@@ -457,6 +533,35 @@ export class ChatService {
 
       return created;
     });
+
+    const item: ChatMessageItem = {
+      id: msg.id,
+      conversationId: msg.conversationId,
+      senderType: msg.senderType,
+      senderId: msg.senderId,
+      body: msg.body,
+      attachmentUrl: msg.attachmentUrl || null,
+      attachmentType: (msg.attachmentType as "IMAGE" | null) || null,
+      readAt: null,
+      createdAt: msg.createdAt.toISOString(),
+    };
+
+    const senderName =
+      senderType === ChatSenderType.COACH
+        ? `كابتن ${conv.coach.name}`
+        : conv.member.name;
+
+    // Push live over WebSocket to both coach and member immediately
+    this.realtimeGateway.emitChatMessage(
+      user.gymId,
+      conv.coachId,
+      conv.memberId,
+      {
+        conversationId: conv.id,
+        message: item,
+        senderName,
+      }
+    );
 
     // Notify the recipient cleanly
     if (senderType === ChatSenderType.COACH) {
@@ -485,15 +590,7 @@ export class ChatService {
         .catch(() => {});
     }
 
-    return {
-      id: msg.id,
-      conversationId: msg.conversationId,
-      senderType: msg.senderType,
-      senderId: msg.senderId,
-      body: msg.body,
-      readAt: null,
-      createdAt: msg.createdAt.toISOString(),
-    };
+    return item;
   }
 
   async markRead(user: ChatUserContext, conversationId: string) {
@@ -501,6 +598,7 @@ export class ChatService {
     const incomingSenderType =
       user.role === "COACH" ? ChatSenderType.MEMBER : ChatSenderType.COACH;
 
+    const readAt = new Date();
     const result = await this.prisma.chatMessage.updateMany({
       where: {
         gymId: user.gymId,
@@ -508,8 +606,16 @@ export class ChatService {
         senderType: incomingSenderType,
         readAt: null,
       },
-      data: { readAt: new Date() },
+      data: { readAt },
     });
+
+    if (result.count > 0) {
+      this.realtimeGateway.emitChatRead(user.gymId, conv.coachId, conv.memberId, {
+        conversationId: conv.id,
+        readerRole: user.role === "COACH" ? "COACH" : "MEMBER",
+        readAt: readAt.toISOString(),
+      });
+    }
 
     return { success: true, updated: result.count };
   }

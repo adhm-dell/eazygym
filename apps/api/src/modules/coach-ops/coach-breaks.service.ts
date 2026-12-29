@@ -24,12 +24,14 @@ import {
 } from "@gym/domain";
 import { NotificationRecipientType } from "@gym/db";
 import { NotificationsService } from "../notifications/notifications.service";
+import { RealtimeGateway } from "../realtime/realtime.gateway";
 
 @Injectable()
 export class CoachBreaksService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly notificationsService: NotificationsService
+    private readonly notificationsService: NotificationsService,
+    private readonly realtimeGateway: RealtimeGateway
   ) {}
 
   private async getGymSettings(gymId: string) {
@@ -161,6 +163,16 @@ export class CoachBreaksService {
       });
     }
 
+    this.realtimeGateway.emitCoachUpdate(gymId, dto.coachId, {
+      reason: "BREAK_REQUESTED",
+      scopes: ["dashboard", "breaks"],
+    });
+    this.realtimeGateway.emitStaffUpdate(gymId, {
+      reason: "BREAK_REQUESTED",
+      scopes: ["coach-ops", "breaks", "notifications"],
+      coachId: dto.coachId,
+    });
+
     return record;
   }
 
@@ -194,17 +206,44 @@ export class CoachBreaksService {
         },
       });
 
-      await tx.notification.create({
+      const appNotif = await tx.notification.create({
         data: {
           gymId,
           recipientType: "STAFF",
           recipientId: b.coachId,
           type: "BREAK_APPROVED",
-          title: "تمت الموافقة على الاستراحة",
+          title: "تمت الموافقة على الاستراحة ☕",
           body: "تمت الموافقة على طلب الاستراحة الخاص بك",
           dedupeKey: `break-app:${breakId}`,
         },
       });
+
+      setTimeout(() => {
+        this.realtimeGateway.emitNotification(
+          gymId,
+          NotificationRecipientType.STAFF,
+          b.coachId,
+          {
+            id: appNotif.id,
+            type: appNotif.type,
+            title: appNotif.title,
+            body: appNotif.body,
+            createdAt: appNotif.createdAt.toISOString(),
+            isRead: false,
+          }
+        );
+        this.realtimeGateway.emitCoachUpdate(gymId, b.coachId, {
+          reason: "BREAK_APPROVED",
+          scopes: ["dashboard", "breaks", "notifications"],
+          title: appNotif.title,
+          body: appNotif.body,
+        });
+        this.realtimeGateway.emitStaffUpdate(gymId, {
+          reason: "BREAK_APPROVED",
+          scopes: ["coach-ops", "breaks"],
+          coachId: b.coachId,
+        });
+      }, 150);
 
       return updated;
     });
@@ -227,7 +266,7 @@ export class CoachBreaksService {
       },
     });
 
-    await this.prisma.notification.create({
+    const rejNotif = await this.prisma.notification.create({
       data: {
         gymId,
         recipientType: "STAFF",
@@ -237,6 +276,31 @@ export class CoachBreaksService {
         body: `تم رفض الاستراحة للسبب التالي: ${dto.reason}`,
         dedupeKey: `break-rej:${breakId}`,
       },
+    });
+
+    this.realtimeGateway.emitNotification(
+      gymId,
+      NotificationRecipientType.STAFF,
+      b.coachId,
+      {
+        id: rejNotif.id,
+        type: rejNotif.type,
+        title: rejNotif.title,
+        body: rejNotif.body,
+        createdAt: rejNotif.createdAt.toISOString(),
+        isRead: false,
+      }
+    );
+    this.realtimeGateway.emitCoachUpdate(gymId, b.coachId, {
+      reason: "BREAK_REJECTED",
+      scopes: ["dashboard", "breaks", "notifications"],
+      title: rejNotif.title,
+      body: rejNotif.body,
+    });
+    this.realtimeGateway.emitStaffUpdate(gymId, {
+      reason: "BREAK_REJECTED",
+      scopes: ["coach-ops", "breaks"],
+      coachId: b.coachId,
     });
 
     return updated;
@@ -256,7 +320,7 @@ export class CoachBreaksService {
       throw new ForbiddenException("Cannot end another coach's break");
     }
 
-    return this.prisma.coachBreak.update({
+    const updated = await this.prisma.coachBreak.update({
       where: { id: breakId },
       data: {
         status: "COMPLETED",
@@ -264,19 +328,29 @@ export class CoachBreaksService {
         endedById: actor.id,
       },
     });
+
+    this.realtimeGateway.emitCoachUpdate(gymId, b.coachId, {
+      reason: "BREAK_ENDED",
+      scopes: ["dashboard", "breaks"],
+    });
+    this.realtimeGateway.emitStaffUpdate(gymId, {
+      reason: "BREAK_ENDED",
+      scopes: ["coach-ops", "breaks"],
+      coachId: b.coachId,
+    });
+
+    return updated;
   }
 
   async notifyReturn(gymId: string, dto: NotifyBreakReturnDto) {
-    return this.prisma.notification.create({
-      data: {
-        gymId,
-        recipientType: "STAFF",
-        recipientId: dto.coachId,
-        type: "BREAK_INTERRUPT",
-        title: "برجاء العودة للاستقبال",
-        body: "برجاء قطع الاستراحة والعودة إلى منطقة الاستقبال فوراً",
-        dedupeKey: `break-int:${dto.coachId}:${Date.now()}`,
-      },
+    return this.notificationsService.createNotification({
+      gymId,
+      recipientType: NotificationRecipientType.STAFF,
+      recipientId: dto.coachId,
+      type: "BREAK_INTERRUPT",
+      title: "برجاء العودة للاستقبال 🔔",
+      body: "برجاء قطع الاستراحة والعودة إلى منطقة الاستقبال فوراً",
+      dedupeKey: `break-int:${dto.coachId}:${Date.now()}`,
     });
   }
 

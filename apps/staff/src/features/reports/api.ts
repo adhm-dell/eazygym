@@ -23,6 +23,13 @@ export interface ComprehensiveReportResponse {
     expensesCount: number;
     paymentsCount: number;
   };
+  revenueByCategory?: Array<{
+    key: "GYM" | "PT" | "CLASS" | "AI_PLAN" | "PRODUCT" | "SERVICE" | "OTHER";
+    labelAr: string;
+    amount: number;
+    percent: number;
+    itemsCount: number;
+  }>;
   subscriptions: Array<{
     id: string;
     createdAt: string;

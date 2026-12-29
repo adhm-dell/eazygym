@@ -5,6 +5,8 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { PrismaService } from "../../prisma/prisma.service";
+import { NotificationRecipientType } from "@gym/db";
+import { RealtimeGateway } from "../realtime/realtime.gateway";
 import {
   UpdateFitnessProfileDto,
   CreateFitnessAssessmentDto,
@@ -23,7 +25,10 @@ import {
 
 @Injectable()
 export class FitnessProfilesService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly realtimeGateway: RealtimeGateway
+  ) {}
 
   private async getGymSettings(gymId: string, client: any = this.prisma) {
     const gym = await client.gym.findUnique({
@@ -202,7 +207,7 @@ export class FitnessProfilesService {
           ? "لا يوجد أي مدرب على الوردية حالياً"
           : "جميع المدربين على الوردية اعتذروا عن تدريب هذا العضو";
 
-      await client.notification.create({
+      const noCoachNotif = await client.notification.create({
         data: {
           gymId,
           recipientType: "ADMIN_BROADCAST",
@@ -213,6 +218,28 @@ export class FitnessProfilesService {
           dedupeKey: `no-coach:${profileId}:${now.getTime()}`,
         },
       });
+
+      setTimeout(() => {
+        this.realtimeGateway.emitNotification(
+          gymId,
+          NotificationRecipientType.ADMIN_BROADCAST,
+          gymId,
+          {
+            id: noCoachNotif.id,
+            type: noCoachNotif.type,
+            title: noCoachNotif.title,
+            body: noCoachNotif.body,
+            createdAt: noCoachNotif.createdAt.toISOString(),
+            isRead: false,
+          }
+        );
+        this.realtimeGateway.emitStaffUpdate(gymId, {
+          reason: "NO_COACH_AVAILABLE",
+          scopes: ["coach-ops", "notifications"],
+          title: noCoachNotif.title,
+          body: noCoachNotif.body,
+        });
+      }, 180);
 
       return {
         profileId,
@@ -259,17 +286,46 @@ export class FitnessProfilesService {
       ? `تم ترشيح العضو الجديد ${memberName} لك (${planName}). يرجى مراجعة الطلب وقبوله أو الاعتذار.`
       : `تم ترشيح العضو الجديد ${memberName} لك في جدول التدريب والمتابعة.`;
 
-    await client.notification.create({
+    const rotNotif = await client.notification.create({
       data: {
         gymId,
         recipientType: "STAFF",
         recipientId: assignedCoachId,
         type: "NEW_MEMBER_ASSIGNMENT",
-        title: "ترشيح عضو جديد",
+        title: "ترشيح عضو جديد (روتيشن) 🔔",
         body: notifBody,
         dedupeKey: `assign:${assignment.id}`,
       },
     });
+
+    setTimeout(() => {
+      this.realtimeGateway.emitNotification(
+        gymId,
+        NotificationRecipientType.STAFF,
+        assignedCoachId,
+        {
+          id: rotNotif.id,
+          type: rotNotif.type,
+          title: rotNotif.title,
+          body: rotNotif.body,
+          createdAt: rotNotif.createdAt.toISOString(),
+          isRead: false,
+        }
+      );
+      this.realtimeGateway.emitCoachUpdate(gymId, assignedCoachId, {
+        reason: "FITNESS_ROTATION_ASSIGNED",
+        scopes: ["dashboard", "assignments", "notifications"],
+        memberId: profile.memberId,
+        title: rotNotif.title,
+        body: rotNotif.body,
+      });
+      this.realtimeGateway.emitStaffUpdate(gymId, {
+        reason: "FITNESS_ROTATION_ASSIGNED",
+        scopes: ["coach-ops"],
+        coachId: assignedCoachId,
+        memberId: profile.memberId,
+      });
+    }, 180);
 
     return {
       profileId,
@@ -419,7 +475,7 @@ export class FitnessProfilesService {
         });
       }
 
-      await tx.notification.create({
+      const acceptNotif = await tx.notification.create({
         data: {
           gymId,
           recipientType: "ADMIN_BROADCAST",
@@ -430,6 +486,37 @@ export class FitnessProfilesService {
           dedupeKey: `fit-accept:${assignmentId}`,
         },
       });
+
+      setTimeout(() => {
+        this.realtimeGateway.emitNotification(
+          gymId,
+          NotificationRecipientType.ADMIN_BROADCAST,
+          gymId,
+          {
+            id: acceptNotif.id,
+            type: acceptNotif.type,
+            title: acceptNotif.title,
+            body: acceptNotif.body,
+            createdAt: acceptNotif.createdAt.toISOString(),
+            isRead: false,
+          }
+        );
+        this.realtimeGateway.emitCoachUpdate(gymId, coachId, {
+          reason: "ASSIGNMENT_ACCEPTED",
+          scopes: ["dashboard", "assignments", "trainees"],
+          memberId: assignment.profile.memberId,
+        });
+        this.realtimeGateway.emitMemberUpdate(gymId, assignment.profile.memberId, {
+          reason: "COACH_ACCEPTED",
+          scopes: ["dashboard", "program"],
+        });
+        this.realtimeGateway.emitStaffUpdate(gymId, {
+          reason: "ASSIGNMENT_ACCEPTED",
+          scopes: ["coach-ops", "notifications"],
+          coachId,
+          memberId: assignment.profile.memberId,
+        });
+      }, 150);
 
       return updated;
     });
@@ -462,7 +549,7 @@ export class FitnessProfilesService {
       },
     });
 
-    await this.prisma.notification.create({
+    const rejNotif = await this.prisma.notification.create({
       data: {
         gymId,
         recipientType: "ADMIN_BROADCAST",
@@ -472,6 +559,29 @@ export class FitnessProfilesService {
         body: `اعتذر المدرب عن تكليف العضو لسبب: ${dto.reason}`,
         dedupeKey: `fit-rej:${assignmentId}`,
       },
+    });
+
+    this.realtimeGateway.emitNotification(
+      gymId,
+      NotificationRecipientType.ADMIN_BROADCAST,
+      gymId,
+      {
+        id: rejNotif.id,
+        type: rejNotif.type,
+        title: rejNotif.title,
+        body: rejNotif.body,
+        createdAt: rejNotif.createdAt.toISOString(),
+        isRead: false,
+      }
+    );
+    this.realtimeGateway.emitCoachUpdate(gymId, coachId, {
+      reason: "ASSIGNMENT_REJECTED",
+      scopes: ["dashboard", "assignments"],
+    });
+    this.realtimeGateway.emitStaffUpdate(gymId, {
+      reason: "ASSIGNMENT_REJECTED",
+      scopes: ["coach-ops", "notifications"],
+      coachId,
     });
 
     // Re-trigger rotation automatically
@@ -515,17 +625,46 @@ export class FitnessProfilesService {
 
       // Send notification to the assigned coach
       const memberName = profile.member?.name || "عضو جديد";
-      await tx.notification.create({
+      const manualNotif = await tx.notification.create({
         data: {
           gymId,
           recipientType: "STAFF",
           recipientId: dto.coachId,
           type: "NEW_MEMBER_ASSIGNMENT",
-          title: "ترشيح عضو جديد (يدوي)",
+          title: "ترشيح عضو جديد (يدوي) 🔔",
           body: `تم تكليف العضو الجديد ${memberName} إليك يدوياً بواسطة الاستقبال. يرجى مراجعة الطلب وقبوله.`,
           dedupeKey: `fit-manual-assign:${assignment.id}`,
         },
       });
+
+      setTimeout(() => {
+        this.realtimeGateway.emitNotification(
+          gymId,
+          NotificationRecipientType.STAFF,
+          dto.coachId,
+          {
+            id: manualNotif.id,
+            type: manualNotif.type,
+            title: manualNotif.title,
+            body: manualNotif.body,
+            createdAt: manualNotif.createdAt.toISOString(),
+            isRead: false,
+          }
+        );
+        this.realtimeGateway.emitCoachUpdate(gymId, dto.coachId, {
+          reason: "FITNESS_MANUAL_ASSIGNED",
+          scopes: ["dashboard", "assignments", "notifications"],
+          memberId: profile.memberId,
+          title: manualNotif.title,
+          body: manualNotif.body,
+        });
+        this.realtimeGateway.emitStaffUpdate(gymId, {
+          reason: "FITNESS_MANUAL_ASSIGNED",
+          scopes: ["coach-ops"],
+          coachId: dto.coachId,
+          memberId: profile.memberId,
+        });
+      }, 150);
 
       // NOTE: Manual assignment is based on member/staff choice and does NOT count as a turn in rotation.
       // Therefore, the coach's position in coachRotationQueue is NOT moved to the back!

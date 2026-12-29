@@ -2,16 +2,16 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
 export function middleware(request: NextRequest) {
-  const refreshToken = request.cookies.get("refresh_token")?.value;
+  const memberRefreshToken = request.cookies.get("member_refresh_token")?.value;
   const isLoginRoute = request.nextUrl.pathname.startsWith("/login");
 
-  // If not logged in and not on login page, redirect to /login
-  if (!refreshToken && !isLoginRoute) {
+  // Strictly require member-scoped session cookie (prevents Staff/Coach cookies from opening Member Portal)
+  if (!memberRefreshToken && !isLoginRoute) {
     return NextResponse.redirect(new URL("/login", request.url));
   }
 
-  // If already logged in and visiting login page, redirect to /
-  if (refreshToken && isLoginRoute) {
+  // If already logged in as member and visiting login page, redirect to /
+  if (memberRefreshToken && isLoginRoute) {
     return NextResponse.redirect(new URL("/", request.url));
   }
 
