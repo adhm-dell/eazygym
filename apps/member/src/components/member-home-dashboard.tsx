@@ -2,7 +2,7 @@
 
 import React from "react";
 import {
-  QrCode,
+  ScanBarcode,
   Calendar,
   Wallet,
   Dumbbell,
@@ -22,9 +22,11 @@ import {
   Flame,
   ArrowUpLeft,
   Clock,
+  Star,
 } from "lucide-react";
-import type { MemberDashboardSummary } from "@gym/contracts";
+import type { MemberDashboardSummary, PendingReviewPrompt } from "@gym/contracts";
 import { formatMoney } from "../lib/money";
+import { Code128Barcode } from "./code128-barcode";
 
 export type MemberTab =
   | "home"
@@ -55,6 +57,8 @@ interface MemberHomeDashboardProps {
   }) => void;
   onNavigateTab: (tab: MemberTab) => void;
   getStatusBadge: (status: string, isUpcoming?: boolean) => React.ReactNode;
+  pendingReviews?: PendingReviewPrompt[];
+  onOpenReviewModal?: () => void;
 }
 
 export function MemberHomeDashboard({
@@ -73,6 +77,8 @@ export function MemberHomeDashboard({
   onOpenKashierCheckout,
   onNavigateTab,
   getStatusBadge,
+  pendingReviews = [],
+  onOpenReviewModal,
 }: MemberHomeDashboardProps) {
   const workoutPlan = trainingOverview?.workoutPlan || null;
   const nutritionPlan = trainingOverview?.nutritionPlan || null;
@@ -127,9 +133,90 @@ export function MemberHomeDashboard({
         <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-amber-800 text-xs flex items-center gap-2 font-bold">
           <WifiOff className="h-4 w-4 shrink-0 text-amber-600" />
           <span>
-            أنت تتصفح في وضع عدم الاتصال. رمز الـ QR وبيانات عضويتك جاهزة للمسح
+            أنت تتصفح في وضع عدم الاتصال. باركود الدخول وبيانات عضويتك جاهزة للمسح
             في الاستقبال.
           </span>
+        </div>
+      )}
+
+      {/* 1.5 Smart Access 1D Barcode Pass Card — Always at the Top of Home */}
+      <section className="bg-white border-2 border-[#14181F] rounded-3xl p-4 sm:p-5 shadow-sm relative overflow-hidden">
+        <div className="flex items-center justify-between gap-2 mb-3">
+          <span className="text-xs font-black text-[#14181F] flex items-center gap-1.5">
+            <ScanBarcode className="h-4 w-4" />
+            <span>بطاقة الدخول الذكية</span>
+          </span>
+          <div className="flex items-center gap-1.5">
+            {primarySub && getStatusBadge(primarySub.status)}
+            <span className="text-[10px] font-bold text-emerald-700 bg-[#E3F5EA] px-2 py-0.5 rounded-full flex items-center gap-1">
+              <CheckCircle2 className="h-3 w-3" />
+              <span>يعمل Offline</span>
+            </span>
+          </div>
+        </div>
+
+        <div className="flex flex-col items-center gap-3">
+          {/* Pure white high-contrast barcode container optimized for 1D laser & 2D barcode scanners */}
+          <div
+            dir="ltr"
+            className="w-full max-w-[360px] bg-white border border-[#E1E5DF] rounded-2xl px-3 py-4 shadow-xs"
+          >
+            <Code128Barcode value={String(member?.code || "")} height={88} />
+          </div>
+
+          <div className="text-center space-y-1">
+            <span className="text-[11px] text-[#5B6470] font-semibold block">
+              كود العضو (للمسح على جهاز الاستقبال)
+            </span>
+            <b
+              dir="ltr"
+              className="inline-block text-3xl sm:text-4xl font-mono font-black text-[#14181F] tracking-widest tabular-nums"
+            >
+              {member?.code || "—"}
+            </b>
+            {member?.name && (
+              <p className="text-xs font-bold text-[#14181F]">
+                {member.name}
+                {primarySub?.plan?.name ? (
+                  <span className="text-[#5B6470] font-medium">
+                    {" "}
+                    · {primarySub.plan.name}
+                  </span>
+                ) : null}
+              </p>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* 1.8 Pending 7-Day Review Prompt Banner */}
+      {pendingReviews.length > 0 && onOpenReviewModal && (
+        <div className="p-4 rounded-2xl bg-[#14181F] text-white border border-[#14181F] flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-[#C6F24E] text-[#14181F] flex items-center justify-center shrink-0">
+              <Star className="h-5 w-5 fill-[#14181F]" />
+            </div>
+            <div>
+              <b className="text-sm font-black block">
+                {pendingReviews.some((p) => p.targetType === "COACH") &&
+                pendingReviews.some((p) => p.targetType === "GYM")
+                  ? "مرّ أسبوع على اشتراكك! شاركنا تقييمك للكابتن وللجيم ⭐"
+                  : pendingReviews[0]?.targetType === "COACH"
+                  ? `مرّ أسبوع على تدريبك مع كابتن ${pendingReviews[0]?.coachName || ""} — قيّم تجربتك ⭐`
+                  : "مرّ أسبوع على اشتراكك! شاركنا رأيك في تجربتك بالجيم ⭐"}
+              </b>
+              <span className="text-[11px] text-[#C9CFD6] block mt-0.5">
+                تقييمك بياخد أقل من دقيقة وبيساعدنا نطور مستوى التدريب والخدمة.
+              </span>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenReviewModal}
+            className="px-4 py-2 rounded-xl bg-[#C6F24E] hover:bg-[#b8e442] text-[#14181F] font-black text-xs shrink-0 cursor-pointer"
+          >
+            قيّم الآن
+          </button>
         </div>
       )}
 
@@ -698,52 +785,6 @@ export function MemberHomeDashboard({
 
         {/* Secondary Column (5 cols on lg) */}
         <div className="lg:col-span-5 space-y-4">
-          {/* Smart Access QR Pass Card */}
-          <section className="bg-white border-2 border-[#14181F] rounded-3xl p-5 flex flex-col items-center text-center shadow-sm relative overflow-hidden">
-            <div className="w-full flex items-center justify-between mb-2">
-              <span className="text-xs font-black text-[#14181F] flex items-center gap-1.5">
-                <QrCode className="h-4 w-4" />
-                <span>بطاقة الدخول الذكية</span>
-              </span>
-              <span className="text-[10px] font-bold text-emerald-700 bg-[#E3F5EA] px-2 py-0.5 rounded-full flex items-center gap-1">
-                <CheckCircle2 className="h-3 w-3" />
-                <span>يعمل Offline</span>
-              </span>
-            </div>
-
-            <div className="p-3 bg-white border border-[#E1E5DF] rounded-2xl shadow-inner my-1">
-              <svg
-                width="148"
-                height="148"
-                viewBox="0 0 21 21"
-                role="img"
-                aria-label={`رمز QR لدخول العضو ${member?.code || "—"}`}
-                className="shrink-0"
-              >
-                <rect width="21" height="21" fill="#fff" />
-                <g fill="#14181F">
-                  <path d="M0 0h7v7H0zM14 0h7v7h-7zM0 14h7v7H0z" />
-                  <path d="M9 1h2v2H9zM9 5h3v2H9zM1 9h2v2H1zM5 9h3v3H5zM10 9h2v2h-2zM14 10h3v2h-3zM18 9h2v3h-2zM9 14h3v2H9zM14 14h2v3h-2zM17 17h3v3h-3zM10 18h3v2h-3z" />
-                </g>
-                <g fill="#fff">
-                  <path d="M1 1h5v5H1zM15 1h5v5h-5zM1 15h5v5H1z" />
-                </g>
-                <g fill="#14181F">
-                  <path d="M2 2h3v3H2zM16 2h3v3h-3zM2 16h3v3H2z" />
-                </g>
-              </svg>
-            </div>
-
-            <div className="mt-2">
-              <span className="text-[10px] text-[#5B6470] font-semibold block">
-                كود العضو (للمسح على جهاز الاستقبال)
-              </span>
-              <b className="text-3xl font-mono font-black text-[#14181F] tracking-wider tabular-nums">
-                {member?.code || "—"}
-              </b>
-            </div>
-          </section>
-
           {/* Queued Early Renewals */}
           {upcomingSubs.length > 0 && (
             <section className="bg-indigo-50/80 border border-indigo-200 rounded-2xl p-3.5 space-y-2">

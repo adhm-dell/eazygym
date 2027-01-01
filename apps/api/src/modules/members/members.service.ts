@@ -101,34 +101,32 @@ export class MembersService {
       }
     }
 
-    if (andFilters.length > 0) {
-      where.AND = [...(where.AND || []), ...andFilters];
-    }
-
     if (params.coachId) {
-      where.subscriptions = {
-        some: {
-          assignments: {
-            some: { coachId: params.coachId, toDate: null },
+      andFilters.push({
+        subscriptions: {
+          some: {
+            assignments: {
+              some: { coachId: params.coachId, toDate: null },
+            },
           },
         },
-      };
+      });
     }
 
     if (params.planKind) {
-      where.subscriptions = {
-        some: {
-          plan: { kind: params.planKind as any },
-          status: { in: ["ACTIVE", "PENDING_PAYMENT", "FROZEN"] },
+      andFilters.push({
+        subscriptions: {
+          some: {
+            plan: { kind: params.planKind as any },
+            status: { in: ["ACTIVE", "PENDING_PAYMENT", "FROZEN"] },
+          },
         },
-      };
+      });
     }
 
     // Filter members whose subscriptions have ended and who have not renewed
     if (params.expiredUnrenewed || params.status === "EXPIRED") {
-      where.AND = [
-        ...(where.AND || []),
-        // Had at least one subscription that expired or ended
+      andFilters.push(
         {
           subscriptions: {
             some: {
@@ -139,7 +137,6 @@ export class MembersService {
             },
           },
         },
-        // Has NO active, pending, or frozen subscription extending into now or future
         {
           subscriptions: {
             none: {
@@ -147,8 +144,67 @@ export class MembersService {
               status: { in: ["ACTIVE", "FROZEN", "PENDING_PAYMENT"] },
             },
           },
+        }
+      );
+    }
+
+    // Push status / overdue / expiringInDays filters to SQL BEFORE skip/take so pagination works accurately for 7,000+ members
+    if (params.status === "BLOCKED") {
+      where.isBlocked = true;
+    } else if (params.status === "ACTIVE") {
+      where.isBlocked = false;
+      andFilters.push({
+        subscriptions: {
+          some: {
+            status: "ACTIVE",
+            endDate: { gte: now },
+            freezes: { none: { endedAt: null } },
+          },
         },
-      ];
+      });
+    } else if (params.status === "FROZEN") {
+      andFilters.push({
+        subscriptions: {
+          some: {
+            OR: [
+              { status: "FROZEN" },
+              { freezes: { some: { endedAt: null } } },
+            ],
+          },
+        },
+      });
+    } else if (params.status === "PAYMENT_OVERDUE") {
+      andFilters.push({
+        OR: [
+          { subscriptions: { some: { status: "SUSPENDED_UNPAID" } } },
+          { invoices: { some: { status: "OPEN", voidedAt: null } } },
+        ],
+      });
+    }
+
+    if (params.overdue) {
+      andFilters.push({
+        OR: [
+          { subscriptions: { some: { status: "SUSPENDED_UNPAID" } } },
+          { invoices: { some: { status: "OPEN", voidedAt: null } } },
+        ],
+      });
+    }
+
+    if (params.expiringInDays !== undefined && params.expiringInDays > 0) {
+      const cutoff = new Date(now.getTime() + params.expiringInDays * 86400000);
+      andFilters.push({
+        subscriptions: {
+          some: {
+            status: "ACTIVE",
+            endDate: { gte: now, lte: cutoff },
+          },
+        },
+      });
+    }
+
+    if (andFilters.length > 0) {
+      where.AND = andFilters;
     }
 
     // Fast compact mode for paginated autocomplete dropdowns (POS & Check-in Scan):
@@ -333,6 +389,18 @@ export class MembersService {
       endedSubs.sort((a, b) => b.endDate.getTime() - a.endDate.getTime());
       const lastEndedSub = endedSubs[0];
 
+      // Calculate total remaining debt across this member's subscriptions
+      let totalRemainingDebt = 0;
+      for (const s of memberSubs) {
+        if (s.status === "CANCELLED") continue;
+        const subTotal = decimalToPiasters(s.price);
+        const subCollected = (s.invoiceItem?.allocations || []).reduce(
+          (sum: number, alloc) => sum + decimalToPiasters(alloc.amount),
+          0
+        );
+        totalRemainingDebt += Math.max(0, subTotal - subCollected);
+      }
+
       const photoMeta = extractMemberPhoto(member.notes);
 
       return {
@@ -350,6 +418,7 @@ export class MembersService {
         blockedReason: member.blockedReason,
         status: decision.reason,
         isExpiredUnrenewed,
+        totalRemainingDebt,
         activePlanName: activeSub?.plan?.name || null,
         activePlanKind: activeSub?.plan?.kind || null,
         lastPlanName: lastEndedSub?.plan?.name || null,
@@ -366,40 +435,93 @@ export class MembersService {
       };
     });
 
-    let filteredItems = items;
-    if (params.status) {
-      if (params.status === "EXPIRED") {
-        filteredItems = filteredItems.filter(
-          (i) => i.isExpiredUnrenewed || i.status === "EXPIRED" || i.status === "PT_EXPIRED"
-        );
-      } else {
-        filteredItems = filteredItems.filter((i) => i.status === params.status);
-      }
-    }
-    if (params.expiredUnrenewed) {
-      filteredItems = filteredItems.filter(
-        (i) => i.isExpiredUnrenewed || i.status === "EXPIRED" || i.status === "PT_EXPIRED"
-      );
-    }
-    if (params.overdue) {
-      filteredItems = filteredItems.filter((i) => i.status === "PAYMENT_OVERDUE");
-    }
-    if (params.expiringInDays !== undefined && params.expiringInDays > 0) {
-      filteredItems = filteredItems.filter(
-        (i) =>
-          i.daysLeft !== null &&
-          i.daysLeft !== undefined &&
-          i.daysLeft >= 0 &&
-          i.daysLeft <= params.expiringInDays!
-      );
-    }
-
     return {
-      items: filteredItems,
+      items,
       total,
       page,
       limit,
     };
+  }
+
+  async getStats(gymId: string, userRole?: string, userId?: string) {
+    const now = new Date();
+    const baseWhere: any = { gymId };
+
+    if (userRole === "COACH" && userId) {
+      baseWhere.OR = [
+        { coachTrainees: { some: { coachId: userId } } },
+        { subscriptions: { some: { assignments: { some: { coachId: userId, toDate: null } } } } },
+      ];
+    }
+
+    const [total, active, frozen, expired, overdue, blocked] = await Promise.all([
+      this.prisma.member.count({ where: baseWhere }),
+      this.prisma.member.count({
+        where: {
+          ...baseWhere,
+          isBlocked: false,
+          subscriptions: {
+            some: {
+              status: "ACTIVE",
+              endDate: { gte: now },
+              freezes: { none: { endedAt: null } },
+            },
+          },
+        },
+      }),
+      this.prisma.member.count({
+        where: {
+          ...baseWhere,
+          subscriptions: {
+            some: {
+              OR: [
+                { status: "FROZEN" },
+                { freezes: { some: { endedAt: null } } },
+              ],
+            },
+          },
+        },
+      }),
+      this.prisma.member.count({
+        where: {
+          ...baseWhere,
+          AND: [
+            {
+              subscriptions: {
+                some: {
+                  OR: [{ endDate: { lt: now } }, { status: "EXPIRED" }],
+                },
+              },
+            },
+            {
+              subscriptions: {
+                none: {
+                  endDate: { gte: now },
+                  status: { in: ["ACTIVE", "FROZEN", "PENDING_PAYMENT"] },
+                },
+              },
+            },
+          ],
+        },
+      }),
+      this.prisma.member.count({
+        where: {
+          ...baseWhere,
+          OR: [
+            { subscriptions: { some: { status: "SUSPENDED_UNPAID" } } },
+            { invoices: { some: { status: "OPEN", voidedAt: null } } },
+          ],
+        },
+      }),
+      this.prisma.member.count({
+        where: {
+          ...baseWhere,
+          isBlocked: true,
+        },
+      }),
+    ]);
+
+    return { total, active, expired, overdue, frozen, blocked };
   }
 
   async getById(gymId: string, memberId: string, requester: { id: string; role: string }) {
@@ -522,6 +644,7 @@ export class MembersService {
     // Calculate total remaining balance
     let remainingBalance = 0;
     for (const sub of member.subscriptions) {
+      if (sub.status === "CANCELLED") continue;
       const total = decimalToPiasters(sub.price);
       const collected = (sub.invoiceItem?.allocations || []).reduce(
         (sum: number, alloc) => sum + decimalToPiasters(alloc.amount),
@@ -562,6 +685,9 @@ export class MembersService {
         totalSessions: s.totalSessions,
         activeCoach:
           s.assignments.find((ca) => ca.toDate === null)?.coach ||
+          [...s.assignments].sort(
+            (a, b) => new Date(b.fromDate).getTime() - new Date(a.fromDate).getTime()
+          )[0]?.coach ||
           (s as any).classSlots?.[0]?.classSchedule?.coach ||
           null,
         classSlots: ((s as any).classSlots || []).map((cs: any) => ({

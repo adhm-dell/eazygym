@@ -84,11 +84,10 @@ export class ReportsService {
    * Overdue subscription balances
    */
   async getOverdueBalances(gymId: string) {
-    const now = new Date();
     const overdueSubs = await this.prisma.subscription.findMany({
       where: {
         gymId,
-        status: { in: ["ACTIVE", "SUSPENDED_UNPAID", "PENDING_PAYMENT"] },
+        status: { not: "CANCELLED" },
       },
       include: {
         member: { select: { id: true, name: true, phone: true, code: true } },
@@ -96,6 +95,12 @@ export class ReportsService {
         invoiceItem: {
           include: {
             allocations: true,
+            invoice: {
+              include: {
+                payments: true,
+                items: true,
+              },
+            },
           },
         },
       },
@@ -104,12 +109,29 @@ export class ReportsService {
     const overdueList: any[] = [];
 
     for (const sub of overdueSubs) {
-      if (!sub.invoiceItem) continue;
-      const total = decimalToPiasters(sub.invoiceItem.total);
-      const collected = sub.invoiceItem.allocations.reduce(
+      if (sub.invoiceItem?.invoice?.status === "VOID") continue;
+      const total = sub.invoiceItem
+        ? decimalToPiasters(sub.invoiceItem.total)
+        : decimalToPiasters(sub.price);
+      let collected = (sub.invoiceItem?.allocations || []).reduce(
         (sum, a) => sum + decimalToPiasters(a.amount),
         0
       );
+      if (collected === 0 && sub.invoiceItem?.invoice?.payments?.length) {
+        const invPayments = sub.invoiceItem.invoice.payments.reduce(
+          (sum, p) => sum + decimalToPiasters(p.amount),
+          0
+        );
+        const invItems = sub.invoiceItem.invoice.items || [];
+        if (invItems.length <= 1) {
+          collected = Math.min(total, invPayments);
+        } else {
+          const invTotal = sub.invoiceItem.invoice.total
+            ? decimalToPiasters(sub.invoiceItem.invoice.total)
+            : 1;
+          collected = Math.min(total, Math.round((total / invTotal) * invPayments));
+        }
+      }
       const remaining = Math.max(0, total - collected);
 
       if (remaining > 0) {

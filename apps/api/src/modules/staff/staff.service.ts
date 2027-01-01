@@ -9,7 +9,7 @@ import { PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { AuthService } from "../auth/auth.service";
 import { piastersToDecimal, decimalToPiasters } from "@gym/db";
-import type { CreateStaffDto, UpdateStaffDto } from "@gym/contracts";
+import type { CreateStaffDto, UpdateStaffDto, BulkUpdateStaffDto } from "@gym/contracts";
 
 @Injectable()
 export class StaffService {
@@ -213,6 +213,91 @@ export class StaffService {
       baseSalary: decimalToPiasters(updated.baseSalary),
       isActive: updated.isActive,
       updatedAt: new Date(),
+    };
+  }
+
+  async bulkUpdate(gymId: string, actorId: string, dto: BulkUpdateStaffDto) {
+    const uniqueIds = Array.from(new Set(dto.ids));
+    if (uniqueIds.length === 0) {
+      throw new BadRequestException({
+        statusCode: 400,
+        code: "EMPTY_SELECTION",
+        message: "يجب تحديد موظف واحد على الأقل",
+      });
+    }
+
+    const targets = await this.prisma.staff.findMany({
+      where: { gymId, id: { in: uniqueIds } },
+      select: { id: true, name: true, role: true, isActive: true },
+    });
+
+    if (targets.length === 0) {
+      throw new NotFoundException({
+        statusCode: 404,
+        code: "NOT_FOUND",
+        message: "لم يتم العثور على الموظفين المحددين في هذا النادي",
+      });
+    }
+
+    // Last-admin protection: never allow deactivating or demoting ALL active GYM_ADMIN accounts
+    const affectedActiveAdmins = targets.filter(
+      (s) =>
+        s.role === "GYM_ADMIN" &&
+        s.isActive &&
+        (dto.isActive === false || (dto.role !== undefined && dto.role !== "GYM_ADMIN"))
+    );
+
+    if (affectedActiveAdmins.length > 0) {
+      const affectedAdminIds = affectedActiveAdmins.map((a) => a.id);
+      const remainingActiveAdmins = await this.prisma.staff.count({
+        where: {
+          gymId,
+          role: "GYM_ADMIN",
+          isActive: true,
+          id: { notIn: affectedAdminIds },
+        },
+      });
+
+      if (remainingActiveAdmins === 0) {
+        throw new UnprocessableEntityException({
+          statusCode: 422,
+          code: "LAST_ADMIN",
+          message: "لا يمكن تعطيل أو تغيير صلاحية آخر مدير فرع نشط في النادي",
+        });
+      }
+    }
+
+    const data: Record<string, any> = {};
+    if (dto.isActive !== undefined) data.isActive = dto.isActive;
+    if (dto.role !== undefined) data.role = dto.role;
+    if (dto.baseSalary !== undefined) data.baseSalary = piastersToDecimal(dto.baseSalary);
+
+    const targetIds = targets.map((t) => t.id);
+    const result = await this.prisma.staff.updateMany({
+      where: { gymId, id: { in: targetIds } },
+      data,
+    });
+
+    await this.auditService.log({
+      gymId,
+      actorId,
+      action: "STAFF_BULK_UPDATE",
+      entityType: "Staff",
+      entityId: gymId,
+      after: {
+        updatedCount: result.count,
+        ids: targetIds,
+        changes: {
+          ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
+          ...(dto.role !== undefined ? { role: dto.role } : {}),
+          ...(dto.baseSalary !== undefined ? { baseSalary: dto.baseSalary } : {}),
+        },
+      },
+    });
+
+    return {
+      updatedCount: result.count,
+      ids: targetIds,
     };
   }
 }

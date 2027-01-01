@@ -31,6 +31,8 @@ export function RotationQueueBoard() {
   // Manual assign modal state
   const [selectedAssignment, setSelectedAssignment] = useState<RotationAssignmentItem | null>(null);
   const [selectedCoachId, setSelectedCoachId] = useState("");
+  const [manualCountInRotation, setManualCountInRotation] = useState(true);
+  const [manualOverrideReason, setManualOverrideReason] = useState("");
   const [isAssigning, setIsAssigning] = useState(false);
 
   const loadData = async () => {
@@ -76,14 +78,22 @@ export function RotationQueueBoard() {
     try {
       await coachOpsApi.assignManually(selectedAssignment.profileId, {
         coachId: selectedCoachId,
+        countInRotation: manualCountInRotation,
+        overrideReason: manualOverrideReason.trim() || null,
       });
       toast({
-        title: "تم تعيين المدرب يدوياً بنجاح",
-        description: "تم استبدال الترشيح التلقائي ومنح حصص التوجيه المجانية للعضو فوراً",
+        title: manualCountInRotation
+          ? "تم تعيين المدرب يدوياً (مع احتساب دور روتيشن 🎯)"
+          : "تم تعيين المدرب يدوياً (خارج الروتيشن)",
+        description: manualCountInRotation
+          ? "تم استبدال الترشيح السابق ونقل الكابتن المختار لآخر طابور الفيتنس بروفايل وتسجيل ذلك في Audit Log"
+          : "تم التعيين خارج حسبة الروتيشن دون تغيير ترتيب الطابور",
         variant: "success",
       });
       setSelectedAssignment(null);
       setSelectedCoachId("");
+      setManualCountInRotation(true);
+      setManualOverrideReason("");
       loadData();
     } catch (err: any) {
       toast({ title: "خطأ في التعيين", description: err.message, variant: "error" });
@@ -357,8 +367,20 @@ export function RotationQueueBoard() {
                               ? "مستبدل"
                               : "في الانتظار"}
                           </span>
-                          <span className="px-1.5 py-0.5 rounded text-[9px] bg-slate-100 text-slate-700">
-                            {a.source === "ROTATION" ? "تلقائي" : "يدوي"}
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                              a.source === "ROTATION"
+                                ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                                : a.countsForRotation
+                                ? "bg-amber-50 text-amber-900 border border-amber-300"
+                                : "bg-slate-100 text-slate-700"
+                            }`}
+                          >
+                            {a.source === "ROTATION"
+                              ? "دور تلقائي 🎯"
+                              : a.countsForRotation
+                              ? "روتيشن يدوي (Override 🎯)"
+                              : "خارج الروتيشن"}
                           </span>
                         </div>
                         {a.rejectionReason && (
@@ -383,6 +405,8 @@ export function RotationQueueBoard() {
                             onClick={() => {
                               setSelectedAssignment(a);
                               setSelectedCoachId(a.coachId);
+                              setManualCountInRotation(true);
+                              setManualOverrideReason("");
                             }}
                             className="text-xs h-7 font-bold border-[#14181F] text-[#14181F] hover:bg-[#14181F] hover:text-[#C6F24E]"
                           >
@@ -431,6 +455,36 @@ export function RotationQueueBoard() {
                 </p>
 
                 <div>
+                  <label className="text-xs font-bold text-[#14181F] block mb-1.5">
+                    هل يُحسب هذا التعيين كدور في الروتيشن؟
+                  </label>
+                  <div className="grid grid-cols-2 gap-2 p-1 bg-[#F2F4F1] rounded-xl">
+                    <button
+                      type="button"
+                      onClick={() => setManualCountInRotation(true)}
+                      className={`py-2 px-2.5 rounded-lg text-[11px] font-black cursor-pointer transition-all ${
+                        manualCountInRotation
+                          ? "bg-[#14181F] text-[#C6F24E] shadow-xs"
+                          : "text-[#5B6470] hover:text-[#14181F]"
+                      }`}
+                    >
+                      🎯 داخل الروتيشن (يُحسب دور)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setManualCountInRotation(false)}
+                      className={`py-2 px-2.5 rounded-lg text-[11px] font-black cursor-pointer transition-all ${
+                        !manualCountInRotation
+                          ? "bg-[#14181F] text-[#C6F24E] shadow-xs"
+                          : "text-[#5B6470] hover:text-[#14181F]"
+                      }`}
+                    >
+                      🚫 خارج الروتيشن (بدون دور)
+                    </button>
+                  </div>
+                </div>
+
+                <div>
                   <label className="text-xs font-bold text-[#14181F] block mb-1">
                     اختر المدرب المطلوب
                   </label>
@@ -441,7 +495,7 @@ export function RotationQueueBoard() {
                     required
                   >
                     <option value="">اختر المدرب...</option>
-                    {queue.map((q) => {
+                    {fitnessQueue.map((q) => {
                       const hasRejected = rejectedCoachIdsForSelected.has(q.coachId);
                       return (
                         <option key={q.coachId} value={q.coachId}>
@@ -453,8 +507,23 @@ export function RotationQueueBoard() {
                     })}
                   </SearchableSelect>
                   <p className="text-[11px] text-[#5B6470] mt-1.5">
-                    💡 التعيين اليدوي لمدرب لا يُحسب كدور في الروتيشن، ويحتفظ المدرب بترتيبه في الطابور دون نقله للآخر.
+                    {manualCountInRotation
+                      ? "🎯 سيُحسب دور على المدرب المختار ويتنقل لآخر طابور الفيتنس بروفايل مع تسجيل التجاوز في سجل المراجعة."
+                      : "🚫 لن يدخل في حسبة الروتيشن، ويحتفظ المدرب بترتيبه الحالي في الطابور دون تغيير."}
                   </p>
+                </div>
+
+                <div>
+                  <label className="text-xs font-bold text-[#14181F] block mb-1">
+                    سبب التعيين اليدوي (اختياري — يُسجّل في Audit Log)
+                  </label>
+                  <input
+                    type="text"
+                    value={manualOverrideReason}
+                    onChange={(e) => setManualOverrideReason(e.target.value)}
+                    placeholder="مثال: المدرب الأنسب لحالة العضو / طلب خاص من العضو..."
+                    className="w-full text-xs p-2.5 border rounded-lg bg-[#F8FAF6] border-[#E1E5DF] focus:outline-none focus:border-[#14181F]"
+                  />
                 </div>
               </div>
 

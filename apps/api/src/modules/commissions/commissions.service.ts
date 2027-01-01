@@ -625,12 +625,14 @@ export class CommissionsService {
     }
 
     // 3. Eligible entries for this month (both PT and CLASS)
+    // Scope to dueDate within [monthStart, monthEnd] so settled historical months
+    // never bleed into the current month, while still allowing browsing past months.
     const entries = await this.prisma.commissionEntry.findMany({
       where: {
         gymId,
         coachId,
         status: { not: CommissionEntryStatus.VOID },
-        dueDate: { lte: monthEnd },
+        dueDate: { gte: monthStart, lte: monthEnd },
       },
       include: {
         subscription: {

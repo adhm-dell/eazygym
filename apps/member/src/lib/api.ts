@@ -452,6 +452,24 @@ export const memberApi = {
         body: JSON.stringify(payload),
       }
     ),
+
+  // Member 7-Day Feedback & Reviews
+  getPendingReviews: () => memberRequest<any>("/reviews/my/pending"),
+  submitReviews: (payload: {
+    reviews: Array<{
+      subscriptionId: string;
+      targetType: "GYM" | "COACH";
+      coachId?: string | null;
+      overallRating: number;
+      subRatings?: Record<string, number>;
+      comment?: string | null;
+      isAnonymous?: boolean;
+    }>;
+  }) =>
+    memberRequest<any>("/reviews/my", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 };
 
 export const apiClient = memberApi;

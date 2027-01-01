@@ -820,6 +820,22 @@ export class InvoicesService {
       });
     }
 
+    if (dto.manualDiscount && dto.manualDiscount.amount > 0) {
+      await this.auditService.logSafe({
+        gymId,
+        actorId,
+        action: "MANUAL_DISCOUNT_APPLIED",
+        entityType: "Invoice",
+        entityId: result.id,
+        after: {
+          invoiceNumber: result.number,
+          discountAmountPiasters: dto.manualDiscount.amount,
+          discountNote: dto.manualDiscount.note || null,
+          memberId: dto.memberId || null,
+        },
+      });
+    }
+
     // Notify & push live WebSocket update if an AI Plan was activated via POS Cashier
     const aiPlanItems = pricedItems.filter((p) => p.isAiPlan);
     if (aiPlanItems.length > 0 && dto.memberId) {

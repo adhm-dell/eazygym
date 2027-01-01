@@ -181,6 +181,11 @@ enum OnlinePaymentPurpose {
   AI_PLAN
 }
 
+enum ReviewTargetType {
+  GYM
+  COACH
+}
+
 // ---------------------------------------------------------------------------
 // Tenant + people
 // ---------------------------------------------------------------------------
@@ -249,6 +254,7 @@ model Gym {
   onlinePaymentOrders OnlinePaymentOrder[]
   memberAiUsageLogs MemberAiUsageLog[]
   backups           GymBackup[]
+  memberReviews     MemberReview[]
 }
 
 model Staff {
@@ -287,6 +293,7 @@ model Staff {
   nutritionPlans    NutritionPlan[]
   aiCoachingSessions AiCoachingSession[]
   chatConversations ChatConversation[]
+  memberReviews     MemberReview[]
 
   @@index([gymId, role])
 }
@@ -328,6 +335,7 @@ model Member {
   workoutLogSessions WorkoutLogSession[]
   bodyWeightLogs  BodyWeightLog[]
   aiCoachingSessions AiCoachingSession[]
+  memberReviews   MemberReview[]
   chatConversations ChatConversation[]
   onlinePaymentOrders OnlinePaymentOrder[]
   aiUsageLogs     MemberAiUsageLog[]
@@ -381,6 +389,7 @@ model Plan {
   gymId       String
   name        String
   kind        PlanKind
+  category    String?  // optional sub-category matching legacy sections (e.g. جيم رجال، جيم سيدات، اشتراكات برايفيت، عروض البلاك فرايداي)
   price       Decimal  @db.Decimal(12, 2)
   durationDays Int
   isActive    Boolean  @default(true)
@@ -424,6 +433,7 @@ model Plan {
   onlinePaymentOrders OnlinePaymentOrder[]
 
   @@index([gymId, kind, isActive])
+  @@index([gymId, kind, category])
 }
 
 // Dynamic services: entrance-only, sauna, single session, etc.
@@ -719,6 +729,7 @@ model Subscription {
   classSlots  SubscriptionClassSlot[]
   usages      ServiceUsage[]
   onlinePaymentOrders OnlinePaymentOrder[]
+  reviews     MemberReview[]
 
   @@index([gymId, memberId, status])
   @@index([gymId, endDate])
@@ -1130,12 +1141,13 @@ model FitnessProfile {
 }
 
 model FitnessProfileAssignment {
-  id              String           @id @default(uuid())
-  gymId           String
-  profileId       String
-  coachId         String // recommended (ROTATION) or chosen (MANUAL) coach
-  source          AssignmentSource
-  status          AssignmentStatus @default(PENDING)
+  id                String           @id @default(uuid())
+  gymId             String
+  profileId         String
+  coachId           String // recommended (ROTATION) or chosen (MANUAL) coach
+  source            AssignmentSource
+  countsForRotation Boolean          @default(false) // true when this assignment consumes a turn in FITNESS_PROFILE queue
+  status            AssignmentStatus @default(PENDING)
   rejectionReason String?
   respondedAt     DateTime?
   createdById     String?
@@ -1714,4 +1726,32 @@ model GymBackup {
   gym Gym @relation(fields: [gymId], references: [id], onDelete: Cascade)
 
   @@index([gymId, createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Member Feedback & Coach Performance Reviews
+// ---------------------------------------------------------------------------
+
+model MemberReview {
+  id             String           @id @default(uuid())
+  gymId          String
+  memberId       String
+  subscriptionId String
+  targetType     ReviewTargetType
+  coachId        String?
+  overallRating  Int // 1..5
+  subRatings     Json? // e.g. { commitment, knowledge, motivation } or { cleanliness, equipment, staff }
+  comment        String?
+  isAnonymous    Boolean          @default(false)
+  createdAt      DateTime         @default(now())
+
+  gym          Gym          @relation(fields: [gymId], references: [id])
+  member       Member       @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  coach        Staff?       @relation(fields: [coachId], references: [id], onDelete: SetNull)
+
+  @@unique([subscriptionId, targetType])
+  @@index([gymId, targetType, createdAt])
+  @@index([gymId, coachId, createdAt])
+  @@index([gymId, memberId])
 }

@@ -587,12 +587,12 @@
     "description": "Central dashboard to manage all member subscriptions, freezes, balances, coach transfers, and sessions",
     "totalActive": "Active Subscriptions",
     "totalExpiringSoon": "Expiring in 7 Days",
-    "totalOverdueAmount": "Overdue Debt",
+    "totalOverdueAmount": "Outstanding Dues",
     "totalPendingPayment": "Pending Payment",
     "all": "All",
     "quickFilters": {
       "expiring7": "Expiring in 7 days",
-      "overdue": "Overdue only",
+      "overdue": "With Balance",
       "frozen": "Frozen",
       "pendingPayment": "Pending payment"
     },

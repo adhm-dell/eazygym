@@ -133,7 +133,7 @@ export class FitnessProfilesController {
     @CurrentUser() user: any,
     @Body(new ZodValidationPipe(UpdateRotationQueueSchema)) dto: UpdateRotationQueueDto
   ) {
-    return this.fitnessService.updateRotationQueue(user.gymId, dto);
+    return this.fitnessService.updateRotationQueue(user.gymId, dto, user.sub);
   }
 }
 

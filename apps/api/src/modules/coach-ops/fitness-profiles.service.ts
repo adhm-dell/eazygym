@@ -7,6 +7,7 @@ import {
 import { PrismaService } from "../../prisma/prisma.service";
 import { NotificationRecipientType } from "@gym/db";
 import { RealtimeGateway } from "../realtime/realtime.gateway";
+import { AuditService } from "../audit/audit.service";
 import {
   UpdateFitnessProfileDto,
   CreateFitnessAssessmentDto,
@@ -27,7 +28,8 @@ import {
 export class FitnessProfilesService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly realtimeGateway: RealtimeGateway
+    private readonly realtimeGateway: RealtimeGateway,
+    private readonly auditService: AuditService
   ) {}
 
   private async getGymSettings(gymId: string, client: any = this.prisma) {
@@ -258,6 +260,7 @@ export class FitnessProfilesService {
         profileId,
         coachId: assignedCoachId,
         source: "ROTATION",
+        countsForRotation: true,
         status: "PENDING",
       },
     });
@@ -604,36 +607,114 @@ export class FitnessProfilesService {
     });
     if (!profile) throw new NotFoundException("Profile not found");
 
-    return this.prisma.$transaction(async (tx) => {
+    const countInRotation = Boolean(dto.countInRotation);
+
+    const [selectedCoach, prevPending, queueBefore] = await Promise.all([
+      this.prisma.staff.findFirst({
+        where: { id: dto.coachId, gymId, role: "COACH", isActive: true },
+        select: { id: true, name: true },
+      }),
+      this.prisma.fitnessProfileAssignment.findFirst({
+        where: { profileId, status: "PENDING" },
+        include: { coach: { select: { id: true, name: true } } },
+        orderBy: { createdAt: "desc" },
+      }),
+      this.prisma.coachRotationQueue.findMany({
+        where: { gymId, queueKind: "FITNESS_PROFILE" },
+        orderBy: { position: "asc" },
+        include: { coach: { select: { id: true, name: true } } },
+      }),
+    ]);
+
+    if (!selectedCoach) {
+      throw new NotFoundException("الكابتن المختار غير موجود أو غير نشط");
+    }
+
+    const firstInQueueBefore = queueBefore[0]?.coach || null;
+
+    const assignment = await this.prisma.$transaction(async (tx) => {
       // Mark all pending assignments as SUPERSEDED
       await tx.fitnessProfileAssignment.updateMany({
         where: { profileId, status: "PENDING" },
         data: { status: "SUPERSEDED" },
       });
 
-      // Create MANUAL PENDING assignment so coach receives a request to accept/reject
-      const assignment = await tx.fitnessProfileAssignment.create({
+      // Create MANUAL PENDING assignment (with explicit countsForRotation flag!)
+      const createdAssignment = await tx.fitnessProfileAssignment.create({
         data: {
           gymId,
           profileId,
           coachId: dto.coachId,
           source: "MANUAL",
+          countsForRotation: countInRotation,
           status: "PENDING",
           createdById: actorId,
         },
       });
 
+      // If counted in rotation (Manual Override INSIDE Rotation), advance coach to back of FITNESS_PROFILE queue ONLY!
+      // Never touches the PT rotation queue.
+      if (countInRotation) {
+        const activeCoaches = await tx.staff.findMany({
+          where: { gymId, role: "COACH", isActive: true },
+          select: { id: true },
+        });
+        const queueEntries = await tx.coachRotationQueue.findMany({
+          where: { gymId, queueKind: "FITNESS_PROFILE" },
+          orderBy: { position: "asc" },
+        });
+        const queue: QueueEntry[] = queueEntries.map((q) => ({
+          coachId: q.coachId,
+          position: q.position,
+        }));
+        const existingIds = new Set(queue.map((q) => q.coachId));
+        let maxPos =
+          queue.length > 0 ? Math.max(...queue.map((q) => q.position)) : -1;
+        for (const c of activeCoaches) {
+          if (!existingIds.has(c.id)) {
+            maxPos += 1;
+            queue.push({ coachId: c.id, position: maxPos });
+          }
+        }
+        const updatedQueue = moveToBack(queue, dto.coachId);
+        for (const q of updatedQueue) {
+          await tx.coachRotationQueue.upsert({
+            where: {
+              gymId_coachId_queueKind: {
+                gymId,
+                coachId: q.coachId,
+                queueKind: "FITNESS_PROFILE",
+              },
+            },
+            create: {
+              gymId,
+              coachId: q.coachId,
+              queueKind: "FITNESS_PROFILE",
+              position: q.position,
+            },
+            update: { position: q.position },
+          });
+        }
+      }
+
       // Send notification to the assigned coach
       const memberName = profile.member?.name || "عضو جديد";
+      const notifTitle = countInRotation
+        ? "ترشيح عضو جديد (روتيشن — تعيين يدوي) 🎯"
+        : "ترشيح عضو جديد (خارج الروتيشن) 🔔";
+      const notifBody = countInRotation
+        ? `تم تكليف العضو الجديد ${memberName} إليك يدوياً ضمن دور الروتيشن (تم احتساب دور في طابور الفيتنس بروفايل). يرجى مراجعة الطلب وقبوله.`
+        : `تم تكليف العضو الجديد ${memberName} إليك يدوياً خارج الروتيشن (لا يُحسب دور في الطابور). يرجى مراجعة الطلب وقبوله.`;
+
       const manualNotif = await tx.notification.create({
         data: {
           gymId,
           recipientType: "STAFF",
           recipientId: dto.coachId,
           type: "NEW_MEMBER_ASSIGNMENT",
-          title: "ترشيح عضو جديد (يدوي) 🔔",
-          body: `تم تكليف العضو الجديد ${memberName} إليك يدوياً بواسطة الاستقبال. يرجى مراجعة الطلب وقبوله.`,
-          dedupeKey: `fit-manual-assign:${assignment.id}`,
+          title: notifTitle,
+          body: notifBody,
+          dedupeKey: `fit-manual-assign:${createdAssignment.id}`,
         },
       });
 
@@ -652,24 +733,54 @@ export class FitnessProfilesService {
           }
         );
         this.realtimeGateway.emitCoachUpdate(gymId, dto.coachId, {
-          reason: "FITNESS_MANUAL_ASSIGNED",
+          reason: countInRotation
+            ? "FITNESS_ROTATION_OVERRIDE"
+            : "FITNESS_MANUAL_ASSIGNED",
           scopes: ["dashboard", "assignments", "notifications"],
           memberId: profile.memberId,
           title: manualNotif.title,
           body: manualNotif.body,
         });
         this.realtimeGateway.emitStaffUpdate(gymId, {
-          reason: "FITNESS_MANUAL_ASSIGNED",
+          reason: countInRotation
+            ? "FITNESS_ROTATION_OVERRIDE"
+            : "FITNESS_MANUAL_ASSIGNED",
           scopes: ["coach-ops"],
           coachId: dto.coachId,
           memberId: profile.memberId,
         });
       }, 150);
 
-      // NOTE: Manual assignment is based on member/staff choice and does NOT count as a turn in rotation.
-      // Therefore, the coach's position in coachRotationQueue is NOT moved to the back!
-      return assignment;
+      return createdAssignment;
     });
+
+    await this.auditService.logSafe({
+      gymId,
+      actorId,
+      action: countInRotation
+        ? "ROTATION_OVERRIDE_FITNESS"
+        : "MANUAL_COACH_ASSIGNED_FITNESS",
+      entityType: "FitnessProfile",
+      entityId: profileId,
+      before: {
+        previousPendingCoachId: prevPending?.coachId || null,
+        previousPendingCoachName: prevPending?.coach?.name || null,
+        queueLeaderCoachId: firstInQueueBefore?.id || null,
+        queueLeaderCoachName: firstInQueueBefore?.name || null,
+      },
+      after: {
+        memberId: profile.memberId,
+        memberName: profile.member?.name || null,
+        memberCode: profile.member?.code || null,
+        assignedCoachId: selectedCoach.id,
+        assignedCoachName: selectedCoach.name,
+        queueKind: "FITNESS_PROFILE",
+        countInRotation,
+        overrideReason: dto.overrideReason?.trim() || null,
+      },
+    });
+
+    return assignment;
   }
 
   async getFitnessProfile(gymId: string, memberId: string) {
@@ -972,8 +1083,18 @@ export class FitnessProfilesService {
     };
   }
 
-  async updateRotationQueue(gymId: string, dto: UpdateRotationQueueDto) {
+  async updateRotationQueue(
+    gymId: string,
+    dto: UpdateRotationQueueDto,
+    actorId?: string
+  ) {
     const queueKind = dto.queueKind === "PT" ? "PT" : "FITNESS_PROFILE";
+    const beforeQueue = await this.prisma.coachRotationQueue.findMany({
+      where: { gymId, queueKind },
+      orderBy: { position: "asc" },
+      include: { coach: { select: { id: true, name: true } } },
+    });
+
     for (const item of dto.queue) {
       await this.prisma.coachRotationQueue.upsert({
         where: { gymId_coachId_queueKind: { gymId, coachId: item.coachId, queueKind } },
@@ -981,6 +1102,32 @@ export class FitnessProfilesService {
         update: { position: item.position },
       });
     }
-    return this.getRotationQueue(gymId, queueKind);
+
+    const updated = await this.getRotationQueue(gymId, queueKind);
+    await this.auditService.logSafe({
+      gymId,
+      actorId: actorId || null,
+      action: "ROTATION_QUEUE_UPDATED",
+      entityType: "RotationQueue",
+      entityId: queueKind,
+      before: {
+        queueKind,
+        order: beforeQueue.map((q) => ({
+          coachId: q.coachId,
+          coachName: q.coach?.name || null,
+          position: q.position,
+        })),
+      },
+      after: {
+        queueKind,
+        order: updated.map((q: { coachId: string; name?: string; position: number }) => ({
+          coachId: q.coachId,
+          coachName: q.name || null,
+          position: q.position,
+        })),
+      },
+    });
+
+    return updated;
   }
 }

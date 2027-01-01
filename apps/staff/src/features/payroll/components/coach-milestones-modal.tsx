@@ -7,8 +7,9 @@ import {
   Chip,
   Button,
 } from "@gym/ui";
-import { Dumbbell, Calendar } from "lucide-react";
+import { Dumbbell, Calendar, FileSpreadsheet } from "lucide-react";
 import { fetchCoachCommission } from "../api";
+import { downloadExcelWorkbook } from "../../../lib/excel-export";
 
 interface CoachMilestonesModalProps {
   open: boolean;
@@ -36,6 +37,126 @@ export function CoachMilestonesModal({
   }, [open, coach, monthStr]);
 
   if (!coach) return null;
+
+  const getStatusLabel = (status: string) => {
+    switch (status) {
+      case "PAID":
+        return "مدفوع ومقفل (PAID)";
+      case "EARNED":
+        return "مستحق (EARNED)";
+      case "PENDING":
+        return "معلق (PENDING)";
+      case "VOID":
+        return "ملغي (VOID)";
+      default:
+        return status;
+    }
+  };
+
+  const handleExportExcel = () => {
+    if (!data || !coach) return;
+
+    const entries: any[] = data.entries || [];
+    let totalAllocatedBase = 0;
+    let totalEstimatedCommission = 0;
+
+    const entryRows = entries.map((entry, idx) => {
+      const isClass = entry.entryKind === "CLASS";
+      const allocatedBase = Number(entry.allocatedBase ?? 0);
+      const appliedPercent = Number(
+        entry.appliedPercent ??
+          (isClass ? data.classCommissionPercent ?? 50 : data.currentTier?.percent ?? 0)
+      );
+      const estimatedCommission = Number(entry.estimatedCommission ?? 0);
+      const sharePercent = Math.round(((entry.shareBps ?? 10000) / 10000) * 100);
+
+      totalAllocatedBase += allocatedBase;
+      totalEstimatedCommission += estimatedCommission;
+
+      const planLabel =
+        isClass && entry.className
+          ? `${entry.plan?.name || "كلاس"} (${entry.className})`
+          : entry.plan?.name || (isClass ? "كلاس" : "PT");
+
+      return [
+        idx + 1,
+        entry.member?.name || "مشترك",
+        entry.member?.code || "—",
+        isClass ? "كلاس (CLASS)" : "تدريب خاص (PT)",
+        planLabel,
+        `#${entry.milestoneIndex}`,
+        sharePercent,
+        allocatedBase,
+        appliedPercent,
+        estimatedCommission,
+        entry.dueDate ? new Date(entry.dueDate).toISOString().slice(0, 10) : "—",
+        getStatusLabel(entry.status),
+      ];
+    });
+
+    const summaryRows: Array<[string, string | number]> = [
+      ["اسم الكابتن", coach.name],
+      ["الشهر", monthStr],
+      ["الراتب الأساسي (ج.م)", Number(data.coach?.baseSalary ?? 0)],
+      ["إيراد PT المحصل في الشهر (ج.م)", Number(data.collectedRevenue ?? 0)],
+      ["شريحة عمولة PT (%)", Number(data.currentTier?.percent ?? 0)],
+      ["أساس عمولة PT المستحق (ج.م)", Number(data.ptCommissionableBase ?? 0)],
+      ["عمولة PT المستحقة (ج.م)", Number(data.ptCommissionAmount ?? 0)],
+      ["نسبة عمولة الكلاسيس (%)", Number(data.classCommissionPercent ?? 50)],
+      ["عمولة الكلاسيس المستحقة (ج.م)", Number(data.classCommissionAmount ?? 0)],
+      ["إجمالي العمولة (ج.م)", Number(data.commissionAmount ?? 0)],
+      ["المكافآت (ج.م)", Number(data.bonusesTotal ?? 0)],
+      ["الخصومات (ج.م)", Number(data.deductionsTotal ?? 0)],
+      ["التسويات (ج.م)", Number(data.adjustmentsTotal ?? 0)],
+      ["صافي الدخل المتوقع (ج.م)", Number(data.netExpectedIncome ?? 0)],
+    ];
+
+    const safeCoachName = coach.name.replace(/[\\/:*?"<>|]/g, "_").trim();
+    downloadExcelWorkbook(`عمولات_${safeCoachName}_${monthStr}.xlsx`, [
+      {
+        name: "جدول المحطات المستحقة",
+        rtl: true,
+        columns: [
+          { header: "#", width: 6, format: "number" },
+          { header: "اسم المشترك", width: 24, format: "text" },
+          { header: "كود العضو", width: 14, format: "text" },
+          { header: "النوع", width: 16, format: "text" },
+          { header: "الباقة", width: 24, format: "text" },
+          { header: "المحطة", width: 10, format: "text" },
+          { header: "حصة الكابتن %", width: 14, format: "percent" },
+          { header: "المحصل (Base)", width: 16, format: "currency" },
+          { header: "نسبة العمولة %", width: 15, format: "percent" },
+          { header: "العمولة (ج.م)", width: 16, format: "currency" },
+          { header: "تاريخ الاستحقاق", width: 16, format: "text" },
+          { header: "الحالة", width: 18, format: "text" },
+        ],
+        rows: entryRows,
+        totalsRow: [
+          "",
+          "الإجمالي",
+          "",
+          "",
+          `${entryRows.length} محطة`,
+          "",
+          "",
+          Number(totalAllocatedBase.toFixed(2)),
+          "",
+          Number(totalEstimatedCommission.toFixed(2)),
+          "",
+          "",
+        ],
+      },
+      {
+        name: "ملخص الكابتن",
+        rtl: true,
+        columns: [
+          { header: "البند", width: 32, format: "text" },
+          { header: "القيمة", width: 22, format: "currency" },
+        ],
+        rows: summaryRows,
+      },
+    ]);
+  };
 
   const getStatusBadge = (status: string) => {
     switch (status) {
@@ -71,7 +192,16 @@ export function CoachMilestonesModal({
         </div>
       }
       footer={
-        <div className="flex justify-end w-full">
+        <div className="flex items-center justify-between gap-3 w-full">
+          <Button
+            variant="lime"
+            onClick={handleExportExcel}
+            disabled={loading || !data}
+            className="rounded-xl font-black flex items-center gap-2"
+          >
+            <FileSpreadsheet className="h-4 w-4" />
+            <span>تصدير Excel (.xlsx)</span>
+          </Button>
           <Button variant="default" onClick={() => onOpenChange(false)} className="rounded-xl font-bold">
             إغلاق
           </Button>

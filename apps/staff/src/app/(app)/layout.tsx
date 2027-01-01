@@ -23,6 +23,7 @@ import {
   Settings,
   Globe,
   BarChart3,
+  Star,
 } from "lucide-react";
 import { cn, Button } from "@gym/ui";
 import { ShiftProvider, useShift } from "../../lib/shift-context";
@@ -53,6 +54,8 @@ const allNavItems: NavItem[] = [
   { href: "/shift", label: "الوردية", icon: Clock, roles: ["RECEPTION", "BAR_CASHIER", "GYM_ADMIN"] },
   { href: "/expenses", label: "المصروفات", icon: DollarSign, roles: ["RECEPTION", "BAR_CASHIER", "GYM_ADMIN"] },
   { href: "/reports", label: "التقارير", icon: BarChart3, roles: ["GYM_ADMIN", "SUPER_ADMIN"] },
+  { href: "/reviews", label: "التقييمات والأداء", icon: Star, roles: ["GYM_ADMIN", "SUPER_ADMIN"] },
+  { href: "/audit-logs", label: "سجل المراجعة", icon: ShieldAlert, roles: ["GYM_ADMIN", "SUPER_ADMIN"] },
   { href: "/staff", label: "الموظفين", icon: UserCheck, roles: ["GYM_ADMIN"] },
   { href: "/settings", label: "الإعدادات", icon: Settings, roles: ["GYM_ADMIN"] },
   { href: "/platform", label: "إدارة المنصة", icon: Globe, roles: ["SUPER_ADMIN"] },

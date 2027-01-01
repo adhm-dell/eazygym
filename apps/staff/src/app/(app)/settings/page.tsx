@@ -25,6 +25,7 @@ import { useTranslation } from "@gym/i18n";
 import Link from "next/link";
 import { settingsApi, type GymSettings } from "../../../features/settings/api";
 import { GymBackupsPanel } from "../../../features/backups/components/gym-backups-panel";
+import { LegacyImportPanel } from "../../../features/legacy-import/components/legacy-import-panel";
 import { useShift } from "../../../lib/shift-context";
 
 export default function SettingsPage() {
@@ -745,7 +746,10 @@ export default function SettingsPage() {
           </div>
         </div>
 
-        {/* CARD 6: Per-Gym Auto Backup & Local Download */}
+        {/* CARD 6: Legacy SQL Migration Import (Gym_db.sql) */}
+        <LegacyImportPanel />
+
+        {/* CARD 7: Per-Gym Auto Backup & Local Download */}
         <GymBackupsPanel />
 
         {/* CARD 7: General & Timezone */}

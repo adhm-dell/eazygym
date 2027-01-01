@@ -2,6 +2,7 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  ConflictException,
 } from "@nestjs/common";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
@@ -88,34 +89,58 @@ export class PlansService {
     }
   }
 
-  async list(gymId: string, kind?: string, active?: boolean) {
+  async list(
+    gymId: string,
+    kind?: string,
+    active?: boolean,
+    category?: string,
+    usage?: string
+  ) {
     const where: any = { gymId };
     if (kind) where.kind = kind;
     if (active !== undefined) where.isActive = active;
+    if (category) where.category = category;
 
-    const plans = await this.prisma.plan.findMany({
-      where,
-      orderBy: { createdAt: "asc" },
-      include: {
-        includedServices: {
-          include: { service: true },
-        },
-        classSchedule: {
-          select: { id: true, name: true },
-        },
-        _count: {
-          select: {
-            subscriptions: { where: { status: "ACTIVE" } },
+    const [plans, activeCounts, totalCounts] = await Promise.all([
+      this.prisma.plan.findMany({
+        where,
+        orderBy: { createdAt: "asc" },
+        include: {
+          includedServices: {
+            include: { service: true },
+          },
+          classSchedule: {
+            select: { id: true, name: true },
           },
         },
-      },
-    });
+      }),
+      this.prisma.subscription.groupBy({
+        by: ["planId"],
+        where: { gymId, status: { in: ["ACTIVE", "FROZEN"] } },
+        _count: { _all: true },
+      }),
+      this.prisma.subscription.groupBy({
+        by: ["planId"],
+        where: { gymId },
+        _count: { _all: true },
+      }),
+    ]);
 
-    return plans.map((p) => ({
+    const activeByPlan = new Map<string, number>();
+    for (const row of activeCounts) {
+      activeByPlan.set(row.planId, row._count._all);
+    }
+    const totalByPlan = new Map<string, number>();
+    for (const row of totalCounts) {
+      totalByPlan.set(row.planId, row._count._all);
+    }
+
+    const mapped = plans.map((p) => ({
       id: p.id,
       gymId: p.gymId,
       name: p.name,
       kind: p.kind,
+      category: (p as any).category ?? null,
       price: decimalToPiasters(p.price),
       durationDays: p.durationDays,
       grantsFloorAccess: p.grantsFloorAccess,
@@ -137,7 +162,8 @@ export class PlansService {
           : null,
       commissionMilestones: p.commissionMilestones,
       isActive: p.isActive,
-      activeSubscribersCount: (p as any)._count?.subscriptions ?? 0,
+      activeSubscribersCount: activeByPlan.get(p.id) ?? 0,
+      totalSubscribersCount: totalByPlan.get(p.id) ?? 0,
       includedServices: p.includedServices.map((is) => ({
         serviceId: is.serviceId,
         serviceName: is.service.name,
@@ -146,6 +172,15 @@ export class PlansService {
       createdAt: p.createdAt.toISOString(),
       updatedAt: p.updatedAt.toISOString(),
     }));
+
+    const normalizedUsage = (usage || "").toUpperCase();
+    if (normalizedUsage === "USED") {
+      return mapped.filter((p) => p.activeSubscribersCount > 0);
+    }
+    if (normalizedUsage === "UNUSED") {
+      return mapped.filter((p) => p.activeSubscribersCount === 0);
+    }
+    return mapped;
   }
 
   async getById(gymId: string, id: string) {
@@ -174,6 +209,7 @@ export class PlansService {
       gymId: plan.gymId,
       name: plan.name,
       kind: plan.kind,
+      category: (plan as any).category ?? null,
       price: decimalToPiasters(plan.price),
       durationDays: plan.durationDays,
       grantsFloorAccess: plan.grantsFloorAccess,
@@ -223,6 +259,7 @@ export class PlansService {
         gymId,
         name: dto.name,
         kind: dto.kind as any,
+        category: dto.category?.trim() || null,
         price: piastersToDecimal(dto.price),
         durationDays: dto.durationDays,
         grantsFloorAccess,
@@ -284,6 +321,7 @@ export class PlansService {
 
     const data: any = {};
     if (dto.name !== undefined) data.name = dto.name;
+    if (dto.category !== undefined) data.category = dto.category?.trim() || null;
     if (dto.price !== undefined) data.price = piastersToDecimal(dto.price);
     if (dto.durationDays !== undefined) data.durationDays = dto.durationDays;
     if (dto.grantsFloorAccess !== undefined) data.grantsFloorAccess = dto.grantsFloorAccess;
@@ -394,5 +432,151 @@ export class PlansService {
     });
 
     return { success: true };
+  }
+
+  async deletePlan(gymId: string, actorId: string, id: string) {
+    const existing = await this.prisma.plan.findFirst({
+      where: { id, gymId },
+      select: { id: true, name: true, isActive: true },
+    });
+
+    if (!existing) {
+      throw new NotFoundException({
+        statusCode: 404,
+        code: "NOT_FOUND",
+        message: "الباقة غير موجودة",
+      });
+    }
+
+    const [activeCount, totalCount] = await Promise.all([
+      this.prisma.subscription.count({
+        where: { gymId, planId: id, status: { in: ["ACTIVE", "FROZEN"] } },
+      }),
+      this.prisma.subscription.count({
+        where: { gymId, planId: id },
+      }),
+    ]);
+
+    if (activeCount > 0) {
+      throw new ConflictException({
+        statusCode: 409,
+        code: "PLAN_IN_USE",
+        message: `لا يمكن حذف الباقة لوجود ${activeCount} مشترك نشط أو مجمد عليها حالياً`,
+      });
+    }
+
+    if (totalCount === 0) {
+      await this.prisma.$transaction(async (tx) => {
+        await tx.promotionPlan.deleteMany({ where: { planId: id } });
+        await tx.plan.delete({ where: { id } });
+      });
+
+      await this.auditService.log({
+        gymId,
+        actorId,
+        action: "PLAN_DELETE",
+        entityType: "Plan",
+        entityId: id,
+        before: { name: existing.name },
+      });
+
+      return { success: true, mode: "HARD_DELETED" as const, historicalCount: 0 };
+    }
+
+    await this.prisma.plan.update({
+      where: { id },
+      data: { isActive: false },
+    });
+
+    await this.auditService.log({
+      gymId,
+      actorId,
+      action: "PLAN_ARCHIVE_UNUSED",
+      entityType: "Plan",
+      entityId: id,
+      after: { isActive: false, historicalSubscriptions: totalCount },
+    });
+
+    return {
+      success: true,
+      mode: "ARCHIVED" as const,
+      historicalCount: totalCount,
+    };
+  }
+
+  async cleanupUnused(gymId: string, actorId: string) {
+    const [plans, activeCounts, totalCounts] = await Promise.all([
+      this.prisma.plan.findMany({
+        where: { gymId },
+        select: { id: true, name: true, isActive: true },
+      }),
+      this.prisma.subscription.groupBy({
+        by: ["planId"],
+        where: { gymId, status: { in: ["ACTIVE", "FROZEN"] } },
+        _count: { _all: true },
+      }),
+      this.prisma.subscription.groupBy({
+        by: ["planId"],
+        where: { gymId },
+        _count: { _all: true },
+      }),
+    ]);
+
+    const activeByPlan = new Map<string, number>();
+    for (const row of activeCounts) activeByPlan.set(row.planId, row._count._all);
+
+    const totalByPlan = new Map<string, number>();
+    for (const row of totalCounts) totalByPlan.set(row.planId, row._count._all);
+
+    const hardDeleteIds: string[] = [];
+    const archiveIds: string[] = [];
+
+    for (const plan of plans) {
+      const active = activeByPlan.get(plan.id) ?? 0;
+      if (active > 0) continue;
+      const total = totalByPlan.get(plan.id) ?? 0;
+      if (total === 0) {
+        hardDeleteIds.push(plan.id);
+      } else if (plan.isActive) {
+        archiveIds.push(plan.id);
+      }
+    }
+
+    if (hardDeleteIds.length > 0 || archiveIds.length > 0) {
+      await this.prisma.$transaction(async (tx) => {
+        if (hardDeleteIds.length > 0) {
+          await tx.promotionPlan.deleteMany({
+            where: { planId: { in: hardDeleteIds } },
+          });
+          await tx.plan.deleteMany({
+            where: { gymId, id: { in: hardDeleteIds } },
+          });
+        }
+        if (archiveIds.length > 0) {
+          await tx.plan.updateMany({
+            where: { gymId, id: { in: archiveIds } },
+            data: { isActive: false },
+          });
+        }
+      });
+
+      await this.auditService.log({
+        gymId,
+        actorId,
+        action: "PLANS_CLEANUP_UNUSED",
+        entityType: "Plan",
+        entityId: gymId,
+        after: {
+          hardDeletedCount: hardDeleteIds.length,
+          archivedCount: archiveIds.length,
+        },
+      });
+    }
+
+    return {
+      hardDeletedCount: hardDeleteIds.length,
+      archivedCount: archiveIds.length,
+      totalProcessed: hardDeleteIds.length + archiveIds.length,
+    };
   }
 }

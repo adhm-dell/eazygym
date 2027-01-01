@@ -19,6 +19,7 @@ import {
   Scale,
   CheckCircle2,
   ChevronLeft,
+  ChevronRight,
   Utensils,
   ShieldAlert,
 } from "lucide-react";
@@ -36,6 +37,9 @@ interface CoachHomeDashboardProps {
   summary: CoachDashboardSummary | null;
   commData: CoachCommissionData | null;
   commMonth: number;
+  commYear: number;
+  onPrevCommMonth: () => void;
+  onNextCommMonth: () => void;
   trainees: Trainee[];
   classes: any[];
   sessions: CoachSession[];
@@ -122,6 +126,9 @@ export function CoachHomeDashboard({
   summary,
   commData,
   commMonth,
+  commYear,
+  onPrevCommMonth,
+  onNextCommMonth,
   trainees,
   classes,
   sessions,
@@ -562,9 +569,29 @@ export function CoachHomeDashboard({
           <section className="bg-[#14181F] text-white rounded-2xl p-4 sm:p-5 shadow-sm space-y-3">
             <div className="flex items-start justify-between gap-2">
               <div>
-                <span className="text-[11px] text-[#C9CFD6] font-medium block">
-                  العمولة المستحقة لشهر {commMonth}
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] text-[#C9CFD6] font-medium">
+                    العمولة المستحقة لشهر {commMonth}/{commYear}
+                  </span>
+                  <div className="inline-flex items-center gap-0.5 bg-white/10 rounded-lg px-1 py-0.5">
+                    <button
+                      type="button"
+                      onClick={onPrevCommMonth}
+                      className="p-0.5 hover:bg-white/15 rounded cursor-pointer text-[#C6F24E]"
+                      title="الشهر السابق"
+                    >
+                      <ChevronRight className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onNextCommMonth}
+                      className="p-0.5 hover:bg-white/15 rounded cursor-pointer text-[#C6F24E]"
+                      title="الشهر التالي"
+                    >
+                      <ChevronLeft className="h-3 w-3" />
+                    </button>
+                  </div>
+                </div>
                 <b className="text-3xl font-black block mt-0.5 tabular-nums">
                   {commissionAmount.toLocaleString()}{" "}
                   <span className="text-base font-bold text-[#C6F24E]">

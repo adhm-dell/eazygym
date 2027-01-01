@@ -243,6 +243,9 @@ export default function SubscriptionsManagementPage() {
     totalActive: 0,
     totalExpiringSoon: 0,
     totalOverdueAmount: 0,
+    totalWithBalanceCount: 0,
+    totalPastDueAmount: 0,
+    totalPastDueCount: 0,
     totalPendingPayment: 0,
   };
 
@@ -361,7 +364,7 @@ export default function SubscriptionsManagementPage() {
           </div>
         </div>
 
-        {/* Overdue Debt Amount */}
+        {/* Outstanding Dues / Overdue Debt Amount */}
         <div
           onClick={() => handleQuickFilter("OVERDUE")}
           className={`p-4 bg-white border rounded-2xl cursor-pointer transition-all hover:shadow-subtle ${
@@ -378,6 +381,16 @@ export default function SubscriptionsManagementPage() {
               <p className="text-2xl font-black text-red-600 mt-1">
                 {formatMoney(summary.totalOverdueAmount)}
               </p>
+              {(summary.totalWithBalanceCount ?? 0) > 0 && (
+                <p className="text-[11px] text-[#5B6470] mt-0.5">
+                  {summary.totalWithBalanceCount} اشتراك عليه متبقي
+                  {(summary.totalPastDueAmount ?? 0) > 0 && (
+                    <span className="text-red-600 font-bold">
+                      {" "}· متأخر {formatMoney(summary.totalPastDueAmount ?? 0)}
+                    </span>
+                  )}
+                </p>
+              )}
             </div>
             <div className="w-10 h-10 rounded-xl bg-red-50 text-red-600 flex items-center justify-center">
               <AlertTriangle className="w-5 h-5" />
@@ -467,6 +480,9 @@ export default function SubscriptionsManagementPage() {
         >
           <AlertTriangle className="w-3.5 h-3.5" />
           <span>{t("subscriptionsManagement.quickFilters.overdue")}</span>
+          <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-black/10">
+            {summary.totalWithBalanceCount ?? 0}
+          </span>
         </button>
 
         <button

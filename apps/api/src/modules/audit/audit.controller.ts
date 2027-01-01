@@ -15,24 +15,32 @@ export class AuditController {
 
   @Get()
   @Roles("GYM_ADMIN", "SUPER_ADMIN")
-  @ApiOperation({ summary: "List audit logs filtered by entity, actor, or date" })
+  @ApiOperation({
+    summary: "List audit logs filtered by category, action, entity, actor, date, or search query",
+  })
   async getAuditLogs(
-    @Req() req: any,
+    @Req() req: { gymId: string },
+    @Query("category") category?: string,
+    @Query("action") action?: string,
     @Query("entityType") entityType?: string,
     @Query("actorId") actorId?: string,
     @Query("fromDate") fromDate?: string,
     @Query("toDate") toDate?: string,
+    @Query("q") q?: string,
     @Query("page") page?: string,
     @Query("limit") limit?: string
   ) {
     return this.auditService.list({
       gymId: req.gymId,
+      category,
+      action,
       entityType,
       actorId,
       fromDate,
       toDate,
+      q,
       page: page ? parseInt(page, 10) : 1,
-      limit: limit ? parseInt(limit, 10) : 20,
+      limit: limit ? parseInt(limit, 10) : 25,
     });
   }
 }

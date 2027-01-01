@@ -31,6 +31,7 @@ import {
 } from "../../lib/realtime";
 import {
   fetchMyCommission,
+  fetchMyReviews,
   type CoachCommissionData,
 } from "../../features/commission/api";
 import {
@@ -131,7 +132,26 @@ export default function CoachHomePage() {
   const [commMonth, setCommMonth] = useState<number>(
     currentDate.getMonth() + 1
   );
+  const handlePrevCommMonth = () => {
+    if (commMonth === 1) {
+      setCommMonth(12);
+      setCommYear((y) => y - 1);
+    } else {
+      setCommMonth((m) => m - 1);
+    }
+  };
+
+  const handleNextCommMonth = () => {
+    if (commMonth === 12) {
+      setCommMonth(1);
+      setCommYear((y) => y + 1);
+    } else {
+      setCommMonth((m) => m + 1);
+    }
+  };
+
   const [commData, setCommData] = useState<CoachCommissionData | null>(null);
+  const [coachReviewsData, setCoachReviewsData] = useState<any>(null);
 
   // Live Trainees & CRM Filters
   const [trainees, setTrainees] = useState<Trainee[]>([]);
@@ -227,6 +247,7 @@ export default function CoachHomePage() {
         notifRes,
         chatRes,
         summaryRes,
+        reviewsRes,
       ] = await Promise.all([
         fetchMyCommission(commYear, commMonth).catch(() => null),
         traineesApi.getMyTrainees().catch(() => []),
@@ -243,9 +264,11 @@ export default function CoachHomePage() {
           .listConversations()
           .catch(() => ({ totalUnreadCount: 0, items: [] })),
         coachTrainingApi.getCoachDashboardSummary().catch(() => null),
+        fetchMyReviews(commYear, commMonth).catch(() => null),
       ]);
 
       if (comm) setCommData(comm);
+      if (reviewsRes) setCoachReviewsData(reviewsRes);
       if (Array.isArray(trList)) setTrainees(trList);
       if (clsList) setClasses(clsList);
       if (brkRes) {
@@ -905,6 +928,9 @@ export default function CoachHomePage() {
                 summary={dashboardSummary}
                 commData={commData}
                 commMonth={commMonth}
+                commYear={commYear}
+                onPrevCommMonth={handlePrevCommMonth}
+                onNextCommMonth={handleNextCommMonth}
                 trainees={trainees}
                 classes={classes}
                 sessions={sessions}
@@ -1594,10 +1620,9 @@ export default function CoachHomePage() {
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
-                        onClick={() =>
-                          setCommMonth((m) => (m === 1 ? 12 : m - 1))
-                        }
+                        onClick={handlePrevCommMonth}
                         className="p-1.5 hover:bg-[#F2F4F1] rounded-lg cursor-pointer"
+                        title="الشهر السابق"
                       >
                         <ChevronRight className="h-4 w-4" />
                       </button>
@@ -1606,10 +1631,9 @@ export default function CoachHomePage() {
                       </span>
                       <button
                         type="button"
-                        onClick={() =>
-                          setCommMonth((m) => (m === 12 ? 1 : m + 1))
-                        }
+                        onClick={handleNextCommMonth}
                         className="p-1.5 hover:bg-[#F2F4F1] rounded-lg cursor-pointer"
+                        title="الشهر التالي"
                       >
                         <ChevronLeft className="h-4 w-4" />
                       </button>
@@ -1832,6 +1856,88 @@ export default function CoachHomePage() {
                           );
                         })}
                       </div>
+                    </div>
+                  )}
+                  {/* Coach Performance Scorecard & Client Reviews */}
+                  {coachReviewsData && (
+                    <div className="pt-3 border-t border-[#E1E5DF] space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <h4 className="text-xs font-black text-[#14181F]">
+                          تقييم أدائك ومراجعات المتدربين ({coachReviewsData.totalReviews || 0})
+                        </h4>
+                        {coachReviewsData.monthlyScorecard && (
+                          <Badge variant="lime" className="text-[10px] font-black">
+                            تقييمك الشهري: {coachReviewsData.monthlyScorecard.totalScore}/100 (
+                            {coachReviewsData.monthlyScorecard.grade})
+                          </Badge>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs">
+                        <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200">
+                          <span className="text-[10px] text-amber-800 block font-bold">
+                            متوسط تقييم المتدربين
+                          </span>
+                          <b className="text-sm font-black text-amber-950 font-mono">
+                            {coachReviewsData.avgRating ? `${coachReviewsData.avgRating}/5 ⭐` : "—"}
+                          </b>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-[#F8FAF6] border border-[#E1E5DF]">
+                          <span className="text-[10px] text-[#5B6470] block font-bold">
+                            نقاط المراجعات
+                          </span>
+                          <b className="text-sm font-black text-[#14181F] font-mono">
+                            {coachReviewsData.monthlyScorecard?.reviewsScore ?? "—"}/40
+                          </b>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-[#F8FAF6] border border-[#E1E5DF]">
+                          <span className="text-[10px] text-[#5B6470] block font-bold">
+                            نقاط المبيعات
+                          </span>
+                          <b className="text-sm font-black text-[#14181F] font-mono">
+                            {coachReviewsData.monthlyScorecard?.salesScore ?? "—"}/35
+                          </b>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-[#F8FAF6] border border-[#E1E5DF]">
+                          <span className="text-[10px] text-[#5B6470] block font-bold">
+                            نقاط الالتزام
+                          </span>
+                          <b className="text-sm font-black text-[#14181F] font-mono">
+                            {coachReviewsData.monthlyScorecard?.disciplineScore ?? "—"}/25
+                          </b>
+                        </div>
+                      </div>
+
+                      {Array.isArray(coachReviewsData.recentReviews) &&
+                      coachReviewsData.recentReviews.length > 0 ? (
+                        <div className="space-y-1.5 max-h-64 overflow-y-auto">
+                          {coachReviewsData.recentReviews.slice(0, 8).map((r: any) => (
+                            <div
+                              key={r.id}
+                              className="p-2.5 rounded-xl bg-[#F8FAF6] border border-[#E1E5DF] space-y-1 text-xs"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-bold text-[#14181F]">
+                                  {r.memberName} ·{" "}
+                                  <span className="text-[10px] text-[#5B6470] font-normal">
+                                    {r.planName}
+                                  </span>
+                                </span>
+                                <span className="font-mono font-black text-amber-600">
+                                  {r.overallRating}/5 ⭐
+                                </span>
+                              </div>
+                              {r.comment && (
+                                <p className="text-[11px] text-[#5B6470]">«{r.comment}»</p>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-[11px] text-[#5B6470] bg-[#F8FAF6] border border-dashed border-[#E1E5DF] rounded-xl py-3 text-center">
+                          لا توجد مراجعات من المتدربين بعد — تظهر استمارة التقييم تلقائياً بعد أول 7 أيام من اشتراك المتدرب.
+                        </p>
+                      )}
                     </div>
                   )}
                 </section>

@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { decimalToPiasters } from "@gym/db";
 import { PrismaService } from "../../prisma/prisma.service";
 
 @Injectable()
@@ -45,14 +46,24 @@ export class DashboardService {
         },
       }),
 
-      // 4. Overdue balances
+      // 4. Overdue / outstanding balances (all non-cancelled subscriptions)
       this.prisma.subscription.findMany({
         where: {
           gymId,
-          status: { in: ["ACTIVE", "SUSPENDED_UNPAID", "PENDING_PAYMENT"] },
+          status: { not: "CANCELLED" },
         },
         include: {
-          invoiceItem: { include: { allocations: true } },
+          invoiceItem: {
+            include: {
+              allocations: true,
+              invoice: {
+                include: {
+                  payments: true,
+                  items: true,
+                },
+              },
+            },
+          },
         },
       }),
 
@@ -116,19 +127,40 @@ export class DashboardService {
       }
     }
 
-    // Overdue summary
+    // Overdue / outstanding balances summary (integer piasters -> EGP)
     let overdueCount = 0;
-    let totalOverdueAmount = 0;
+    let totalOverdueAmountPiasters = 0;
     for (const sub of overdueSubs) {
-      if (!sub.invoiceItem) continue;
-      const total = Number(sub.invoiceItem.total);
-      const collected = sub.invoiceItem.allocations.reduce((sum, a) => sum + Number(a.amount), 0);
+      if (sub.invoiceItem?.invoice?.status === "VOID") continue;
+      const total = sub.invoiceItem
+        ? decimalToPiasters(sub.invoiceItem.total)
+        : decimalToPiasters(sub.price);
+      let collected = (sub.invoiceItem?.allocations || []).reduce(
+        (sum, a) => sum + decimalToPiasters(a.amount),
+        0,
+      );
+      if (collected === 0 && sub.invoiceItem?.invoice?.payments?.length) {
+        const invPayments = sub.invoiceItem.invoice.payments.reduce(
+          (sum, p) => sum + decimalToPiasters(p.amount),
+          0,
+        );
+        const invItems = sub.invoiceItem.invoice.items || [];
+        if (invItems.length <= 1) {
+          collected = Math.min(total, invPayments);
+        } else {
+          const invTotal = sub.invoiceItem.invoice.total
+            ? decimalToPiasters(sub.invoiceItem.invoice.total)
+            : 1;
+          collected = Math.min(total, Math.round((total / invTotal) * invPayments));
+        }
+      }
       const remaining = Math.max(0, total - collected);
       if (remaining > 0) {
         overdueCount++;
-        totalOverdueAmount += remaining;
+        totalOverdueAmountPiasters += remaining;
       }
     }
+    const totalOverdueAmount = totalOverdueAmountPiasters / 100;
 
     // Open shifts expected cash
     let totalExpectedCash = 0;

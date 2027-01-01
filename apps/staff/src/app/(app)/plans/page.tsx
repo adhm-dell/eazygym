@@ -10,6 +10,9 @@ import {
   Edit2,
   Eye,
   AlertCircle,
+  Trash2,
+  CheckCircle2,
+  Users,
 } from "lucide-react";
 import { formatMoney } from "../../../lib/money";
 import { plansApi } from "../../../features/plans/api";
@@ -17,6 +20,7 @@ import { PlanFormSheet } from "../../../features/plans/components/plan-form-shee
 import { PlanDetailDrawer } from "../../../features/plans/components/plan-detail-drawer";
 import { ArchivePlanDialog } from "../../../features/plans/components/archive-plan-dialog";
 import { RestorePlanDialog } from "../../../features/plans/components/restore-plan-dialog";
+import { DeleteUnusedPlansDialog } from "../../../features/plans/components/delete-unused-plans-dialog";
 import { Button,
   SearchableSelect,
 } from "@gym/ui";
@@ -35,7 +39,10 @@ export default function PlansPage() {
   // Filters state
   const [searchQuery, setSearchQuery] = useState("");
   const [kindFilter, setKindFilter] = useState<string>("ALL");
-  const [statusFilter, setStatusFilter] = useState<string>("ALL");
+  const [categoryFilter, setCategoryFilter] = useState<string>("ALL");
+  const [statusFilter, setStatusFilter] = useState<string>("ACTIVE");
+  const [usageFilter, setUsageFilter] = useState<"ALL" | "USED" | "UNUSED">("ALL");
+  const [successNotice, setSuccessNotice] = useState<string | null>(null);
 
   // Modals state
   const [isFormOpen, setIsFormOpen] = useState(false);
@@ -43,23 +50,14 @@ export default function PlansPage() {
   const [selectedPlanForDetail, setSelectedPlanForDetail] = useState<Plan | null>(null);
   const [selectedPlanForArchive, setSelectedPlanForArchive] = useState<Plan | null>(null);
   const [selectedPlanForRestore, setSelectedPlanForRestore] = useState<Plan | null>(null);
+  const [isBulkCleanupOpen, setIsBulkCleanupOpen] = useState(false);
+  const [selectedPlanForDelete, setSelectedPlanForDelete] = useState<Plan | null>(null);
 
   const fetchPlans = async () => {
     setIsLoading(true);
     setError(null);
     try {
-      const activeParam =
-        statusFilter === "ACTIVE" ? true : statusFilter === "ARCHIVED" ? false : undefined;
-      const apiKind =
-        kindFilter === "PREMIUM"
-          ? "PT"
-          : kindFilter !== "ALL"
-          ? kindFilter
-          : undefined;
-      const data = await plansApi.listPlans({
-        kind: apiKind,
-        active: activeParam,
-      });
+      const data = await plansApi.listPlans();
       setPlans(data);
     } catch (err: any) {
       console.error("Error fetching plans:", err);
@@ -75,24 +73,66 @@ export default function PlansPage() {
         setGymDefaultUpfront(Number(s.defaultMinUpfrontPercent));
       }
     });
+    fetchPlans();
   }, []);
 
-  useEffect(() => {
-    fetchPlans();
-  }, [kindFilter, statusFilter]);
-
-  // Client search & Premium/PT sub-filter
-  const filteredPlans = useMemo(() => {
+  // Plans matching statusFilter + kindFilter + usageFilter (used to compute sub-category counts)
+  const scopedPlans = useMemo(() => {
     return plans.filter((p) => {
-      const matchSearch =
-        !searchQuery.trim() ||
-        p.name.toLowerCase().includes(searchQuery.trim().toLowerCase());
-      if (!matchSearch) return false;
-      if (kindFilter === "PREMIUM") return p.kind === "PT" && Boolean(p.grantsFloorAccess);
-      if (kindFilter === "PT") return p.kind === "PT" && !p.grantsFloorAccess;
+      if (statusFilter === "ACTIVE" && !p.isActive) return false;
+      if (statusFilter === "ARCHIVED" && p.isActive) return false;
+      if (kindFilter === "GYM" && p.kind !== "GYM") return false;
+      if (kindFilter === "CLASS" && p.kind !== "CLASS") return false;
+      if (kindFilter === "PREMIUM" && !(p.kind === "PT" && Boolean(p.grantsFloorAccess))) return false;
+      if (kindFilter === "PT" && !(p.kind === "PT" && !p.grantsFloorAccess)) return false;
+      const activeCount = p.activeSubscribersCount || 0;
+      if (usageFilter === "USED" && activeCount === 0) return false;
+      if (usageFilter === "UNUSED" && activeCount > 0) return false;
       return true;
     });
-  }, [plans, searchQuery, kindFilter]);
+  }, [plans, statusFilter, kindFilter, usageFilter]);
+
+  const availableCategories = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const p of scopedPlans) {
+      const cat = p.category?.trim();
+      if (cat) counts.set(cat, (counts.get(cat) || 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, "ar"));
+  }, [scopedPlans]);
+
+  const allCategoryNames = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of plans) {
+      if (p.category?.trim()) set.add(p.category.trim());
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, "ar"));
+  }, [plans]);
+
+  useEffect(() => {
+    setCategoryFilter("ALL");
+  }, [kindFilter, statusFilter, usageFilter]);
+
+  // Client search + Sub-Category filter
+  const filteredPlans = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return scopedPlans.filter((p) => {
+      if (categoryFilter !== "ALL") {
+        if (categoryFilter === "__UNCATEGORIZED__") {
+          if (p.category?.trim()) return false;
+        } else if ((p.category?.trim() || "") !== categoryFilter) {
+          return false;
+        }
+      }
+      if (!q) return true;
+      return (
+        p.name.toLowerCase().includes(q) ||
+        (p.category || "").toLowerCase().includes(q)
+      );
+    });
+  }, [scopedPlans, searchQuery, categoryFilter]);
 
   // Group plans by kind (separating Premium/Bundle Gym+PT from pure PT)
   const groupedPlans = useMemo(() => {
@@ -108,6 +148,13 @@ export default function PlansPage() {
     const total = plans.length;
     const active = plans.filter((p) => p.isActive).length;
     const archived = plans.filter((p) => !p.isActive).length;
+    const usedCount = plans.filter((p) => (p.activeSubscribersCount || 0) > 0).length;
+    const unusedActiveOrHardDeletable = plans.filter((p) => {
+      const activeSubs = p.activeSubscribersCount || 0;
+      if (activeSubs > 0) return false;
+      const totalSubs = p.totalSubscribersCount ?? 0;
+      return totalSubs === 0 || p.isActive;
+    }).length;
     const gymCount = plans.filter((p) => p.kind === "GYM").length;
     const ptCount = plans.filter((p) => p.kind === "PT").length;
     const classCount = plans.filter((p) => p.kind === "CLASS").length;
@@ -115,7 +162,17 @@ export default function PlansPage() {
       (sum, p) => sum + (p.activeSubscribersCount || 0),
       0
     );
-    return { total, active, archived, gymCount, ptCount, classCount, totalActiveSubscribers };
+    return {
+      total,
+      active,
+      archived,
+      usedCount,
+      unusedActiveOrHardDeletable,
+      gymCount,
+      ptCount,
+      classCount,
+      totalActiveSubscribers,
+    };
   }, [plans]);
 
   const handleCreateNew = () => {
@@ -207,6 +264,7 @@ export default function PlansPage() {
             <thead>
               <tr className="border-b border-[#E1E5DF] bg-white text-[#5B6470] text-[11px] font-bold">
                 <th className="py-3 px-4 text-start">اسم الباقة</th>
+                <th className="py-3 px-4 text-start">التصنيف الفرعي</th>
                 <th className="py-3 px-4 text-start">السعر</th>
                 <th className="py-3 px-4 text-start">المدة</th>
                 <th className="py-3 px-4 text-start">الجلسات / الحصص</th>
@@ -259,6 +317,20 @@ export default function PlansPage() {
                       </div>
                     </td>
 
+                    <td className="py-3.5 px-4">
+                      {plan.category ? (
+                        <button
+                          type="button"
+                          onClick={() => setCategoryFilter(plan.category!)}
+                          className="inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#F2F4F1] hover:bg-[#C6F24E] text-[#14181F] border border-[#E1E5DF] transition-colors"
+                        >
+                          {plan.category}
+                        </button>
+                      ) : (
+                        <span className="text-[11px] text-gray-400">عام</span>
+                      )}
+                    </td>
+
                     <td className="py-3.5 px-4 font-black font-mono text-[#14181F] text-sm">
                       <div>{formatMoney(plan.price)}</div>
                       {plan.kind === "PT" &&
@@ -287,9 +359,23 @@ export default function PlansPage() {
                     </td>
 
                     <td className="py-3.5 px-4">
-                      <span className="font-mono font-bold text-xs px-2.5 py-1 rounded-lg bg-[#F2F4F1] text-[#14181F]">
-                        {plan.activeSubscribersCount || 0} مشترك
-                      </span>
+                      <div className="flex flex-col gap-0.5">
+                        <span
+                          className={`inline-flex w-fit font-mono font-bold text-xs px-2.5 py-1 rounded-lg ${
+                            (plan.activeSubscribersCount || 0) > 0
+                              ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                              : "bg-[#F2F4F1] text-[#5B6470]"
+                          }`}
+                        >
+                          {plan.activeSubscribersCount || 0} مشترك
+                        </span>
+                        {plan.totalSubscribersCount !== undefined &&
+                          plan.totalSubscribersCount > (plan.activeSubscribersCount || 0) && (
+                            <span className="text-[10px] text-[#5B6470] font-mono px-1">
+                              تاريخي: {plan.totalSubscribersCount}
+                            </span>
+                          )}
+                      </div>
                     </td>
 
                     <td className="py-3.5 px-4">{renderStatusBadge(plan.isActive)}</td>
@@ -313,6 +399,22 @@ export default function PlansPage() {
                         >
                           <Edit2 className="h-4 w-4" />
                         </button>
+
+                        {(plan.activeSubscribersCount || 0) === 0 &&
+                          ((plan.totalSubscribersCount ?? 0) === 0 || plan.isActive) && (
+                            <button
+                              type="button"
+                              onClick={() => setSelectedPlanForDelete(plan)}
+                              title={
+                                (plan.totalSubscribersCount ?? 0) === 0
+                                  ? "حذف الباقة نهائياً (غير مستخدمة)"
+                                  : "إزالة وإخفاء الباقة (بدون مشتركين نشطين)"
+                              }
+                              className="p-1.5 rounded-lg text-red-600 hover:text-red-800 hover:bg-red-50 transition-all"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          )}
 
                         {plan.isActive ? (
                           <button
@@ -380,7 +482,17 @@ export default function PlansPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {stats.unusedActiveOrHardDeletable > 0 && (
+            <Button
+              variant="outline"
+              onClick={() => setIsBulkCleanupOpen(true)}
+              className="rounded-xl font-bold flex items-center gap-2 text-sm border-red-200 text-red-700 hover:bg-red-50 hover:border-red-300"
+            >
+              <Trash2 className="h-4 w-4" />
+              <span>مسح الباقات غير المستخدمة ({stats.unusedActiveOrHardDeletable})</span>
+            </Button>
+          )}
           <Button
             variant="lime"
             onClick={handleCreateNew}
@@ -392,81 +504,286 @@ export default function PlansPage() {
         </div>
       </div>
 
+      {successNotice && (
+        <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-2xl flex items-center justify-between gap-3 text-xs font-bold text-emerald-900">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+            <span>{successNotice}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSuccessNotice(null)}
+            className="text-emerald-700 hover:text-emerald-950 px-2 py-0.5 rounded-lg hover:bg-emerald-100"
+          >
+            إغلاق
+          </button>
+        </div>
+      )}
+
       {/* Top Stats Counters */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-        <div className="p-3.5 bg-white rounded-2xl border border-[#E1E5DF] shadow-subtle">
+        <button
+          type="button"
+          onClick={() => {
+            setStatusFilter("ALL");
+            setUsageFilter("ALL");
+          }}
+          className="text-start p-3.5 bg-white rounded-2xl border border-[#E1E5DF] hover:border-[#14181F] transition-colors shadow-subtle"
+        >
           <span className="text-[11px] font-bold text-[#5B6470] block">إجمالي الباقات</span>
           <b className="text-xl font-black text-[#14181F] font-mono mt-1 block">{stats.total}</b>
-        </div>
+        </button>
 
-        <div className="p-3.5 bg-white rounded-2xl border border-[#E1E5DF] shadow-subtle">
-          <span className="text-[11px] font-bold text-emerald-700 block">باقات نشطة</span>
-          <b className="text-xl font-black text-emerald-800 font-mono mt-1 block">{stats.active}</b>
-        </div>
+        <button
+          type="button"
+          onClick={() => {
+            setStatusFilter("ACTIVE");
+            setUsageFilter("USED");
+          }}
+          className={`text-start p-3.5 rounded-2xl border transition-colors shadow-subtle ${
+            usageFilter === "USED"
+              ? "bg-[#14181F] border-[#14181F] text-white"
+              : "bg-white border-[#E1E5DF] hover:border-emerald-500"
+          }`}
+        >
+          <span
+            className={`text-[11px] font-bold block ${
+              usageFilter === "USED" ? "text-[#C6F24E]" : "text-emerald-700"
+            }`}
+          >
+            مستخدمة حالياً
+          </span>
+          <b
+            className={`text-xl font-black font-mono mt-1 block ${
+              usageFilter === "USED" ? "text-white" : "text-emerald-800"
+            }`}
+          >
+            {stats.usedCount}
+          </b>
+        </button>
 
-        <div className="p-3.5 bg-white rounded-2xl border border-[#E1E5DF] shadow-subtle">
+        <button
+          type="button"
+          onClick={() => {
+            setStatusFilter("ACTIVE");
+            setUsageFilter("UNUSED");
+          }}
+          className={`text-start p-3.5 rounded-2xl border transition-colors shadow-subtle ${
+            usageFilter === "UNUSED"
+              ? "bg-red-700 border-red-700 text-white"
+              : "bg-white border-[#E1E5DF] hover:border-red-400"
+          }`}
+        >
+          <span
+            className={`text-[11px] font-bold block ${
+              usageFilter === "UNUSED" ? "text-red-100" : "text-red-600"
+            }`}
+          >
+            غير مستخدمة (نشطة)
+          </span>
+          <b
+            className={`text-xl font-black font-mono mt-1 block ${
+              usageFilter === "UNUSED" ? "text-white" : "text-red-700"
+            }`}
+          >
+            {stats.unusedActiveOrHardDeletable}
+          </b>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setStatusFilter("ACTIVE");
+            setUsageFilter("ALL");
+          }}
+          className="text-start p-3.5 bg-white rounded-2xl border border-[#E1E5DF] hover:border-[#14181F] transition-colors shadow-subtle"
+        >
+          <span className="text-[11px] font-bold text-[#14181F] block">باقات نشطة</span>
+          <b className="text-xl font-black text-[#14181F] font-mono mt-1 block">{stats.active}</b>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setStatusFilter("ARCHIVED");
+            setUsageFilter("ALL");
+          }}
+          className="text-start p-3.5 bg-white rounded-2xl border border-[#E1E5DF] hover:border-[#14181F] transition-colors shadow-subtle"
+        >
           <span className="text-[11px] font-bold text-gray-500 block">باقات مؤرشفة</span>
           <b className="text-xl font-black text-gray-600 font-mono mt-1 block">{stats.archived}</b>
-        </div>
+        </button>
 
         <div className="p-3.5 bg-white rounded-2xl border border-[#E1E5DF] shadow-subtle">
-          <span className="text-[11px] font-bold text-[#14181F] block">صالة جيم (GYM)</span>
-          <b className="text-xl font-black text-[#14181F] font-mono mt-1 block">{stats.gymCount}</b>
-        </div>
-
-        <div className="p-3.5 bg-white rounded-2xl border border-[#E1E5DF] shadow-subtle">
-          <span className="text-[11px] font-bold text-purple-700 block">تدريب خاص (PT)</span>
-          <b className="text-xl font-black text-purple-800 font-mono mt-1 block">{stats.ptCount}</b>
-        </div>
-
-        <div className="p-3.5 bg-white rounded-2xl border border-[#E1E5DF] shadow-subtle">
-          <span className="text-[11px] font-bold text-blue-700 block">حصص (CLASS)</span>
-          <b className="text-xl font-black text-blue-800 font-mono mt-1 block">{stats.classCount}</b>
+          <span className="text-[11px] font-bold text-purple-700 block">اشتراكات نشطة/مجمدة</span>
+          <b className="text-xl font-black text-purple-800 font-mono mt-1 block">
+            {stats.totalActiveSubscribers}
+          </b>
         </div>
       </div>
 
       {/* Filters & Search Toolbar */}
-      <div className="p-4 bg-white rounded-2xl border border-[#E1E5DF] shadow-subtle flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
-        <div className="relative flex-1 max-w-md">
-          <Search className="h-4 w-4 absolute start-3.5 top-3 text-[#5B6470]" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="بحث باسم الباقة..."
-            className="w-full ps-10 pe-3.5 py-2 bg-[#F2F4F1] border border-[#E1E5DF] rounded-xl text-sm font-medium text-[#14181F] focus:outline-none focus:border-[#14181F]"
-          />
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex items-center gap-1.5">
-            <span className="text-xs font-bold text-[#5B6470]">النوع:</span>
-            <SearchableSelect
-              value={kindFilter}
-              onChange={(e) => setKindFilter(e.target.value)}
-              className="px-3 py-1.5 bg-[#F2F4F1] border border-[#E1E5DF] rounded-xl text-xs font-bold text-[#14181F] focus:outline-none"
-            >
-              <option value="ALL">جميع الأنواع</option>
-              <option value="GYM">صالة جيم (GYM)</option>
-              <option value="PREMIUM">بريميوم / Bundle (جيم + برايفت)</option>
-              <option value="PT">تدريب خاص (PT)</option>
-              <option value="CLASS">حصص جماعية (CLASS)</option>
-            </SearchableSelect>
+      <div className="p-4 bg-white rounded-2xl border border-[#E1E5DF] shadow-subtle space-y-3">
+        <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
+          <div className="relative flex-1 max-w-md">
+            <Search className="h-4 w-4 absolute start-3.5 top-3 text-[#5B6470]" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="بحث باسم الباقة أو التصنيف الفرعي..."
+              className="w-full ps-10 pe-3.5 py-2 bg-[#F2F4F1] border border-[#E1E5DF] rounded-xl text-sm font-medium text-[#14181F] focus:outline-none focus:border-[#14181F]"
+            />
           </div>
 
-          <div className="flex items-center gap-1.5">
-            <span className="text-xs font-bold text-[#5B6470]">الحالة:</span>
-            <SearchableSelect
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="px-3 py-1.5 bg-[#F2F4F1] border border-[#E1E5DF] rounded-xl text-xs font-bold text-[#14181F] focus:outline-none"
-            >
-              <option value="ALL">الكل</option>
-              <option value="ACTIVE">النشطة فقط</option>
-              <option value="ARCHIVED">المؤرشفة فقط</option>
-            </SearchableSelect>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs font-bold text-[#5B6470]">النوع:</span>
+              <SearchableSelect
+                value={kindFilter}
+                onChange={(e) => setKindFilter(e.target.value)}
+                className="px-3 py-1.5 bg-[#F2F4F1] border border-[#E1E5DF] rounded-xl text-xs font-bold text-[#14181F] focus:outline-none"
+              >
+                <option value="ALL">جميع الأنواع</option>
+                <option value="GYM">صالة جيم (GYM)</option>
+                <option value="PREMIUM">بريميوم / Bundle (جيم + برايفت)</option>
+                <option value="PT">تدريب خاص (PT)</option>
+                <option value="CLASS">حصص جماعية (CLASS)</option>
+              </SearchableSelect>
+            </div>
+
+            {availableCategories.length > 0 && (
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-bold text-[#5B6470]">التصنيف الفرعي:</span>
+                <SearchableSelect
+                  value={categoryFilter}
+                  onValueChange={(val) => setCategoryFilter(val)}
+                  options={[
+                    { value: "ALL", label: `كل التصنيفات (${scopedPlans.length})` },
+                    ...availableCategories.map((c) => ({
+                      value: c.name,
+                      label: `${c.name} (${c.count})`,
+                    })),
+                  ]}
+                  className="px-3 py-1.5 bg-[#F2F4F1] border border-[#E1E5DF] rounded-xl text-xs font-bold text-[#14181F] focus:outline-none"
+                />
+              </div>
+            )}
+
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs font-bold text-[#5B6470]">الاستخدام:</span>
+              <SearchableSelect
+                value={usageFilter}
+                onValueChange={(val) => setUsageFilter(val as "ALL" | "USED" | "UNUSED")}
+                options={[
+                  { value: "ALL", label: "جميع الباقات" },
+                  { value: "USED", label: `المستخدمة فقط (${stats.usedCount})` },
+                  { value: "UNUSED", label: "غير المستخدمة (0 مشترك)" },
+                ]}
+                className="px-3 py-1.5 bg-[#F2F4F1] border border-[#E1E5DF] rounded-xl text-xs font-bold text-[#14181F] focus:outline-none"
+              />
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs font-bold text-[#5B6470]">الحالة:</span>
+              <SearchableSelect
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="px-3 py-1.5 bg-[#F2F4F1] border border-[#E1E5DF] rounded-xl text-xs font-bold text-[#14181F] focus:outline-none"
+              >
+                <option value="ACTIVE">النشطة فقط</option>
+                <option value="ALL">الكل (نشطة + مؤرشفة)</option>
+                <option value="ARCHIVED">المؤرشفة فقط</option>
+              </SearchableSelect>
+            </div>
           </div>
         </div>
+
+        {/* Quick usage filter bar */}
+        <div className="pt-2.5 border-t border-[#E1E5DF] flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-bold text-[#5B6470] me-1 inline-flex items-center gap-1">
+              <Users className="h-3.5 w-3.5" />
+              فلتر الاستخدام:
+            </span>
+            {(
+              [
+                { value: "ALL", label: "الكل" },
+                { value: "USED", label: `الباقات المستخدمة فقط (${stats.usedCount})` },
+                { value: "UNUSED", label: "غير المستخدمة (0 مشترك)" },
+              ] as const
+            ).map((opt) => {
+              const active = usageFilter === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setUsageFilter(opt.value)}
+                  className={`px-3 py-1 rounded-xl text-xs font-bold border transition-all ${
+                    active
+                      ? "bg-[#14181F] text-[#C6F24E] border-[#14181F]"
+                      : "bg-[#F6F8F5] text-[#5B6470] border-[#E1E5DF] hover:border-[#14181F]/40 hover:text-[#14181F]"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {usageFilter === "UNUSED" && stats.unusedActiveOrHardDeletable > 0 && (
+            <button
+              type="button"
+              onClick={() => setIsBulkCleanupOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold bg-red-50 text-red-700 border border-red-200 hover:bg-red-100 transition-colors"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>مسح كل الباقات غير المستخدمة ({stats.unusedActiveOrHardDeletable})</span>
+            </button>
+          )}
+        </div>
+
+        {/* Sub-category quick pills bar (matches legacy AllSect sections) */}
+        {availableCategories.length > 0 && (
+          <div className="pt-2.5 border-t border-[#E1E5DF] flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-bold text-[#5B6470] me-1">التصنيفات الفرعية:</span>
+            <button
+              type="button"
+              onClick={() => setCategoryFilter("ALL")}
+              className={`px-3 py-1 rounded-xl text-xs font-bold border transition-all ${
+                categoryFilter === "ALL"
+                  ? "bg-[#14181F] text-[#C6F24E] border-[#14181F]"
+                  : "bg-[#F6F8F5] text-[#5B6470] border-[#E1E5DF] hover:border-[#14181F]/40 hover:text-[#14181F]"
+              }`}
+            >
+              الكل ({scopedPlans.length})
+            </button>
+            {availableCategories.map((cat) => {
+              const active = categoryFilter === cat.name;
+              return (
+                <button
+                  key={cat.name}
+                  type="button"
+                  onClick={() => setCategoryFilter(active ? "ALL" : cat.name)}
+                  className={`px-3 py-1 rounded-xl text-xs font-bold border transition-all flex items-center gap-1.5 ${
+                    active
+                      ? "bg-[#14181F] text-[#C6F24E] border-[#14181F] shadow-xs"
+                      : "bg-white text-[#14181F] border-[#E1E5DF] hover:border-[#14181F]"
+                  }`}
+                >
+                  <span>{cat.name}</span>
+                  <span
+                    className={`text-[10px] font-mono px-1.5 py-0.2 rounded-md ${
+                      active ? "bg-white/20 text-[#C6F24E]" : "bg-[#F2F4F1] text-[#5B6470]"
+                    }`}
+                  >
+                    {cat.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Main Content: Grouped Plans Tables */}
@@ -514,6 +831,7 @@ export default function PlansPage() {
           fetchPlans();
         }}
         planToEdit={selectedPlanForEdit}
+        existingCategories={allCategoryNames}
       />
 
       <PlanDetailDrawer
@@ -538,6 +856,20 @@ export default function PlansPage() {
           fetchPlans();
         }}
         plan={selectedPlanForRestore}
+      />
+
+      <DeleteUnusedPlansDialog
+        isOpen={isBulkCleanupOpen || Boolean(selectedPlanForDelete)}
+        onClose={() => {
+          setIsBulkCleanupOpen(false);
+          setSelectedPlanForDelete(null);
+        }}
+        onSuccess={(message) => {
+          setSuccessNotice(message);
+          fetchPlans();
+        }}
+        singlePlan={selectedPlanForDelete}
+        allPlans={plans}
       />
     </div>
   );

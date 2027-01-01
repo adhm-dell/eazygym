@@ -35,6 +35,8 @@ export interface IntakeData {
   notes: string;
   assignmentMode: "AUTO" | "MANUAL" | "NONE";
   manualCoachId?: string;
+  countInRotation?: boolean;
+  overrideReason?: string;
 }
 
 interface FitnessProfileIntakeDialogProps {
@@ -64,9 +66,11 @@ export function FitnessProfileIntakeDialog({
   const [jobNature, setJobNature] = useState<string>("مكتبي وقليل الحركة");
   const [notes, setNotes] = useState<string>("");
 
-  // Coach Assignment Mode
+  // Coach Assignment Mode (2-level: ROTATION [AUTO | OVERRIDE] vs NO_ROTATION vs NONE)
   const [assignmentMode, setAssignmentMode] = useState<"AUTO" | "MANUAL" | "NONE">("AUTO");
+  const [countInRotation, setCountInRotation] = useState<boolean>(true);
   const [manualCoachId, setManualCoachId] = useState<string>("");
+  const [overrideReason, setOverrideReason] = useState<string>("");
 
   // Next coach in queue preview
   const [nextCoachInQueue, setNextCoachInQueue] = useState<{ id: string; name: string; isOnShift?: boolean; onBreak?: boolean } | null>(null);
@@ -154,6 +158,8 @@ export function FitnessProfileIntakeDialog({
         notes: notes.trim(),
         assignmentMode,
         manualCoachId: assignmentMode === "MANUAL" ? manualCoachId : undefined,
+        countInRotation: assignmentMode === "MANUAL" ? countInRotation : assignmentMode === "AUTO",
+        overrideReason: assignmentMode === "MANUAL" && overrideReason.trim() ? overrideReason.trim() : undefined,
       });
     } catch (err: any) {
       setError(err?.message || "حدث خطأ أثناء حفظ الملف البدني وإتمام الاشتراك");
@@ -407,141 +413,221 @@ export function FitnessProfileIntakeDialog({
               </div>
             )}
 
+            {/* 2-Level Decision: INSIDE ROTATION (Auto or Override) vs OUTSIDE ROTATION vs NONE */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              {/* Option 1: Auto Rotation */}
+              {/* Option 1: INSIDE ROTATION (Counts a turn in FITNESS_PROFILE queue — Auto OR Manual Override) */}
               <div
                 onClick={() => {
-                  if (!hasOnShiftCoach) return;
-                  setAssignmentMode("AUTO");
+                  if (assignmentMode === "AUTO" || (assignmentMode === "MANUAL" && countInRotation)) return;
+                  setCountInRotation(true);
+                  if (hasOnShiftCoach) {
+                    setAssignmentMode("AUTO");
+                  } else {
+                    setAssignmentMode("MANUAL");
+                  }
                 }}
-                className={`p-3 rounded-xl border-2 transition-all flex flex-col justify-between ${
-                  !hasOnShiftCoach
-                    ? "border-amber-200/80 bg-amber-50/50 opacity-60 cursor-not-allowed select-none"
-                    : assignmentMode === "AUTO"
-                    ? "border-[#14181F] bg-white shadow-sm ring-1 ring-[#14181F] cursor-pointer"
-                    : "border-transparent bg-white/60 hover:bg-white cursor-pointer"
+                className={`p-3 rounded-xl border-2 transition-all cursor-pointer flex flex-col justify-between md:col-span-2 ${
+                  assignmentMode === "AUTO" || (assignmentMode === "MANUAL" && countInRotation)
+                    ? "border-[#14181F] bg-white shadow-sm ring-1 ring-[#14181F]"
+                    : "border-transparent bg-white/60 hover:bg-white"
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <div
                       className={`h-4 w-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
-                        !hasOnShiftCoach
-                          ? "border-amber-400 bg-amber-100"
-                          : assignmentMode === "AUTO"
+                        assignmentMode === "AUTO" || (assignmentMode === "MANUAL" && countInRotation)
                           ? "border-[#14181F] bg-[#14181F]"
                           : "border-[#5B6470]"
                       }`}
                     >
-                      {!hasOnShiftCoach ? (
-                        <Lock className="h-2.5 w-2.5 text-amber-700" />
-                      ) : (
-                        assignmentMode === "AUTO" && <div className="h-1.5 w-1.5 rounded-full bg-[#C6F24E]" />
+                      {(assignmentMode === "AUTO" || (assignmentMode === "MANUAL" && countInRotation)) && (
+                        <div className="h-1.5 w-1.5 rounded-full bg-[#C6F24E]" />
                       )}
                     </div>
                     <div>
-                      <div className="flex items-center gap-1.5">
-                        <b className="text-xs font-black text-[#14181F] block">ترشيح تلقائي بنظام الدور (Auto-Rotation)</b>
-                        {!hasOnShiftCoach && (
-                          <span className="text-[9px] font-bold bg-amber-200 text-amber-900 px-1 py-0.2 rounded">
-                            مغلق
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <b className="text-xs font-black text-[#14181F]">
+                          1. داخل الروتيشن (يُحسب دور في الطابور 🎯)
+                        </b>
+                        <span className="text-[9px] font-black bg-[#C6F24E] text-[#14181F] px-1.5 py-0.5 rounded">
+                          ينقل الكابتن لآخر الدور
+                        </span>
+                      </div>
+                      <span className="text-[11px] text-[#5B6470] block">
+                        سواء ترشيح تلقائي أو اختيار كابتن معين بالاسم (Override)، يُحسب عليه دور في طابور الفيتنس بروفايل
+                      </span>
+                    </div>
+                  </div>
+                  <RotateCcw className="h-4 w-4 text-[#14181F] shrink-0" />
+                </div>
+
+                {/* Sub-mode Switcher: AUTO vs MANUAL OVERRIDE inside rotation */}
+                {(assignmentMode === "AUTO" || (assignmentMode === "MANUAL" && countInRotation)) && (
+                  <div className="mt-3 pt-2.5 border-t border-[#E1E5DF] space-y-2.5" onClick={(e) => e.stopPropagation()}>
+                    <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#F2F4F1] rounded-lg">
+                      <button
+                        type="button"
+                        disabled={!hasOnShiftCoach}
+                        onClick={() => {
+                          if (!hasOnShiftCoach) return;
+                          setCountInRotation(true);
+                          setAssignmentMode("AUTO");
+                        }}
+                        className={`py-1.5 px-2 rounded-md text-[11px] font-black flex items-center justify-center gap-1 transition-all ${
+                          !hasOnShiftCoach
+                            ? "opacity-50 cursor-not-allowed text-[#5B6470]"
+                            : assignmentMode === "AUTO"
+                            ? "bg-[#14181F] text-[#C6F24E] shadow-xs cursor-pointer"
+                            : "text-[#5B6470] hover:text-[#14181F] cursor-pointer"
+                        }`}
+                      >
+                        {!hasOnShiftCoach ? <Lock className="h-3 w-3" /> : <Sparkles className="h-3 w-3" />}
+                        <span>تلقائي بالدور (Auto)</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCountInRotation(true);
+                          setAssignmentMode("MANUAL");
+                        }}
+                        className={`py-1.5 px-2 rounded-md text-[11px] font-black flex items-center justify-center gap-1 transition-all cursor-pointer ${
+                          assignmentMode === "MANUAL" && countInRotation
+                            ? "bg-[#14181F] text-[#C6F24E] shadow-xs"
+                            : "text-[#5B6470] hover:text-[#14181F]"
+                        }`}
+                      >
+                        <UserCheck className="h-3 w-3" />
+                        <span>اختيار يدوي (Override + دور 🎯)</span>
+                      </button>
+                    </div>
+
+                    {assignmentMode === "AUTO" ? (
+                      <div className="text-[11px] bg-[#F8FAF6] p-2.5 rounded-lg border border-[#E1E5DF]">
+                        {isLoadingQueue ? (
+                          <span className="text-[#5B6470] flex items-center gap-1">
+                            <Loader2 className="h-3 w-3 animate-spin" /> جاري فحص ورديات المدربين...
+                          </span>
+                        ) : nextCoachInQueue ? (
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="text-[#5B6470]">الكابتن القادم في الدور:</span>
+                            <span className="font-bold text-[#14181F] flex items-center gap-1.5">
+                              {nextCoachInQueue.name}
+                              <span className="h-2 w-2 rounded-full bg-emerald-500" title="على الوردية حالياً" />
+                              {nextCoachInQueue.onBreak && (
+                                <span className="text-[10px] font-medium bg-amber-100 text-amber-800 px-1.5 py-0.2 rounded">
+                                  ☕ استراحة
+                                </span>
+                              )}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-amber-800 font-bold flex items-center gap-1">
+                            <Lock className="h-3 w-3 text-amber-700 shrink-0" /> الروتيشن التلقائي مقفل لعدم توفر كابتن على الوردية — يمكنك استخدام «اختيار يدوي (Override)»
                           </span>
                         )}
                       </div>
-                      <span className="text-[11px] text-[#5B6470]">
-                        {!hasOnShiftCoach ? "مغلق لعدم توفر مدربين على الوردية" : "ترشيح المدرب المستحق في الدور تلقائياً"}
-                      </span>
-                    </div>
+                    ) : (
+                      <div className="space-y-2">
+                        <SearchableSelect
+                          value={manualCoachId}
+                          onChange={(e) => setManualCoachId(e.target.value)}
+                          placeholder="ابحث واختر الكابتن (سيُحسب عليه دور في الروتيشن)..."
+                          className="w-full text-xs font-bold p-1.5 bg-[#F2F4F1] border border-[#14181F] rounded-lg"
+                        >
+                          <option value="">-- اختر الكابتن (Override داخل الروتيشن) --</option>
+                          {coaches.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              كابتن {c.name} {nextCoachInQueue?.id === c.id ? "⭐ (المستحق بالدور)" : ""}
+                            </option>
+                          ))}
+                        </SearchableSelect>
+                        <input
+                          type="text"
+                          value={overrideReason}
+                          onChange={(e) => setOverrideReason(e.target.value)}
+                          placeholder="سبب اختيار الكابتن يدوياً (اختياري — يُسجّل في Audit Log، مثال: مناسب لإصابة الركبة)..."
+                          className="w-full text-[11px] px-2.5 py-1.5 bg-[#F8FAF6] border border-[#E1E5DF] rounded-lg focus:outline-none focus:border-[#14181F]"
+                        />
+                        <p className="text-[10px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-2 py-1">
+                          🎯 سيتم احتساب دور على الكابتن المختار ونقله لآخر طابور الفيتنس بروفايل وتسجيل التجاوز في سجل المراجعة (Audit Log).
+                        </p>
+                      </div>
+                    )}
                   </div>
-                  {hasOnShiftCoach ? (
-                    <RotateCcw className="h-4 w-4 text-[#5B6470] shrink-0" />
-                  ) : (
-                    <Lock className="h-4 w-4 text-amber-600 shrink-0" />
-                  )}
-                </div>
+                )}
+              </div>
 
-                <div className="mt-3 pt-2 border-t border-[#E1E5DF] text-[11px]">
-                  {isLoadingQueue ? (
-                    <span className="text-[#5B6470] flex items-center gap-1">
-                      <Loader2 className="h-3 w-3 animate-spin" /> جاري فحص ورديات المدربين...
-                    </span>
-                  ) : nextCoachInQueue ? (
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-[#5B6470]">الكابتن القادم في الدور:</span>
-                      <span className="font-bold text-[#14181F] flex items-center gap-1.5">
-                        {nextCoachInQueue.name}
-                        <span className="h-2 w-2 rounded-full bg-emerald-500" title="على الوردية حالياً" />
-                        {nextCoachInQueue.onBreak && (
-                          <span className="text-[10px] font-medium bg-amber-100 text-amber-800 px-1.5 py-0.2 rounded" title="في استراحة مؤقتة داخل الجيم">
-                            ☕ استراحة
-                          </span>
+              {/* Right Column Stack: Option 2 (Outside Rotation) + Option 3 (No Coach) */}
+              <div className="space-y-2.5 flex flex-col justify-between">
+                {/* Option 2: OUTSIDE ROTATION (No turn consumed) */}
+                <div
+                  onClick={() => {
+                    setCountInRotation(false);
+                    setAssignmentMode("MANUAL");
+                  }}
+                  className={`p-3 rounded-xl border-2 transition-all cursor-pointer flex-1 flex flex-col justify-between ${
+                    assignmentMode === "MANUAL" && !countInRotation
+                      ? "border-[#14181F] bg-white shadow-sm ring-1 ring-[#14181F]"
+                      : "border-transparent bg-white/60 hover:bg-white"
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <div
+                        className={`h-4 w-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                          assignmentMode === "MANUAL" && !countInRotation
+                            ? "border-[#14181F] bg-[#14181F]"
+                            : "border-[#5B6470]"
+                        }`}
+                      >
+                        {assignmentMode === "MANUAL" && !countInRotation && (
+                          <div className="h-1.5 w-1.5 rounded-full bg-[#C6F24E]" />
                         )}
-                      </span>
+                      </div>
+                      <div>
+                        <b className="text-xs font-black text-[#14181F] block">
+                          2. خارج الروتيشن (بدون دور)
+                        </b>
+                        <span className="text-[10px] text-[#5B6470]">
+                          رغبة العضو — لا يدخل في حسبة الطابور نهائياً
+                        </span>
+                      </div>
                     </div>
-                  ) : (
-                    <span className="text-amber-800 font-bold flex items-center gap-1">
-                      <Lock className="h-3 w-3 text-amber-700 shrink-0" /> الروتيشن مقفل: لا يوجد كابتن على الوردية
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              {/* Option 2: Manual Override */}
-              <div
-                onClick={() => setAssignmentMode("MANUAL")}
-                className={`p-3 rounded-xl border-2 transition-all cursor-pointer flex flex-col justify-between ${
-                  assignmentMode === "MANUAL"
-                    ? "border-[#14181F] bg-white shadow-sm ring-1 ring-[#14181F]"
-                    : "border-transparent bg-white/60 hover:bg-white"
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <div
-                      className={`h-4 w-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
-                        assignmentMode === "MANUAL" ? "border-[#14181F] bg-[#14181F]" : "border-[#5B6470]"
-                      }`}
-                    >
-                      {assignmentMode === "MANUAL" && <div className="h-1.5 w-1.5 rounded-full bg-[#C6F24E]" />}
-                    </div>
-                    <div>
-                      <b className="text-xs font-black text-[#14181F] block">تعيين كابتن محدد يدوياً (Manual Override)</b>
-                      <span className="text-[11px] text-[#5B6470]">تجاوز الدور واختيار كابتن معين بالاسم</span>
-                    </div>
+                    <UserCheck className="h-4 w-4 text-[#5B6470] shrink-0" />
                   </div>
-                  <UserCheck className="h-4 w-4 text-[#14181F] shrink-0" />
-                </div>
 
-                <div className="mt-3 pt-2 border-t border-[#E1E5DF]">
-                  {assignmentMode === "MANUAL" ? (
-                    <SearchableSelect
-                      value={manualCoachId}
-                      onChange={(e) => setManualCoachId(e.target.value)}
-                      className="w-full text-xs font-bold p-1.5 bg-[#F2F4F1] border border-[#14181F] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#C6F24E]"
-                    >
-                      <option value="">-- اختر الكابتن المسؤول --</option>
-                      {coaches.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          كابتن {c.name}
-                        </option>
-                      ))}
-                    </SearchableSelect>
-                  ) : (
-                    <span className="text-[11px] text-[#5B6470]">اضغط هنا لتحديد مدرب معين بالاسم للعضو</span>
+                  {assignmentMode === "MANUAL" && !countInRotation && (
+                    <div className="mt-2.5 pt-2 border-t border-[#E1E5DF] space-y-1.5" onClick={(e) => e.stopPropagation()}>
+                      <SearchableSelect
+                        value={manualCoachId}
+                        onChange={(e) => setManualCoachId(e.target.value)}
+                        placeholder="اختر الكابتن..."
+                        className="w-full text-xs font-bold p-1.5 bg-[#F2F4F1] border border-[#14181F] rounded-lg"
+                      >
+                        <option value="">-- اختر الكابتن --</option>
+                        {coaches.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            كابتن {c.name}
+                          </option>
+                        ))}
+                      </SearchableSelect>
+                      <p className="text-[10px] text-[#5B6470]">
+                        🚫 لن يتأثر ترتيب الكابتن في طابور الروتيشن.
+                      </p>
+                    </div>
                   )}
                 </div>
-              </div>
 
-              {/* Option 3: No Coach (لا يرغب في كابتن) */}
-              <div
-                onClick={() => setAssignmentMode("NONE")}
-                className={`p-3 rounded-xl border-2 transition-all cursor-pointer flex flex-col justify-between ${
-                  assignmentMode === "NONE"
-                    ? "border-[#14181F] bg-white shadow-sm ring-1 ring-[#14181F]"
-                    : "border-transparent bg-white/60 hover:bg-white"
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
+                {/* Option 3: No Coach (لا يرغب في كابتن) */}
+                <div
+                  onClick={() => setAssignmentMode("NONE")}
+                  className={`p-3 rounded-xl border-2 transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                    assignmentMode === "NONE"
+                      ? "border-[#14181F] bg-white shadow-sm ring-1 ring-[#14181F]"
+                      : "border-transparent bg-white/60 hover:bg-white"
+                  }`}
+                >
                   <div className="flex items-center gap-2">
                     <div
                       className={`h-4 w-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
@@ -551,21 +637,11 @@ export function FitnessProfileIntakeDialog({
                       {assignmentMode === "NONE" && <div className="h-1.5 w-1.5 rounded-full bg-[#C6F24E]" />}
                     </div>
                     <div>
-                      <b className="text-xs font-black text-[#14181F] block">لا يرغب في كابتن (بدون تعيين)</b>
-                      <span className="text-[11px] text-[#5B6470]">تخطي التعيين وجلسة التعارف بطلب العضو</span>
+                      <b className="text-xs font-black text-[#14181F] block">لا يرغب في كابتن</b>
+                      <span className="text-[10px] text-[#5B6470]">تخطي تعيين أي مدرب</span>
                     </div>
                   </div>
                   <UserX className="h-4 w-4 text-[#5B6470] shrink-0" />
-                </div>
-
-                <div className="mt-3 pt-2 border-t border-[#E1E5DF] text-[11px]">
-                  {assignmentMode === "NONE" ? (
-                    <span className="text-emerald-700 font-bold flex items-center gap-1">
-                      <Check className="h-3.5 w-3.5 stroke-[3]" /> تم اختيار عدم إسناد مدرب للعضو
-                    </span>
-                  ) : (
-                    <span className="text-[11px] text-[#5B6470]">اضغط هنا إذا طلب العضو عدم إسناد أي كابتن</span>
-                  )}
                 </div>
               </div>
             </div>

@@ -252,14 +252,14 @@ export class PayrollService {
 
       // 2. If COACH: calculate PT Commission, Class Commission, and Adjustments
       if (staff.role === StaffRole.COACH) {
-        // Eligible entries: dueDate <= monthEnd, status != VOID, payrollRunId == null
+        // Eligible entries: dueDate within [monthStart, monthEnd], unpaid (PENDING/EARNED), not yet assigned to a payroll run
         const entries = await this.prisma.commissionEntry.findMany({
           where: {
             gymId,
             coachId: staff.id,
-            status: { not: CommissionEntryStatus.VOID },
+            status: { in: [CommissionEntryStatus.PENDING, CommissionEntryStatus.EARNED] },
             payrollRunId: null,
-            dueDate: { lte: monthEnd },
+            dueDate: { gte: monthStart, lte: monthEnd },
           },
           include: {
             subscription: {
@@ -575,8 +575,8 @@ export class PayrollService {
             gymId,
             coachId,
             payrollRunId: null,
-            status: { not: CommissionEntryStatus.VOID },
-            dueDate: { lte: monthEnd },
+            status: { in: [CommissionEntryStatus.PENDING, CommissionEntryStatus.EARNED] },
+            dueDate: { gte: monthStart, lte: monthEnd },
           },
           include: {
             subscription: {

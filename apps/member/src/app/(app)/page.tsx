@@ -21,7 +21,8 @@ import {
   type MemberTab,
 } from "../../components/member-home-dashboard";
 import { KashierRenewalDialog } from "../../components/kashier-renewal-dialog";
-import type { MemberDashboardSummary } from "@gym/contracts";
+import { MemberReviewModal } from "../../components/member-review-modal";
+import type { MemberDashboardSummary, PendingReviewPrompt } from "@gym/contracts";
 import {
   QrCode,
   Calendar,
@@ -88,6 +89,9 @@ export default function MemberPortalPage() {
   const [trainingOverview, setTrainingOverview] = useState<any>(null);
   const [dashboardSummary, setDashboardSummary] =
     useState<MemberDashboardSummary | null>(null);
+  const [pendingReviews, setPendingReviews] = useState<PendingReviewPrompt[]>([]);
+  const [isReviewModalOpen, setIsReviewModalOpen] = useState(false);
+  const hasAutoOpenedReviewRef = useRef(false);
 
   const [isOffline, setIsOffline] = useState(false);
   const [freezeDays, setFreezeDays] = useState(7);
@@ -172,6 +176,7 @@ export default function MemberPortalPage() {
         summaryRes,
         plansRes,
         coachesRes,
+        reviewsRes,
       ] = await Promise.all([
         memberApi.getSubscriptions().catch(() => []),
         memberApi.getInvoices().catch(() => []),
@@ -190,6 +195,7 @@ export default function MemberPortalPage() {
         memberApi.getDashboardSummary().catch(() => null),
         memberApi.getAvailablePlans().catch(() => []),
         memberApi.getAvailableCoaches().catch(() => []),
+        memberApi.getPendingReviews().catch(() => ({ pending: [], submitted: [] })),
       ]);
 
       setSubscriptions(Array.isArray(subs) ? subs : []);
@@ -204,6 +210,14 @@ export default function MemberPortalPage() {
       if (summaryRes) setDashboardSummary(summaryRes);
       setAvailablePlans(Array.isArray(plansRes) ? plansRes : []);
       setAvailableCoaches(Array.isArray(coachesRes) ? coachesRes : []);
+      const pendingList: PendingReviewPrompt[] = Array.isArray(reviewsRes?.pending)
+        ? reviewsRes.pending
+        : [];
+      setPendingReviews(pendingList);
+      if (pendingList.length > 0 && !hasAutoOpenedReviewRef.current) {
+        hasAutoOpenedReviewRef.current = true;
+        setIsReviewModalOpen(true);
+      }
 
       const activeSub =
         (Array.isArray(subs) ? subs : []).find((s) => s.status === "ACTIVE") ||
@@ -750,6 +764,8 @@ export default function MemberPortalPage() {
                 onOpenKashierCheckout={(opts) => setKashierModal(opts)}
                 onNavigateTab={(tab) => setActiveTab(tab)}
                 getStatusBadge={getStatusBadge}
+                pendingReviews={pendingReviews}
+                onOpenReviewModal={() => setIsReviewModalOpen(true)}
               />
             )}
 
@@ -1694,6 +1710,17 @@ export default function MemberPortalPage() {
         }
         kashierConfigured={dashboardSummary?.kashier.configured ?? false}
         kashierMode={dashboardSummary?.kashier.mode ?? "test"}
+      />
+      {/* 7-Day Member Feedback & Review Modal */}
+      <MemberReviewModal
+        isOpen={isReviewModalOpen}
+        prompts={pendingReviews}
+        onClose={() => setIsReviewModalOpen(false)}
+        onSubmitted={() => {
+          setPendingReviews([]);
+          showToast("شكراً لمشاركتك! تم استلام تقييمك بنجاح ⭐");
+          loadMemberData();
+        }}
       />
     </div>
   );

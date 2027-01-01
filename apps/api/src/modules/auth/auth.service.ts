@@ -9,6 +9,7 @@ import {
 import { JwtService } from "@nestjs/jwt";
 import * as bcrypt from "bcryptjs";
 import { PrismaService } from "../../prisma/prisma.service";
+import { AuditService } from "../audit/audit.service";
 import { ENV } from "../../config/env";
 import type { LoginRequest, MemberLoginRequest } from "@gym/contracts";
 
@@ -23,7 +24,8 @@ export class AuthService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly jwtService: JwtService
+    private readonly jwtService: JwtService,
+    private readonly auditService: AuditService
   ) {}
 
   /**
@@ -252,6 +254,26 @@ export class AuthService {
       where: { id: staff.id },
       data: { lastLoginAt: new Date() },
     });
+
+    // Log critical admin account logins only (avoid cluttering AuditLog with routine coach/reception logins)
+    if (
+      staff.gymId &&
+      (staff.role === "GYM_ADMIN" || staff.role === "SUPER_ADMIN")
+    ) {
+      await this.auditService.logSafe({
+        gymId: staff.gymId,
+        actorId: staff.id,
+        action: "ADMIN_LOGIN",
+        entityType: "Staff",
+        entityId: staff.id,
+        after: {
+          name: staff.name,
+          email: staff.email,
+          role: staff.role,
+          loggedInAt: new Date().toISOString(),
+        },
+      });
+    }
 
     const accessToken = this.jwtService.sign(
       {

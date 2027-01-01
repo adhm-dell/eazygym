@@ -18,8 +18,10 @@ import { ZodValidationPipe } from "../../common/pipes/zod-validation.pipe";
 import {
   CreateStaffSchema,
   UpdateStaffSchema,
+  BulkUpdateStaffSchema,
   type CreateStaffDto,
   type UpdateStaffDto,
+  type BulkUpdateStaffDto,
 } from "@gym/contracts";
 
 @ApiTags("Staff")
@@ -51,6 +53,16 @@ export class StaffController {
     @Body(new ZodValidationPipe(CreateStaffSchema)) dto: CreateStaffDto
   ) {
     return this.staffService.create(req.gymId, req.user?.id || req.user?.sub, dto);
+  }
+
+  @Patch("bulk")
+  @Roles("GYM_ADMIN", "SUPER_ADMIN")
+  @ApiOperation({ summary: "Bulk update multiple staff members (status, role, baseSalary)" })
+  async bulkUpdateStaff(
+    @Req() req: any,
+    @Body(new ZodValidationPipe(BulkUpdateStaffSchema)) dto: BulkUpdateStaffDto
+  ) {
+    return this.staffService.bulkUpdate(req.gymId, req.user?.id || req.user?.sub, dto);
   }
 
   @Patch(":id")

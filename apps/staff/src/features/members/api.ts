@@ -21,6 +21,15 @@ export const membersApi = {
     })),
   listStaff: () => http.get<any[]>("/staff"),
   listPlans: () => http.get<any[]>("/plans"),
+  getStats: () =>
+    http.get<{
+      total: number;
+      active: number;
+      expired: number;
+      overdue: number;
+      frozen: number;
+      blocked: number;
+    }>("/members/stats"),
 
   listMembersPage: async (filters?: {
     query?: string;

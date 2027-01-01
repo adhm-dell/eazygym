@@ -90,6 +90,8 @@ interface CartLine {
   startDate?: string;
   coachId?: string;
   coachName?: string;
+  countInRotation?: boolean;
+  overrideReason?: string;
   classSlotId?: string;
   className?: string;
   freezeMaxCount?: number;
@@ -127,6 +129,7 @@ export default function PosSellPage() {
   // Active view & filters
   const [activeTab, setActiveTab] = useState<"plans" | "services" | "products">("plans");
   const [planKindFilter, setPlanKindFilter] = useState<"ALL" | "GYM" | "PREMIUM" | "PT" | "CLASS">("ALL");
+  const [planCategoryFilter, setPlanCategoryFilter] = useState<string>("ALL");
   const [catalogSearch, setCatalogSearch] = useState("");
 
   // Customer selection
@@ -197,8 +200,10 @@ export default function PosSellPage() {
   } | null>(null);
   const [isLoadingRenewalPreview, setIsLoadingRenewalPreview] = useState(false);
 
-  // PT Rotation Assignment
+  // PT Rotation Assignment (2-level: ROTATION [AUTO | OVERRIDE] vs NO_ROTATION)
   const [ptAssignMode, setPtAssignMode] = useState<"ROTATION" | "MANUAL">("ROTATION");
+  const [ptRotationSubMode, setPtRotationSubMode] = useState<"AUTO" | "OVERRIDE">("AUTO");
+  const [ptOverrideReason, setPtOverrideReason] = useState<string>("");
   const [suggestedPtCoach, setSuggestedPtCoach] = useState<any | null>(null);
   const [isLoadingPtSuggestion, setIsLoadingPtSuggestion] = useState(false);
 
@@ -238,19 +243,30 @@ export default function PosSellPage() {
   // Manual coach assignment from rotation result
   const [manualAssignProfileId, setManualAssignProfileId] = useState<string | null>(null);
   const [selectedManualCoachId, setSelectedManualCoachId] = useState<string>("");
+  const [manualAssignCountInRotation, setManualAssignCountInRotation] = useState<boolean>(true);
+  const [manualAssignOverrideReason, setManualAssignOverrideReason] = useState<string>("");
   const [isManualAssignLoading, setIsManualAssignLoading] = useState(false);
 
   const handleConfirmManualAssign = async () => {
     if (!manualAssignProfileId || !selectedManualCoachId) return;
     setIsManualAssignLoading(true);
     try {
-      await coachOpsApi.assignManually(manualAssignProfileId, { coachId: selectedManualCoachId });
+      await coachOpsApi.assignManually(manualAssignProfileId, {
+        coachId: selectedManualCoachId,
+        countInRotation: manualAssignCountInRotation,
+        overrideReason: manualAssignOverrideReason.trim() || null,
+      });
       toast({
-        title: "تم تعيين المدرب بنجاح",
-        description: "تم تعيين المدرب ومنح الجلسات المجانية للعضو الجديد",
+        title: manualAssignCountInRotation
+          ? "تم تعيين المدرب (روتيشن يدوي — محسوب دور 🎯)"
+          : "تم تعيين المدرب (خارج الروتيشن)",
+        description: manualAssignCountInRotation
+          ? "تم تعيين المدرب ونقله لآخر طابور الفيتنس بروفايل وتسجيل التجاوز في Audit Log"
+          : "تم تعيين المدرب خارج حسبة الروتيشن دون تغيير ترتيب الطابور",
         variant: "success",
       });
       setManualAssignProfileId(null);
+      setManualAssignOverrideReason("");
     } catch (err: any) {
       toast({
         title: "فشل تعيين المدرب",
@@ -783,6 +799,7 @@ export default function PosSellPage() {
 
     // If PT plan, fetch fair rotation recommendation
     if (plan.kind === "PT") {
+      setPtOverrideReason("");
       setIsLoadingPtSuggestion(true);
       coachOpsApi
         .suggestPtCoach(selectedMember?.id)
@@ -791,16 +808,19 @@ export default function PosSellPage() {
             setSuggestedPtCoach(res.recommendedCoach);
             setPlanCoachId(res.recommendedCoach.id);
             setPtAssignMode("ROTATION");
+            setPtRotationSubMode("AUTO");
           } else {
             setSuggestedPtCoach(null);
             setPlanCoachId(coaches[0]?.id || "");
-            setPtAssignMode("MANUAL"); // Lock rotation and switch to manual when off-shift
+            setPtAssignMode("ROTATION");
+            setPtRotationSubMode("OVERRIDE"); // Auto locked when off-shift; staff can pick Override (counts turn) or No Rotation
           }
         })
         .catch(() => {
           setSuggestedPtCoach(null);
           setPlanCoachId(coaches[0]?.id || "");
-          setPtAssignMode("MANUAL");
+          setPtAssignMode("ROTATION");
+          setPtRotationSubMode("OVERRIDE");
         })
         .finally(() => {
           setIsLoadingPtSuggestion(false);
@@ -812,16 +832,27 @@ export default function PosSellPage() {
   const handleConfirmAddPlan = () => {
     if (!configuringPlan) return;
 
-    if (configuringPlan.kind === "PT" && ptAssignMode === "ROTATION" && !suggestedPtCoach?.isOnShift) {
+    const isPtAutoRotation =
+      configuringPlan.kind === "PT" &&
+      ptAssignMode === "ROTATION" &&
+      ptRotationSubMode === "AUTO";
+    const isPtOverrideRotation =
+      configuringPlan.kind === "PT" &&
+      ptAssignMode === "ROTATION" &&
+      ptRotationSubMode === "OVERRIDE";
+    const isPtNoRotation =
+      configuringPlan.kind === "PT" && ptAssignMode === "MANUAL";
+
+    if (isPtAutoRotation && !suggestedPtCoach?.isOnShift) {
       toast({
-        title: "الروتيشن مغلق",
-        description: "لا يوجد مدربون على الوردية حالياً لتطبيق الروتيشن التلقائي. يرجى اختيار كابتن يدوياً.",
+        title: "الروتيشن التلقائي مغلق",
+        description: "لا يوجد مدربون على الوردية حالياً. يمكنك اختيار «اختيار يدوي (Override — يُحسب دور)» أو «خارج الروتيشن».",
         variant: "warning",
       });
       return;
     }
 
-    if (configuringPlan.kind === "PT" && ptAssignMode === "MANUAL" && !planCoachId) {
+    if ((isPtOverrideRotation || isPtNoRotation) && !planCoachId) {
       toast({
         title: "يرجى اختيار الكابتن",
         description: "يرجى تحديد الكابتن المسؤول عن تدريب المتدرب من القائمة.",
@@ -839,18 +870,19 @@ export default function PosSellPage() {
       return;
     }
 
-    const isPtRotation = configuringPlan.kind === "PT" && ptAssignMode === "ROTATION";
-    const previewCoachId = isPtRotation ? suggestedPtCoach?.id : planCoachId;
-    const resolvedCoachId = isPtRotation ? "AUTO" : planCoachId;
+    const previewCoachId = isPtAutoRotation ? suggestedPtCoach?.id : planCoachId;
+    const resolvedCoachId = isPtAutoRotation ? "AUTO" : planCoachId;
 
     const coach =
       coaches.find((c) => c.id === previewCoachId) ||
       (suggestedPtCoach?.id === previewCoachId ? suggestedPtCoach : null);
     const cls = classSchedules.find((cs) => cs.id === planClassSlotId);
 
-    const coachDisplayName = isPtRotation
-      ? `${coach?.name || "ترشيح ذكي"} (بالدور 🎯)`
-      : coach?.name || "بدون مدرب";
+    const coachDisplayName = isPtAutoRotation
+      ? `${coach?.name || "ترشيح ذكي"} (بالدور تلقائي 🎯)`
+      : isPtOverrideRotation
+      ? `${coach?.name || "كابتن"} (روتيشن يدوي 🎯)`
+      : `${coach?.name || "بدون مدرب"} (خارج الروتيشن)`;
 
     const title =
       configuringPlan.kind === "PT"
@@ -870,7 +902,15 @@ export default function PosSellPage() {
         quantity: 1,
         startDate: planStartDate,
         coachId: configuringPlan.kind === "PT" ? resolvedCoachId : undefined,
-        coachName: configuringPlan.kind === "PT" ? (isPtRotation ? `${coach?.name || "كابتن"} (بالدور)` : coach?.name) : undefined,
+        coachName: configuringPlan.kind === "PT" ? coachDisplayName : undefined,
+        countInRotation:
+          configuringPlan.kind === "PT"
+            ? isPtAutoRotation || isPtOverrideRotation
+            : undefined,
+        overrideReason:
+          isPtOverrideRotation && ptOverrideReason.trim()
+            ? ptOverrideReason.trim()
+            : undefined,
         classSlotId: configuringPlan.kind === "CLASS" ? planClassSlotId : undefined,
         className: configuringPlan.kind === "CLASS" ? cls?.name : undefined,
         freezeMaxCount: configuringPlan.freezeMaxCount,
@@ -1220,6 +1260,8 @@ export default function PosSellPage() {
             ? {
                 startDate: i.startDate,
                 coachId: i.coachId,
+                countInRotation: i.countInRotation,
+                overrideReason: i.overrideReason,
                 classSlotIds: i.classSlotId ? [i.classSlotId] : undefined,
                 freezeMaxCount: i.freezeMaxCount,
                 freezeMaxTotalDays: i.freezeMaxTotalDays,
@@ -1452,15 +1494,23 @@ export default function PosSellPage() {
         skipFitnessRotation: intakeData.assignmentMode === "MANUAL" && Boolean(intakeData.manualCoachId),
       });
 
-      // 3. If Manual Override was chosen, immediately assign the chosen coach
+      // 3. If Manual assignment was chosen (either Rotation Override OR Outside Rotation), assign coach explicitly
       if (intakeData.assignmentMode === "MANUAL" && intakeData.manualCoachId) {
         const profile = await coachOpsApi.getFitnessProfile(selectedMember.id);
         if (profile?.id) {
-          await coachOpsApi.assignManually(profile.id, { coachId: intakeData.manualCoachId });
+          await coachOpsApi.assignManually(profile.id, {
+            coachId: intakeData.manualCoachId,
+            countInRotation: Boolean(intakeData.countInRotation),
+            overrideReason: intakeData.overrideReason || null,
+          });
           const coachObj = coaches.find((c) => c.id === intakeData.manualCoachId);
           toast({
-            title: "تم تعيين الكابتن يدوياً",
-            description: `تم تعيين الكابتن ${coachObj?.name || ""} للمتدرب الجديد بنجاح`,
+            title: intakeData.countInRotation
+              ? "تم تعيين الكابتن (روتيشن يدوي — محسوب دور 🎯)"
+              : "تم تعيين الكابتن (خارج الروتيشن)",
+            description: intakeData.countInRotation
+              ? `تم تعيين الكابتن ${coachObj?.name || ""} ونقله لآخر طابور الفيتنس بروفايل`
+              : `تم تعيين الكابتن ${coachObj?.name || ""} بدون التأثير على طابور الروتيشن`,
             variant: "success",
           });
         }
@@ -2164,32 +2214,93 @@ export default function PosSellPage() {
               { id: "PT", label: "برايفت (PT)", count: ptCount, activeCls: "bg-purple-600 text-white border-purple-600" },
               { id: "CLASS", label: "كلاسيس", count: classCount, activeCls: "bg-blue-600 text-white border-blue-600" },
             ];
+            const kindFiltered = activePlans.filter((p) => {
+              if (planKindFilter === "GYM") return p.kind === "GYM";
+              if (planKindFilter === "PREMIUM") return p.kind === "PT" && Boolean(p.grantsFloorAccess);
+              if (planKindFilter === "PT") return p.kind === "PT" && !p.grantsFloorAccess;
+              if (planKindFilter === "CLASS") return p.kind === "CLASS";
+              return true;
+            });
+            const catCounts = new Map<string, number>();
+            for (const p of kindFiltered) {
+              const cat = p.category?.trim();
+              if (cat) catCounts.set(cat, (catCounts.get(cat) || 0) + 1);
+            }
+            const subCategories = Array.from(catCounts.entries())
+              .map(([name, count]) => ({ name, count }))
+              .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, "ar"));
             return (
-              <div className="flex flex-wrap items-center gap-2">
-                {pills.map((pill) => {
-                  const isActive = planKindFilter === pill.id;
-                  return (
-                    <button
-                      key={pill.id}
-                      type="button"
-                      onClick={() => setPlanKindFilter(pill.id)}
-                      className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer flex items-center gap-1.5 ${
-                        isActive
-                          ? `${pill.activeCls} shadow-sm`
-                          : "bg-white text-[#5B6470] border-[#E1E5DF] hover:border-[#14181F]/40 hover:text-[#14181F]"
-                      }`}
-                    >
-                      <span>{pill.label}</span>
-                      <span
-                        className={`text-[11px] font-mono px-1.5 py-0.2 rounded-md ${
-                          isActive ? "bg-white/20" : "bg-[#F2F4F1] text-[#14181F]"
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {pills.map((pill) => {
+                    const isActive = planKindFilter === pill.id;
+                    return (
+                      <button
+                        key={pill.id}
+                        type="button"
+                        onClick={() => {
+                          setPlanKindFilter(pill.id);
+                          setPlanCategoryFilter("ALL");
+                        }}
+                        className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer flex items-center gap-1.5 ${
+                          isActive
+                            ? `${pill.activeCls} shadow-sm`
+                            : "bg-white text-[#5B6470] border-[#E1E5DF] hover:border-[#14181F]/40 hover:text-[#14181F]"
                         }`}
                       >
-                        {pill.count}
-                      </span>
+                        <span>{pill.label}</span>
+                        <span
+                          className={`text-[11px] font-mono px-1.5 py-0.2 rounded-md ${
+                            isActive ? "bg-white/20" : "bg-[#F2F4F1] text-[#14181F]"
+                          }`}
+                        >
+                          {pill.count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {subCategories.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    <span className="text-[11px] font-bold text-[#5B6470] me-1">التصنيف الفرعي:</span>
+                    <button
+                      type="button"
+                      onClick={() => setPlanCategoryFilter("ALL")}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
+                        planCategoryFilter === "ALL"
+                          ? "bg-[#14181F] text-[#C6F24E] border-[#14181F]"
+                          : "bg-[#F6F8F5] text-[#5B6470] border-[#E1E5DF] hover:border-[#14181F]/40"
+                      }`}
+                    >
+                      الكل ({kindFiltered.length})
                     </button>
-                  );
-                })}
+                    {subCategories.map((cat) => {
+                      const active = planCategoryFilter === cat.name;
+                      return (
+                        <button
+                          key={cat.name}
+                          type="button"
+                          onClick={() => setPlanCategoryFilter(active ? "ALL" : cat.name)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer flex items-center gap-1 ${
+                            active
+                              ? "bg-[#14181F] text-[#C6F24E] border-[#14181F]"
+                              : "bg-white text-[#14181F] border-[#E1E5DF] hover:border-[#14181F]"
+                          }`}
+                        >
+                          <span>{cat.name}</span>
+                          <span
+                            className={`text-[10px] font-mono px-1 rounded ${
+                              active ? "bg-white/20 text-[#C6F24E]" : "bg-[#F2F4F1] text-[#5B6470]"
+                            }`}
+                          >
+                            {cat.count}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             );
           })()}
@@ -2292,11 +2403,21 @@ export default function PosSellPage() {
             {activeTab === "plans" && (() => {
               const filteredPlans = plans.filter((p) => {
                 if (p.isActive === false) return false;
-                if (!p.name.toLowerCase().includes(catalogSearch.toLowerCase())) return false;
-                if (planKindFilter === "GYM") return p.kind === "GYM";
-                if (planKindFilter === "PREMIUM") return p.kind === "PT" && Boolean(p.grantsFloorAccess);
-                if (planKindFilter === "PT") return p.kind === "PT" && !p.grantsFloorAccess;
-                if (planKindFilter === "CLASS") return p.kind === "CLASS";
+                const q = catalogSearch.trim().toLowerCase();
+                if (
+                  q &&
+                  !p.name.toLowerCase().includes(q) &&
+                  !(p.category || "").toLowerCase().includes(q)
+                ) {
+                  return false;
+                }
+                if (planKindFilter === "GYM" && p.kind !== "GYM") return false;
+                if (planKindFilter === "PREMIUM" && !(p.kind === "PT" && Boolean(p.grantsFloorAccess))) return false;
+                if (planKindFilter === "PT" && !(p.kind === "PT" && !p.grantsFloorAccess)) return false;
+                if (planKindFilter === "CLASS" && p.kind !== "CLASS") return false;
+                if (planCategoryFilter !== "ALL" && (p.category?.trim() || "") !== planCategoryFilter) {
+                  return false;
+                }
                 return true;
               });
 
@@ -2987,101 +3108,175 @@ export default function PosSellPage() {
                 </div>
               )}
 
-              {/* Mode Selector Tabs */}
+              {/* Top Level Selector: INSIDE ROTATION vs OUTSIDE ROTATION */}
               <div className="grid grid-cols-2 gap-2 p-1 bg-white rounded-xl border border-[#E1E5DF]">
                 <button
                   type="button"
-                  disabled={!suggestedPtCoach?.isOnShift}
                   onClick={() => {
-                    if (!suggestedPtCoach?.isOnShift) return;
                     setPtAssignMode("ROTATION");
-                    if (suggestedPtCoach) setPlanCoachId(suggestedPtCoach.id);
+                    if (suggestedPtCoach?.isOnShift) {
+                      setPtRotationSubMode("AUTO");
+                      setPlanCoachId(suggestedPtCoach.id);
+                    } else {
+                      setPtRotationSubMode("OVERRIDE");
+                    }
                   }}
-                  className={`py-2 px-3 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
-                    !suggestedPtCoach?.isOnShift
-                      ? "opacity-50 cursor-not-allowed bg-gray-100 text-[#5B6470]"
-                      : ptAssignMode === "ROTATION"
-                      ? "bg-[#14181F] text-[#C6F24E] shadow-sm cursor-pointer"
-                      : "text-[#5B6470] hover:text-[#14181F] cursor-pointer"
+                  className={`py-2 px-3 rounded-lg text-xs font-black transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                    ptAssignMode === "ROTATION"
+                      ? "bg-[#14181F] text-[#C6F24E] shadow-sm"
+                      : "text-[#5B6470] hover:text-[#14181F]"
                   }`}
                 >
-                  {!suggestedPtCoach?.isOnShift ? (
-                    <Lock className="h-3.5 w-3.5 text-amber-700" />
-                  ) : (
-                    <RotateCcw className="h-3.5 w-3.5" />
-                  )}
-                  <span>ترشيح تلقائي بالدور (Rotation)</span>
-                  {!suggestedPtCoach?.isOnShift && (
-                    <span className="text-[9px] bg-amber-200 text-amber-900 px-1 py-0.2 rounded font-bold">
-                      مغلق
-                    </span>
-                  )}
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>1. داخل الروتيشن (يُحسب دور 🎯)</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setPtAssignMode("MANUAL")}
-                  className={`py-2 px-3 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                  className={`py-2 px-3 rounded-lg text-xs font-black transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                     ptAssignMode === "MANUAL"
                       ? "bg-[#14181F] text-[#C6F24E] shadow-sm"
                       : "text-[#5B6470] hover:text-[#14181F]"
                   }`}
                 >
                   <UserCheck className="h-3.5 w-3.5" />
-                  <span>اختيار يدوي لكابتن محدد</span>
+                  <span>2. خارج الروتيشن (بدون دور 🚫)</span>
                 </button>
               </div>
 
-              {/* Rotation Mode Preview Card */}
+              {/* INSIDE ROTATION: Sub-selector (AUTO vs MANUAL OVERRIDE) */}
               {ptAssignMode === "ROTATION" && (
-                <div className="p-3.5 bg-white rounded-xl border border-[#E1E5DF] space-y-2.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-bold text-[#5B6470]">الكابتن المقترح بالدور الآن:</span>
-                    {isLoadingPtSuggestion ? (
-                      <span className="text-xs text-[#5B6470] flex items-center gap-1">
-                        <Loader2 className="h-3 w-3 animate-spin" /> جاري فحص الورديات وطابور الدور...
-                      </span>
-                    ) : suggestedPtCoach && suggestedPtCoach.isOnShift ? (
-                      <span className="font-bold text-sm text-[#14181F] flex items-center gap-1.5">
-                        كابتن {suggestedPtCoach.name}
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
-                          على الوردية الآن
-                        </span>
-                        {suggestedPtCoach.onBreak && (
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800" title="في استراحة مؤقتة داخل الجيم">
-                            ☕ في استراحة
-                          </span>
-                        )}
-                      </span>
-                    ) : (
-                      <span className="text-xs text-amber-800 font-bold flex items-center gap-1">
-                        <Lock className="h-3 w-3 text-amber-700 shrink-0" /> الروتيشن مقفل: لا يوجد كابتن على الوردية
-                      </span>
-                    )}
+                <div className="p-3.5 bg-white rounded-xl border border-[#E1E5DF] space-y-3">
+                  <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#F2F4F1] rounded-lg">
+                    <button
+                      type="button"
+                      disabled={!suggestedPtCoach?.isOnShift}
+                      onClick={() => {
+                        if (!suggestedPtCoach?.isOnShift) return;
+                        setPtRotationSubMode("AUTO");
+                        setPlanCoachId(suggestedPtCoach.id);
+                      }}
+                      className={`py-1.5 px-2 rounded-md text-[11px] font-black flex items-center justify-center gap-1 transition-all ${
+                        !suggestedPtCoach?.isOnShift
+                          ? "opacity-50 cursor-not-allowed text-[#5B6470]"
+                          : ptRotationSubMode === "AUTO"
+                          ? "bg-[#14181F] text-[#C6F24E] shadow-xs cursor-pointer"
+                          : "text-[#5B6470] hover:text-[#14181F] cursor-pointer"
+                      }`}
+                    >
+                      {!suggestedPtCoach?.isOnShift ? (
+                        <Lock className="h-3 w-3 text-amber-700" />
+                      ) : (
+                        <Sparkles className="h-3 w-3" />
+                      )}
+                      <span>تلقائي بالدور (Auto)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPtRotationSubMode("OVERRIDE")}
+                      className={`py-1.5 px-2 rounded-md text-[11px] font-black flex items-center justify-center gap-1 transition-all cursor-pointer ${
+                        ptRotationSubMode === "OVERRIDE"
+                          ? "bg-[#14181F] text-[#C6F24E] shadow-xs"
+                          : "text-[#5B6470] hover:text-[#14181F]"
+                      }`}
+                    >
+                      <UserCheck className="h-3 w-3" />
+                      <span>اختيار يدوي (Override + دور 🎯)</span>
+                    </button>
                   </div>
 
-                  {suggestedPtCoach && suggestedPtCoach.isOnShift && (
-                    <div className="flex items-center gap-2 pt-1 border-t border-[#E1E5DF]/70 text-[11px] text-[#5B6470]">
-                      <span className="bg-[#F2F4F1] px-2 py-0.5 rounded-md font-medium">
-                        👥 المتدربين النشطين لديه: <b>{suggestedPtCoach.activeTraineesCount ?? 0}</b> (الأقل ضغطاً)
-                      </span>
-                      <span className="bg-[#F2F4F1] px-2 py-0.5 rounded-md font-medium">
-                        🎯 ترتيبه في الدور: رقم <b>{suggestedPtCoach.queuePosition ?? 1}</b>
-                      </span>
+                  {ptRotationSubMode === "AUTO" ? (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-bold text-[#5B6470]">الكابتن المقترح بالدور الآن:</span>
+                        {isLoadingPtSuggestion ? (
+                          <span className="text-xs text-[#5B6470] flex items-center gap-1">
+                            <Loader2 className="h-3 w-3 animate-spin" /> جاري فحص الورديات وطابور الدور...
+                          </span>
+                        ) : suggestedPtCoach && suggestedPtCoach.isOnShift ? (
+                          <span className="font-bold text-sm text-[#14181F] flex items-center gap-1.5">
+                            كابتن {suggestedPtCoach.name}
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                              على الوردية الآن
+                            </span>
+                            {suggestedPtCoach.onBreak && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+                                ☕ في استراحة
+                              </span>
+                            )}
+                          </span>
+                        ) : (
+                          <span className="text-xs text-amber-800 font-bold flex items-center gap-1">
+                            <Lock className="h-3 w-3 text-amber-700 shrink-0" /> الروتيشن التلقائي مقفل — استخدم «اختيار يدوي (Override)»
+                          </span>
+                        )}
+                      </div>
+
+                      {suggestedPtCoach && suggestedPtCoach.isOnShift && (
+                        <div className="flex items-center gap-2 pt-1 border-t border-[#E1E5DF]/70 text-[11px] text-[#5B6470]">
+                          <span className="bg-[#F2F4F1] px-2 py-0.5 rounded-md font-medium">
+                            👥 المتدربين النشطين لديه: <b>{suggestedPtCoach.activeTraineesCount ?? 0}</b>
+                          </span>
+                          <span className="bg-[#F2F4F1] px-2 py-0.5 rounded-md font-medium">
+                            🎯 ترتيبه في الدور: رقم <b>{suggestedPtCoach.queuePosition ?? 1}</b>
+                          </span>
+                        </div>
+                      )}
+
+                      <p className="text-[11px] text-[#5B6470]">
+                        💡 يتم نقل المدرب لآخر طابور البرايفت فور إتمام الاشتراك (دون المساس بطابور الفيتنس بروفايل).
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-bold text-[#14181F]">
+                          اختر الكابتن الأنسب (Override داخل الروتيشن):
+                        </span>
+                        {suggestedPtCoach && (
+                          <button
+                            type="button"
+                            onClick={() => setPlanCoachId(suggestedPtCoach.id)}
+                            className="text-[11px] font-bold text-blue-600 hover:text-blue-800 flex items-center gap-1 cursor-pointer"
+                          >
+                            <Sparkles className="h-3 w-3" />
+                            <span>المستحق بالدور ({suggestedPtCoach.name})</span>
+                          </button>
+                        )}
+                      </div>
+                      <SearchableSelect
+                        value={planCoachId}
+                        onChange={(e) => setPlanCoachId(e.target.value)}
+                        className="w-full px-3 py-2 bg-[#F8FAF6] border border-[#14181F] rounded-xl text-[13px] font-bold"
+                      >
+                        <option value="">-- اختر الكابتن --</option>
+                        {coaches.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            كابتن {c.name} {suggestedPtCoach?.id === c.id ? "⭐ (المستحق في الدور)" : ""}
+                          </option>
+                        ))}
+                      </SearchableSelect>
+                      <input
+                        type="text"
+                        value={ptOverrideReason}
+                        onChange={(e) => setPtOverrideReason(e.target.value)}
+                        placeholder="سبب التجاوز اليدوي (اختياري — يُسجّل في سجل المراجعة Audit Log)..."
+                        className="w-full px-3 py-1.5 bg-[#F8FAF6] border border-[#E1E5DF] rounded-xl text-xs focus:outline-none focus:border-[#14181F]"
+                      />
+                      <p className="text-[11px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5">
+                        🎯 سيُحسب دور على الكابتن المختار في طابور روتيشن الـ PT وينتقل لآخر الطابور، ويُسجّل هذا الـ Override في Audit Log.
+                      </p>
                     </div>
                   )}
-
-                  <p className="text-[11px] text-[#5B6470] pt-0.5">
-                    💡 يضمن نظام الروتيشن توزيع المشتركين بعدالة بناءً على أولوية الأقل متدربين وترتيب الدور، ويقوم بنقل المدرب لآخر الطابور فور إتمام الاشتراك.
-                  </p>
                 </div>
               )}
 
-              {/* Manual Mode Dropdown with Auto-Suggest quick button */}
+              {/* OUTSIDE ROTATION: Manual Pick without consuming turn */}
               {ptAssignMode === "MANUAL" && (
-                <div className="space-y-2">
+                <div className="space-y-2 p-3.5 bg-white rounded-xl border border-[#E1E5DF]">
                   <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold text-[#5B6470]">حدد الكابتن الذي طلبه العضو:</span>
+                    <span className="text-[11px] font-bold text-[#5B6470]">حدد الكابتن المطلوب (خارج الروتيشن):</span>
                     {suggestedPtCoach && (
                       <button
                         type="button"
@@ -3096,8 +3291,9 @@ export default function PosSellPage() {
                   <SearchableSelect
                     value={planCoachId}
                     onChange={(e) => setPlanCoachId(e.target.value)}
-                    className="w-full px-3 py-2 bg-white border border-[#14181F] rounded-xl text-[13px] font-bold focus:outline-none focus:ring-2 focus:ring-[#C6F24E]"
+                    className="w-full px-3 py-2 bg-white border border-[#14181F] rounded-xl text-[13px] font-bold"
                   >
+                    <option value="">-- اختر الكابتن --</option>
                     {coaches.map((c) => (
                       <option key={c.id} value={c.id}>
                         كابتن {c.name} {suggestedPtCoach?.id === c.id ? "⭐ (المستحق في الدور)" : ""}
@@ -3105,7 +3301,7 @@ export default function PosSellPage() {
                     ))}
                   </SearchableSelect>
                   <p className="text-[11px] text-[#5B6470] pt-1">
-                    📌 ملاحظة: اختيار المدرب يدوياً (بناءً على رغبة العضو) لا يُحسب كدور في الروتيشن، ويبقى ترتيب المدرب في الطابور كما هو دون تغيير.
+                    🚫 ملاحظة: هذا الاختيار خارج الروتيشن تماماً (مثلاً رغبة العضو في كابتن محدد) — لا يُحسب دور ولا يتغير ترتيب الطابور نهائياً.
                   </p>
                 </div>
               )}
@@ -3476,6 +3672,43 @@ export default function PosSellPage() {
             <label className="text-xs font-bold text-[#14181F] block mb-1">
               الكابتن المكلّف:
             </label>
+            <div className="space-y-2 mb-3">
+              <label className="text-xs font-bold text-[#14181F] block">
+                هل يُحسب هذا التعيين كدور في الروتيشن؟
+              </label>
+              <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#F2F4F1] rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => setManualAssignCountInRotation(true)}
+                  className={`py-1.5 px-2 rounded-lg text-[11px] font-black cursor-pointer ${
+                    manualAssignCountInRotation
+                      ? "bg-[#14181F] text-[#C6F24E]"
+                      : "text-[#5B6470]"
+                  }`}
+                >
+                  🎯 داخل الروتيشن (يُحسب دور)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setManualAssignCountInRotation(false)}
+                  className={`py-1.5 px-2 rounded-lg text-[11px] font-black cursor-pointer ${
+                    !manualAssignCountInRotation
+                      ? "bg-[#14181F] text-[#C6F24E]"
+                      : "text-[#5B6470]"
+                  }`}
+                >
+                  🚫 خارج الروتيشن (بدون دور)
+                </button>
+              </div>
+              <input
+                type="text"
+                value={manualAssignOverrideReason}
+                onChange={(e) => setManualAssignOverrideReason(e.target.value)}
+                placeholder="سبب التعيين اليدوي (اختياري — يُسجّل في Audit Log)..."
+                className="w-full text-xs px-2.5 py-2 bg-[#F8FAF6] border border-[#E1E5DF] rounded-xl"
+              />
+            </div>
+
             <SearchableSelect
               value={selectedManualCoachId}
               onChange={(e) => setSelectedManualCoachId(e.target.value)}

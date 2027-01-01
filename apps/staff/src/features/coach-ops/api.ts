@@ -65,6 +65,7 @@ export interface RotationAssignmentItem {
   profileId: string;
   coachId: string;
   source: "ROTATION" | "MANUAL";
+  countsForRotation?: boolean;
   status: "PENDING" | "ACCEPTED" | "REJECTED" | "SUPERSEDED";
   rejectionReason?: string | null;
   createdAt: string;

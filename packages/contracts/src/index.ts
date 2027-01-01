@@ -91,6 +91,19 @@ export const UpdateStaffSchema = z.object({
 });
 export type UpdateStaffDto = z.infer<typeof UpdateStaffSchema>;
 
+export const BulkUpdateStaffSchema = z
+  .object({
+    ids: z.array(z.string().min(1)).min(1),
+    isActive: z.boolean().optional(),
+    role: StaffRoleSchema.optional(),
+    baseSalary: z.number().int().nonnegative().optional(),
+  })
+  .refine(
+    (v) => v.isActive !== undefined || v.role !== undefined || v.baseSalary !== undefined,
+    { message: "At least one field (isActive, role, or baseSalary) must be provided" }
+  );
+export type BulkUpdateStaffDto = z.infer<typeof BulkUpdateStaffSchema>;
+
 export const UpdateGymSettingsSchema = z.object({
   name: z.string().optional(),
   defaultMinUpfrontPercent: z.number().min(0).max(100).optional(),
@@ -364,6 +377,8 @@ export const CreateInvoiceItemSchema = z.object({
       freezeMaxTotalDays: z.number().int().min(0).optional(),
       bundleId: z.string().optional(),
       skipFitnessRotation: z.boolean().optional(),
+      countInRotation: z.boolean().optional(),
+      overrideReason: z.string().trim().max(300).optional().nullable(),
     })
     .optional(),
 });
@@ -476,6 +491,7 @@ export type PlanIncludedServiceItemDto = z.infer<
 export const CreatePlanSchema = z.object({
   name: z.string().min(1),
   kind: PlanKindSchema,
+  category: z.string().trim().max(100).nullable().optional(),
   price: z.number().int().nonnegative(),
   durationDays: z.number().int().positive(),
   grantsFloorAccess: z.boolean().optional(),
@@ -708,6 +724,8 @@ export type CreateFitnessAssessmentDto = z.infer<
 
 export const AssignFitnessProfileSchema = z.object({
   coachId: z.string().min(1),
+  countInRotation: z.boolean().optional().default(false),
+  overrideReason: z.string().trim().max(300).optional().nullable(),
 });
 export type AssignFitnessProfileDto = z.infer<
   typeof AssignFitnessProfileSchema
@@ -846,6 +864,7 @@ export interface Plan {
   gymId: string;
   name: string;
   kind: PlanKind;
+  category?: string | null;
   price: Minor;
   durationDays: number;
   grantsFloorAccess: boolean;
@@ -865,6 +884,7 @@ export interface Plan {
   maxInvitations?: number;
   freePtSessions?: number;
   activeSubscribersCount?: number;
+  totalSubscribersCount?: number;
   includedServices?: {
     serviceId: string;
     serviceName: string;
@@ -2129,3 +2149,168 @@ export const UpdateBackupConfigSchema = z.object({
   autoBackupRetentionDays: z.number().int().min(1).max(365).optional(),
 });
 export type UpdateBackupConfigDto = z.infer<typeof UpdateBackupConfigSchema>;
+
+// ---------------------------------------------------------------------------
+// Audit Log Contracts
+// ---------------------------------------------------------------------------
+
+export interface AuditLogActorInfo {
+  id: string;
+  name: string;
+  email: string | null;
+  role: string;
+}
+
+export interface AuditLogItem {
+  id: string;
+  gymId: string | null;
+  actorId: string | null;
+  actor: AuditLogActorInfo | null;
+  action: string;
+  entityType: string;
+  entityId: string;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+  createdAt: string;
+}
+
+export interface AuditLogListResponse {
+  items: AuditLogItem[];
+  total: number;
+  page: number;
+  limit: number;
+  stats: {
+    totalToday: number;
+    rotationOverridesToday: number;
+    subscriptionEditsToday: number;
+    adminAccessToday: number;
+  };
+}
+
+
+// ---------------------------------------------------------------------------
+// Member Feedback, Reviews & Automatic Monthly Coach Scorecard
+// ---------------------------------------------------------------------------
+
+export const ReviewTargetTypeSchema = z.enum(["GYM", "COACH"]);
+export type ReviewTargetType = z.infer<typeof ReviewTargetTypeSchema>;
+
+export const SubmitMemberReviewItemSchema = z.object({
+  subscriptionId: z.string().min(1),
+  targetType: ReviewTargetTypeSchema,
+  coachId: z.string().optional().nullable(),
+  overallRating: z.number().int().min(1).max(5),
+  subRatings: z.record(z.string(), z.number().int().min(1).max(5)).optional(),
+  comment: z.string().trim().max(1500).optional().nullable(),
+  isAnonymous: z.boolean().optional().default(false),
+});
+export type SubmitMemberReviewItemDto = z.infer<typeof SubmitMemberReviewItemSchema>;
+
+export const SubmitMemberReviewsBatchSchema = z.object({
+  reviews: z.array(SubmitMemberReviewItemSchema).min(1).max(10),
+});
+export type SubmitMemberReviewsBatchDto = z.infer<typeof SubmitMemberReviewsBatchSchema>;
+
+export interface PendingReviewPrompt {
+  subscriptionId: string;
+  planName: string;
+  planKind: PlanKind;
+  grantsFloorAccess: boolean;
+  startDate: string;
+  daysSinceStart: number;
+  targetType: ReviewTargetType;
+  coachId: string | null;
+  coachName: string | null;
+}
+
+export interface MemberReviewItem {
+  id: string;
+  gymId: string;
+  memberId: string;
+  memberName: string;
+  memberCode: string;
+  subscriptionId: string;
+  planName: string;
+  targetType: ReviewTargetType;
+  coachId: string | null;
+  coachName: string | null;
+  overallRating: number;
+  subRatings: Record<string, number> | null;
+  comment: string | null;
+  isAnonymous: boolean;
+  createdAt: string;
+}
+
+export interface PendingReviewsResponse {
+  pending: PendingReviewPrompt[];
+  submitted: MemberReviewItem[];
+}
+
+export interface ReviewsSummary {
+  totalReviews: number;
+  avgOverallRating: number;
+  gymReviewsCount: number;
+  avgGymRating: number;
+  coachReviewsCount: number;
+  avgCoachRating: number;
+  lowRatingCount: number;
+  ratingDistribution: Record<number, number>;
+}
+
+export interface AdminReviewsListResponse {
+  summary: ReviewsSummary;
+  items: MemberReviewItem[];
+}
+
+export interface CoachMonthlyScorecardItem {
+  rank: number;
+  coachId: string;
+  coachName: string;
+  coachEmail: string;
+  isActive: boolean;
+  totalScore: number; // 0..100
+  grade: "ممتاز" | "جيد جداً" | "جيد" | "يحتاج متابعة";
+  isTopPerformer: boolean;
+  reviewsScore: number; // 0..40
+  salesScore: number; // 0..35
+  disciplineScore: number; // 0..25
+  metrics: {
+    reviewsCount: number;
+    avgRating: number;
+    positiveReviewsCount: number;
+    lowReviewsCount: number;
+    collectedRevenueMinor: Minor;
+    activeTraineesCount: number;
+    deductionsCount: number;
+    deductionsTotalMinor: Minor;
+    bonusesCount: number;
+    bonusesTotalMinor: Minor;
+    rejectedAssignmentsCount: number;
+    completedSessionsCount: number;
+    noShowSessionsCount: number;
+  };
+  highlights: string[];
+  warnings: string[];
+}
+
+export interface CoachMonthlyScorecardResponse {
+  year: number;
+  month: number;
+  weights: {
+    reviews: number;
+    sales: number;
+    discipline: number;
+  };
+  topCoach: CoachMonthlyScorecardItem | null;
+  coaches: CoachMonthlyScorecardItem[];
+}
+
+export interface CoachOwnReviewsResponse {
+  avgRating: number;
+  totalReviews: number;
+  lowRatingCount: number;
+  positiveReviewsCount: number;
+  subRatingAverages: Record<string, number>;
+  recentReviews: MemberReviewItem[];
+  monthlyScorecard: CoachMonthlyScorecardItem | null;
+}

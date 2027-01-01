@@ -69,6 +69,17 @@ export class MembersController {
     });
   }
 
+  @Get("stats")
+  @Roles("GYM_ADMIN", "RECEPTION", "COACH", "SUPER_ADMIN")
+  @ApiOperation({ summary: "Get accurate DB-level KPI counts for members across the gym" })
+  async getMemberStats(@Req() req: any) {
+    return this.membersService.getStats(
+      req.gymId,
+      req.user?.role,
+      req.user?.sub || req.user?.id
+    );
+  }
+
   @Post()
   @Roles("GYM_ADMIN", "RECEPTION", "SUPER_ADMIN")
   @ApiOperation({ summary: "Create new member with auto-generated code and empty wallet" })

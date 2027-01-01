@@ -21,16 +21,35 @@ import { ClassScheduleDialog } from "../../classes/components/class-schedule-dia
 import { classesApi, type ClassScheduleItem } from "../../classes/api";
 import type { Plan, Service, CreatePlanDto, UpdatePlanDto } from "@gym/contracts";
 
+const DEFAULT_LEGACY_CATEGORIES = [
+  "جيم رجال",
+  "جيم سيدات",
+  "اشتراكات برايفيت",
+  "عروض البلاك فرايداي",
+  "عروض رأس السنة",
+  "عروض إجازة نصف العام",
+  "العروض المميزة",
+  "اشتراكات VIP",
+  "علاج طبيعي / تأهيل",
+  "كيك بوكسينج",
+  "بوكس",
+  "فنون دفاع عن النفس",
+  "جيم اطفالي",
+  "خاص بالإدارة",
+];
+
 interface PlanFormSheetProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess: (savedPlan: Plan) => void;
   planToEdit?: Plan | null;
+  existingCategories?: string[];
 }
 
 interface FormValues {
   name: string;
   kind: "GYM" | "PT" | "CLASS";
+  category: string;
   priceEgp: number | string;
   durationDays: number;
   grantsFloorAccess: boolean;
@@ -56,7 +75,12 @@ export function PlanFormSheet({
   onClose,
   onSuccess,
   planToEdit,
+  existingCategories = [],
 }: PlanFormSheetProps) {
+  const categorySuggestions = useMemo(() => {
+    const set = new Set<string>([...existingCategories, ...DEFAULT_LEGACY_CATEGORIES]);
+    return Array.from(set);
+  }, [existingCategories]);
   const isEditing = Boolean(planToEdit);
   const [gymDefaultUpfront, setGymDefaultUpfront] = useState<number>(30);
   const [servicesList, setServicesList] = useState<Service[]>([]);
@@ -81,6 +105,7 @@ export function PlanFormSheet({
     defaultValues: {
       name: "",
       kind: "GYM",
+      category: "",
       priceEgp: "",
       durationDays: 30,
       grantsFloorAccess: true,
@@ -119,6 +144,7 @@ export function PlanFormSheet({
       reset({
         name: planToEdit.name,
         kind: planToEdit.kind,
+        category: planToEdit.category || "",
         priceEgp: (planToEdit.price / 100).toString(),
         durationDays: planToEdit.durationDays,
         grantsFloorAccess: planToEdit.grantsFloorAccess,
@@ -150,6 +176,7 @@ export function PlanFormSheet({
       reset({
         name: "",
         kind: "GYM",
+        category: "",
         priceEgp: "",
         durationDays: 30,
         grantsFloorAccess: true,
@@ -286,6 +313,7 @@ export function PlanFormSheet({
     const payload: CreatePlanDto = {
       name: data.name.trim(),
       kind: data.kind,
+      category: data.category?.trim() || null,
       price: pricePiasters,
       durationDays: Number(data.durationDays),
       grantsFloorAccess: data.grantsFloorAccess,
@@ -434,6 +462,37 @@ export function PlanFormSheet({
                 className="w-full px-3.5 py-2.5 bg-[#F2F4F1] border border-[#E1E5DF] rounded-xl text-sm font-medium text-[#14181F] focus:outline-none focus:border-[#14181F]"
               />
               {errors.name && <p className="text-xs text-red-500 mt-1">{errors.name.message}</p>}
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-[#5B6470] mb-1">
+                التصنيف الفرعي (الفئة — متوافق مع تصنيفات النظام القديم)
+              </label>
+              <input
+                type="text"
+                {...register("category")}
+                placeholder="مثال: جيم رجال، جيم سيدات، اشتراكات برايفيت، عروض البلاك فرايداي..."
+                className="w-full px-3.5 py-2 bg-[#F2F4F1] border border-[#E1E5DF] rounded-xl text-sm font-medium text-[#14181F] focus:outline-none focus:border-[#14181F]"
+              />
+              <div className="flex flex-wrap gap-1.5 mt-2">
+                {categorySuggestions.slice(0, 14).map((cat) => {
+                  const selected = (watch("category") || "").trim() === cat;
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setValue("category", selected ? "" : cat)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all ${
+                        selected
+                          ? "bg-[#14181F] text-[#C6F24E] border-[#14181F]"
+                          : "bg-white text-[#5B6470] border-[#E1E5DF] hover:border-[#14181F] hover:text-[#14181F]"
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">

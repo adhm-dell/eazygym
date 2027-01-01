@@ -41,6 +41,8 @@ import { ChatModule } from "./modules/chat/chat.module";
 import { OnlinePaymentsModule } from "./modules/online-payments/online-payments.module";
 import { RealtimeModule } from "./modules/realtime/realtime.module";
 import { BackupsModule } from "./modules/backups/backups.module";
+import { LegacyImportModule } from "./modules/legacy-import/legacy-import.module";
+import { ReviewsModule } from "./modules/reviews/reviews.module";
 import { AppController } from "./app.controller";
 
 @Module({
@@ -83,6 +85,8 @@ import { AppController } from "./app.controller";
     ChatModule,
     OnlinePaymentsModule,
     BackupsModule,
+    LegacyImportModule,
+    ReviewsModule,
   ],
   controllers: [AppController],
   providers: [

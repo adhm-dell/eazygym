@@ -21,6 +21,9 @@ import {
   Clock,
   Calendar,
   Sparkles,
+  SlidersHorizontal,
+  PowerOff,
+  X,
 } from "lucide-react";
 import { Button, Badge, Dialog, useToast,
   SearchableSelect,
@@ -31,7 +34,12 @@ import { formatMoney } from "../../../lib/money";
 import { staffApi, type StaffMember } from "../../../features/staff/api";
 import { coachOpsApi } from "../../../features/coach-ops/api";
 import { useShift } from "../../../lib/shift-context";
-import type { StaffRole, CreateStaffDto, UpdateStaffDto } from "@gym/contracts";
+import type {
+  StaffRole,
+  CreateStaffDto,
+  UpdateStaffDto,
+  BulkUpdateStaffDto,
+} from "@gym/contracts";
 
 export default function StaffManagementPage() {
   const { t, locale } = useTranslation();
@@ -45,6 +53,16 @@ export default function StaffManagementPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState<string>("ALL");
+  const [statusFilter, setStatusFilter] = useState<"ALL" | "ACTIVE" | "INACTIVE">("ALL");
+
+  // Bulk Selection & Bulk Editor State
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [isBulkSubmitting, setIsBulkSubmitting] = useState(false);
+  const [isBulkDialogOpen, setIsBulkDialogOpen] = useState(false);
+  const [bulkStatusAction, setBulkStatusAction] = useState<"KEEP" | "ACTIVATE" | "DEACTIVATE">("DEACTIVATE");
+  const [bulkRoleAction, setBulkRoleAction] = useState<"KEEP" | StaffRole>("KEEP");
+  const [bulkSalaryEgp, setBulkSalaryEgp] = useState<string>("");
+  const [bulkError, setBulkError] = useState<string | null>(null);
 
   // Modal State
   const [isDialogOpen, setIsDialogOpen] = useState(false);
@@ -243,9 +261,19 @@ export default function StaffManagementPage() {
     }
   };
 
+  const activeAdminIds = useMemo(() => {
+    return staffList
+      .filter((s) => s.role === "GYM_ADMIN" && s.isActive)
+      .map((s) => s.id);
+  }, [staffList]);
+
+  const soleActiveAdminId = activeAdminIds.length === 1 ? activeAdminIds[0] : null;
+
   const filteredStaff = useMemo(() => {
     return staffList.filter((s) => {
       if (roleFilter !== "ALL" && s.role !== roleFilter) return false;
+      if (statusFilter === "ACTIVE" && !s.isActive) return false;
+      if (statusFilter === "INACTIVE" && s.isActive) return false;
       if (search.trim()) {
         const q = search.toLowerCase().trim();
         return (
@@ -256,7 +284,144 @@ export default function StaffManagementPage() {
       }
       return true;
     });
-  }, [staffList, roleFilter, search]);
+  }, [staffList, roleFilter, statusFilter, search]);
+
+  const selectableFilteredStaff = useMemo(
+    () => filteredStaff.filter((s) => s.id !== soleActiveAdminId),
+    [filteredStaff, soleActiveAdminId]
+  );
+
+  const selectedStaffMembers = useMemo(
+    () => staffList.filter((s) => selectedIds.has(s.id)),
+    [staffList, selectedIds]
+  );
+
+  const allVisibleSelected =
+    selectableFilteredStaff.length > 0 &&
+    selectableFilteredStaff.every((s) => selectedIds.has(s.id));
+
+  const someVisibleSelected =
+    selectableFilteredStaff.some((s) => selectedIds.has(s.id)) && !allVisibleSelected;
+
+  const toggleSelectOne = (id: string) => {
+    if (id === soleActiveAdminId) return;
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectAllVisible = () => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) {
+        for (const s of selectableFilteredStaff) next.delete(s.id);
+      } else {
+        for (const s of selectableFilteredStaff) next.add(s.id);
+      }
+      return next;
+    });
+  };
+
+  const clearSelection = () => setSelectedIds(new Set());
+
+  const handleQuickBulkStatus = async (isActive: boolean) => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+
+    setIsBulkSubmitting(true);
+    try {
+      const res = await staffApi.bulkUpdateStaff({ ids, isActive });
+      toast({
+        title: isActive
+          ? `تم تفعيل ${res.updatedCount} حساب بنجاح`
+          : `تم تعطيل ${res.updatedCount} حساب بنجاح`,
+        description: isActive
+          ? "أصبحت الحسابات المحددة نشطة ويمكنها تسجيل الدخول."
+          : "تم إيقاف الحسابات المحددة عن تسجيل الدخول فوراً.",
+        variant: "success",
+      });
+      clearSelection();
+      fetchStaff();
+    } catch (err: any) {
+      toast({
+        title: "تعذر تنفيذ التعديل الجماعي",
+        description:
+          err?.code === "LAST_ADMIN"
+            ? t("staffManagement.lastAdminError")
+            : err?.message || "حدث خطأ غير متوقع",
+        variant: "error",
+      });
+    } finally {
+      setIsBulkSubmitting(false);
+    }
+  };
+
+  const openBulkEditorDialog = () => {
+    setBulkStatusAction("KEEP");
+    setBulkRoleAction("KEEP");
+    setBulkSalaryEgp("");
+    setBulkError(null);
+    setIsBulkDialogOpen(true);
+  };
+
+  const handleSubmitBulkEditor = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBulkError(null);
+
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) {
+      setBulkError("لم يتم تحديد أي موظفين");
+      return;
+    }
+
+    const dto: BulkUpdateStaffDto = { ids };
+    if (bulkStatusAction === "ACTIVATE") dto.isActive = true;
+    else if (bulkStatusAction === "DEACTIVATE") dto.isActive = false;
+
+    if (bulkRoleAction !== "KEEP") dto.role = bulkRoleAction;
+
+    if (bulkSalaryEgp.trim() !== "") {
+      const parsed = parseFloat(bulkSalaryEgp);
+      if (isNaN(parsed) || parsed < 0) {
+        setBulkError("يرجى إدخال راتب أساسي صحيح (رقم موجب أو 0)");
+        return;
+      }
+      dto.baseSalary = Math.round(parsed * 100);
+    }
+
+    if (
+      dto.isActive === undefined &&
+      dto.role === undefined &&
+      dto.baseSalary === undefined
+    ) {
+      setBulkError("يرجى اختيار تعديل واحد على الأقل (الحالة أو الدور أو الراتب)");
+      return;
+    }
+
+    setIsBulkSubmitting(true);
+    try {
+      const res = await staffApi.bulkUpdateStaff(dto);
+      toast({
+        title: "تم التعديل الجماعي بنجاح",
+        description: `تم تحديث بيانات ${res.updatedCount} موظف في وقت واحد.`,
+        variant: "success",
+      });
+      setIsBulkDialogOpen(false);
+      clearSelection();
+      fetchStaff();
+    } catch (err: any) {
+      setBulkError(
+        err?.code === "LAST_ADMIN"
+          ? t("staffManagement.lastAdminError")
+          : err?.message || "حدث خطأ أثناء تنفيذ التعديل الجماعي"
+      );
+    } finally {
+      setIsBulkSubmitting(false);
+    }
+  };
 
   if (currentUser && !isAdmin) {
     return (
@@ -335,7 +500,24 @@ export default function StaffManagementPage() {
           />
         </div>
 
-        <div className="flex items-center gap-2 w-full sm:w-auto">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+          <SearchableSelect
+            value={statusFilter}
+            onValueChange={(val) => setStatusFilter(val as "ALL" | "ACTIVE" | "INACTIVE")}
+            options={[
+              { value: "ALL", label: `كل الحالات (${staffList.length})` },
+              {
+                value: "ACTIVE",
+                label: `نشط فقط (${staffList.filter((s) => s.isActive).length})`,
+              },
+              {
+                value: "INACTIVE",
+                label: `معطل فقط (${staffList.filter((s) => !s.isActive).length})`,
+              },
+            ]}
+            className="h-10 px-3 text-xs bg-white border border-[#E1E5DF] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#C6F24E]"
+          />
+
           <SearchableSelect
             value={roleFilter}
             onChange={(e) => setRoleFilter(e.target.value)}
@@ -350,12 +532,87 @@ export default function StaffManagementPage() {
         </div>
       </div>
 
+      {/* Bulk Action Bar */}
+      {selectedIds.size > 0 && (
+        <div className="p-3.5 bg-[#14181F] text-white rounded-2xl shadow-md flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-xl bg-[#C6F24E] text-[#14181F] flex items-center justify-center font-black text-xs font-mono">
+              {selectedIds.size}
+            </div>
+            <div>
+              <p className="text-xs font-black">
+                تم تحديد {selectedIds.size} موظف للتعديل الجماعي
+              </p>
+              <p className="text-[11px] text-gray-300">
+                يمكنك تعطيل أو تفعيل الحسابات المحددة فوراً أو فتح المحرر الجماعي لتعديل الدور والراتب
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => handleQuickBulkStatus(false)}
+              disabled={isBulkSubmitting}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-red-600 hover:bg-red-700 text-white transition-colors disabled:opacity-60"
+            >
+              <PowerOff className="w-3.5 h-3.5" />
+              <span>تعطيل المحدد ({selectedIds.size})</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleQuickBulkStatus(true)}
+              disabled={isBulkSubmitting}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white transition-colors disabled:opacity-60"
+            >
+              <Power className="w-3.5 h-3.5" />
+              <span>تفعيل المحدد</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={openBulkEditorDialog}
+              disabled={isBulkSubmitting}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-[#C6F24E] hover:bg-[#b8e442] text-[#14181F] transition-colors disabled:opacity-60"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>محرر جماعي (Bulk Editor)</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={clearSelection}
+              disabled={isBulkSubmitting}
+              className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl text-xs font-bold bg-white/10 hover:bg-white/20 text-gray-200 transition-colors"
+              title="إلغاء التحديد"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>إلغاء</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Staff Table */}
       <div className="bg-white border border-[#E1E5DF] rounded-2xl overflow-hidden shadow-xs">
         <div className="overflow-x-auto">
           <table className="w-full text-start text-xs border-collapse">
             <thead className="bg-[#F6F8F5] border-b border-[#E1E5DF] text-[#5B6470] font-bold">
               <tr>
+                <th className="p-3.5 text-center w-11">
+                  <input
+                    type="checkbox"
+                    aria-label="تحديد جميع الموظفين المعروضين"
+                    checked={allVisibleSelected}
+                    ref={(el) => {
+                      if (el) el.indeterminate = someVisibleSelected;
+                    }}
+                    onChange={toggleSelectAllVisible}
+                    disabled={selectableFilteredStaff.length === 0}
+                    className="w-4 h-4 rounded accent-[#14181F] cursor-pointer disabled:opacity-40"
+                  />
+                </th>
                 <th className="p-3.5 text-start">{t("staffManagement.name")}</th>
                 <th className="p-3.5 text-start">{t("staffManagement.email")}</th>
                 <th className="p-3.5 text-start">{t("staffManagement.role")}</th>
@@ -368,26 +625,48 @@ export default function StaffManagementPage() {
             <tbody className="divide-y divide-[#E1E5DF]">
               {isLoading ? (
                 <tr>
-                  <td colSpan={7} className="py-16 text-center text-[#5B6470]">
+                  <td colSpan={8} className="py-16 text-center text-[#5B6470]">
                     <RefreshCw className="w-6 h-6 animate-spin mx-auto text-[#4D6B00] mb-2" />
                     <span>جاري تحميل بيانات الموظفين...</span>
                   </td>
                 </tr>
               ) : filteredStaff.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-16 text-center text-[#5B6470]">
+                  <td colSpan={8} className="py-16 text-center text-[#5B6470]">
                     <Users className="w-10 h-10 mx-auto text-[#5B6470]/40 mb-2" />
                     <p className="font-bold text-sm text-[#14181F]">لم يتم العثور على موظفين</p>
                   </td>
                 </tr>
               ) : (
-                filteredStaff.map((staff) => (
+                filteredStaff.map((staff) => {
+                  const isSoleAdmin = staff.id === soleActiveAdminId;
+                  const isSelected = selectedIds.has(staff.id);
+                  return (
                   <tr
                     key={staff.id}
-                    className={`hover:bg-[#F6F8F5]/60 transition-colors ${
-                      !staff.isActive ? "opacity-60 bg-gray-50/50" : ""
+                    className={`transition-colors ${
+                      isSelected
+                        ? "bg-[#C6F24E]/15 hover:bg-[#C6F24E]/20"
+                        : !staff.isActive
+                        ? "opacity-60 bg-gray-50/50 hover:bg-[#F6F8F5]/60"
+                        : "hover:bg-[#F6F8F5]/60"
                     }`}
                   >
+                    <td className="p-3.5 text-center">
+                      <input
+                        type="checkbox"
+                        aria-label={`تحديد ${staff.name}`}
+                        checked={isSelected}
+                        disabled={isSoleAdmin}
+                        onChange={() => toggleSelectOne(staff.id)}
+                        title={
+                          isSoleAdmin
+                            ? "حساب المدير الوحيد محمي من التعطيل الجماعي"
+                            : "تحديد للتعديل الجماعي"
+                        }
+                        className="w-4 h-4 rounded accent-[#14181F] cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                      />
+                    </td>
                     <td className="p-3.5">
                       <div className="flex items-center gap-2.5">
                         <div className="w-8 h-8 rounded-full bg-[#14181F] text-white font-bold text-xs flex items-center justify-center shrink-0">
@@ -464,12 +743,159 @@ export default function StaffManagementPage() {
                       </div>
                     </td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>
         </div>
       </div>
+
+      {/* BULK EDITOR DIALOG */}
+      {isBulkDialogOpen && (
+        <Dialog
+          isOpen={isBulkDialogOpen}
+          onClose={() => setIsBulkDialogOpen(false)}
+          maxWidth="lg"
+          title={
+            <div className="flex items-center gap-2">
+              <div className="p-2 rounded-xl bg-[#C6F24E]/25 text-[#14181F]">
+                <SlidersHorizontal className="w-5 h-5 text-[#4D6B00]" />
+              </div>
+              <div>
+                <h3 className="text-lg font-bold text-[#14181F]">
+                  التعديل الجماعي للموظفين ({selectedIds.size} موظف)
+                </h3>
+              </div>
+            </div>
+          }
+          description="تعديل الحالة أو الدور الوظيفي أو الراتب الأساسي لجميع الحسابات المحددة دفعة واحدة"
+          footer={
+            <div className="flex items-center justify-end gap-2 w-full">
+              <Button
+                variant="outline"
+                onClick={() => setIsBulkDialogOpen(false)}
+                disabled={isBulkSubmitting}
+              >
+                إلغاء
+              </Button>
+              <Button
+                variant="lime"
+                onClick={handleSubmitBulkEditor}
+                disabled={isBulkSubmitting}
+                className="font-bold"
+              >
+                {isBulkSubmitting
+                  ? "جاري التطبيق..."
+                  : `تطبيق على ${selectedIds.size} موظف`}
+              </Button>
+            </div>
+          }
+        >
+          <form onSubmit={handleSubmitBulkEditor} className="space-y-4 text-xs" dir="rtl">
+            {bulkError && (
+              <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 flex items-center gap-2 font-bold">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{bulkError}</span>
+              </div>
+            )}
+
+            <div className="p-3 bg-[#F6F8F5] border border-[#E1E5DF] rounded-xl space-y-1.5">
+              <span className="text-[11px] font-bold text-[#5B6470] block">
+                الحسابات المحددة ({selectedStaffMembers.length}):
+              </span>
+              <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                {selectedStaffMembers.map((m) => (
+                  <span
+                    key={m.id}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white border border-[#E1E5DF] text-[11px] font-bold text-[#14181F]"
+                  >
+                    <span>{m.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => toggleSelectOne(m.id)}
+                      className="text-gray-400 hover:text-red-600"
+                      title="إزالة من التحديد"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="font-bold text-[#14181F] block mb-1.5">
+                حالة الحسابات
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                {(
+                  [
+                    { value: "KEEP", label: "دون تغيير" },
+                    { value: "DEACTIVATE", label: "تعطيل الكل" },
+                    { value: "ACTIVATE", label: "تفعيل الكل" },
+                  ] as const
+                ).map((opt) => {
+                  const active = bulkStatusAction === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setBulkStatusAction(opt.value)}
+                      className={`py-2 px-3 rounded-xl border text-xs font-bold transition-all ${
+                        active
+                          ? opt.value === "DEACTIVATE"
+                            ? "bg-red-600 text-white border-red-600"
+                            : opt.value === "ACTIVATE"
+                            ? "bg-emerald-600 text-white border-emerald-600"
+                            : "bg-[#14181F] text-[#C6F24E] border-[#14181F]"
+                          : "bg-white text-[#5B6470] border-[#E1E5DF] hover:border-[#14181F]"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="font-bold text-[#14181F] block mb-1">
+                  تغيير الدور الوظيفي (اختياري)
+                </label>
+                <SearchableSelect
+                  value={bulkRoleAction}
+                  onValueChange={(val) => setBulkRoleAction(val as "KEEP" | StaffRole)}
+                  options={[
+                    { value: "KEEP", label: "دون تغيير" },
+                    { value: "COACH", label: t("staffManagement.roles.COACH") },
+                    { value: "RECEPTION", label: t("staffManagement.roles.RECEPTION") },
+                    { value: "BAR_CASHIER", label: t("staffManagement.roles.BAR_CASHIER") },
+                    { value: "GYM_ADMIN", label: t("staffManagement.roles.GYM_ADMIN") },
+                  ]}
+                  className="w-full h-10 px-3 bg-white border border-[#E1E5DF] rounded-xl text-xs"
+                />
+              </div>
+
+              <div>
+                <label className="font-bold text-[#14181F] block mb-1">
+                  الراتب الأساسي الشهري (ج.م) — اختياري
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={bulkSalaryEgp}
+                  onChange={(e) => setBulkSalaryEgp(e.target.value)}
+                  placeholder="اتركه فارغاً للإبقاء على الحالي"
+                  className="w-full h-10 px-3 bg-white border border-[#E1E5DF] rounded-xl text-xs font-bold"
+                />
+              </div>
+            </div>
+          </form>
+        </Dialog>
+      )}
 
       {/* CREATE / EDIT STAFF DIALOG */}
       {isDialogOpen && (

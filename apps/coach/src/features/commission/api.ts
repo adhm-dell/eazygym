@@ -75,3 +75,9 @@ export async function fetchMyCommission(year?: number, month?: number): Promise<
   const query = params.toString() ? `?${params.toString()}` : "";
   return http.get<CoachCommissionData>(`/me/commission${query}`);
 }
+
+export async function fetchMyReviews(year?: number, month?: number): Promise<any> {
+  const query =
+    year && month ? `?month=${year}-${String(month).padStart(2, "0")}` : "";
+  return http.get<any>(`/reviews/coach/my${query}`);
+}

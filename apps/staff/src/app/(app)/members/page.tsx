@@ -16,6 +16,8 @@ import {
   CheckCircle2,
   Clock,
   Edit3,
+  Upload,
+  X,
 } from "lucide-react";
 import { formatMoney } from "../../../lib/money";
 import { membersApi } from "../../../features/members/api";
@@ -24,6 +26,8 @@ import { EditMemberDialog } from "../../../features/members/components/edit-memb
 import { BlockMemberDialog } from "../../../features/members/components/block-member-dialog";
 import { FreezeDialog } from "../../../features/members/components/freeze-dialog";
 import { UnfreezeDialog } from "../../../features/members/components/unfreeze-dialog";
+import { LegacyImportPanel } from "../../../features/legacy-import/components/legacy-import-panel";
+import { useShift } from "../../../lib/shift-context";
 import type { Member, Staff, Subscription } from "@gym/contracts";
 
 export default function MembersListPage() {
@@ -47,7 +51,11 @@ export default function MembersListPage() {
   const [onlyExpiredUnrenewed, setOnlyExpiredUnrenewed] = useState(false);
 
   // Modal states
+  const { currentUser } = useShift();
+  const isAdmin =
+    currentUser?.role === "GYM_ADMIN" || currentUser?.role === "SUPER_ADMIN";
   const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [isImportOpen, setIsImportOpen] = useState(false);
   const [selectedMemberForEdit, setSelectedMemberForEdit] = useState<Member | null>(null);
   const [selectedMemberForBlock, setSelectedMemberForBlock] = useState<Member | null>(null);
   const [selectedSubForFreeze, setSelectedSubForFreeze] = useState<{ sub: Subscription; member: Member } | null>(null);
@@ -65,19 +73,14 @@ export default function MembersListPage() {
 
   const loadOverviewStats = async () => {
     try {
-      const all: any[] = await membersApi.listMembers();
+      const stats = await membersApi.getStats();
       setOverviewStats({
-        total: all.length,
-        active: all.filter((m: any) => m.derivedStatus === "ACTIVE").length,
-        expired: all.filter(
-          (m: any) =>
-            m.isExpiredUnrenewed || m.derivedStatus === "EXPIRED" || m.derivedStatus === "PT_EXPIRED"
-        ).length,
-        overdue: all.filter(
-          (m: any) => (m.totalRemainingDebt ?? 0) > 0 || m.derivedStatus === "PAYMENT_OVERDUE"
-        ).length,
-        frozen: all.filter((m: any) => m.derivedStatus === "FROZEN").length,
-        blocked: all.filter((m: any) => m.isBlocked).length,
+        total: stats.total ?? 0,
+        active: stats.active ?? 0,
+        expired: stats.expired ?? 0,
+        overdue: stats.overdue ?? 0,
+        frozen: stats.frozen ?? 0,
+        blocked: stats.blocked ?? 0,
       });
     } catch (e) {
       console.error(e);
@@ -211,6 +214,15 @@ export default function MembersListPage() {
         </div>
 
         <div className="flex items-center gap-3">
+          {isAdmin && (
+            <button
+              onClick={() => setIsImportOpen(true)}
+              className="px-4 py-2.5 rounded-xl bg-white hover:bg-[#F6F8F5] text-[#14181F] border border-[#E1E5DF] text-sm font-bold shadow-xs transition-all flex items-center gap-2"
+            >
+              <Upload className="h-4 w-4 text-emerald-700" />
+              <span>استيراد من SQL</span>
+            </button>
+          )}
           <button
             onClick={() => setIsCreateOpen(true)}
             className="px-5 py-2.5 rounded-xl bg-[#C6F24E] hover:bg-[#b5e03f] text-[#14181F] text-sm font-bold shadow-sm transition-all flex items-center gap-2"
@@ -237,7 +249,7 @@ export default function MembersListPage() {
           }`}
         >
           <span className="text-xs opacity-75 block font-medium">إجمالي المشتركين</span>
-          <span className="text-2xl font-black block mt-1">{displayStats.total}</span>
+          <span className="text-2xl font-black block mt-1">{displayStats.total.toLocaleString("ar-EG")}</span>
         </div>
 
         <div
@@ -254,7 +266,7 @@ export default function MembersListPage() {
           }`}
         >
           <span className="text-xs opacity-75 block font-medium">النشطين حالياً</span>
-          <span className="text-2xl font-black block mt-1 text-emerald-600">{displayStats.active}</span>
+          <span className={`text-2xl font-black block mt-1 ${statusFilter === "ACTIVE" && !onlyOverdue && !onlyExpiredUnrenewed ? "text-white" : "text-emerald-600"}`}>{displayStats.active.toLocaleString("ar-EG")}</span>
         </div>
 
         <div
@@ -271,7 +283,7 @@ export default function MembersListPage() {
           }`}
         >
           <span className="text-xs opacity-75 block font-medium">منتهية لم تُجدد</span>
-          <span className="text-2xl font-black block mt-1 text-amber-600">{displayStats.expired}</span>
+          <span className={`text-2xl font-black block mt-1 ${onlyExpiredUnrenewed || statusFilter === "EXPIRED" ? "text-white" : "text-amber-600"}`}>{displayStats.expired.toLocaleString("ar-EG")}</span>
         </div>
 
         <div
@@ -288,7 +300,7 @@ export default function MembersListPage() {
           }`}
         >
           <span className="text-xs opacity-75 block font-medium">مديونيات مستحقة</span>
-          <span className="text-2xl font-black block mt-1 text-red-600">{displayStats.overdue}</span>
+          <span className={`text-2xl font-black block mt-1 ${onlyOverdue ? "text-white" : "text-red-600"}`}>{displayStats.overdue.toLocaleString("ar-EG")}</span>
         </div>
 
         <div
@@ -305,7 +317,7 @@ export default function MembersListPage() {
           }`}
         >
           <span className="text-xs opacity-75 block font-medium">الاشتراكات المجمدة</span>
-          <span className="text-2xl font-black block mt-1 text-blue-600">{displayStats.frozen}</span>
+          <span className={`text-2xl font-black block mt-1 ${statusFilter === "FROZEN" ? "text-white" : "text-blue-600"}`}>{displayStats.frozen.toLocaleString("ar-EG")}</span>
         </div>
 
         <div
@@ -322,7 +334,7 @@ export default function MembersListPage() {
           }`}
         >
           <span className="text-xs opacity-75 block font-medium">المحظورين إدارياً</span>
-          <span className="text-2xl font-black block mt-1 text-gray-700">{displayStats.blocked}</span>
+          <span className={`text-2xl font-black block mt-1 ${statusFilter === "BLOCKED" ? "text-white" : "text-gray-700"}`}>{displayStats.blocked.toLocaleString("ar-EG")}</span>
         </div>
       </div>
 
@@ -785,6 +797,47 @@ export default function MembersListPage() {
             setSelectedSubForUnfreeze(null);
           }}
         />
+      )}
+
+      {isImportOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4"
+          dir="rtl"
+        >
+          <div className="bg-white rounded-3xl border border-[#E1E5DF] shadow-2xl w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden">
+            <div className="px-6 py-4 border-b border-[#E1E5DF] flex items-center justify-between bg-[#F6F8F5]">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-xl bg-[#14181F] text-[#C6F24E]">
+                  <Upload className="w-5 h-5" />
+                </div>
+                <div>
+                  <h2 className="text-base font-black text-[#14181F]">
+                    استيراد بيانات النظام القديم (Gym_db.sql)
+                  </h2>
+                  <p className="text-xs text-[#5B6470]">
+                    رفع ملف SQL لترحيل الأعضاء، حساباتهم، الباقات، الكباتن، الاشتراكات الحالية، والمديونيات تلقائياً
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsImportOpen(false)}
+                className="p-2 rounded-xl hover:bg-gray-200 text-gray-600 transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-6 overflow-y-auto">
+              <LegacyImportPanel
+                compact
+                onSuccess={() => {
+                  fetchMembers(1, false);
+                  loadOverviewStats();
+                }}
+              />
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

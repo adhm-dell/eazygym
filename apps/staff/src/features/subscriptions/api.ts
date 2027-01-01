@@ -66,6 +66,7 @@ export interface SubscriptionItem {
   }>;
   freezes: any[];
   isOverdue: boolean;
+  hasRemainingBalance?: boolean;
   isFrozen: boolean;
   isUpcoming?: boolean;
   startsInDays?: number;
@@ -94,7 +95,10 @@ export interface SubscriptionsSummary {
   totalActive: number;
   totalUpcoming?: number;
   totalExpiringSoon: number;
-  totalOverdueAmount: number; // in piasters
+  totalOverdueAmount: number; // in piasters (total remaining balance across non-cancelled subscriptions)
+  totalWithBalanceCount?: number;
+  totalPastDueAmount?: number; // in piasters (subset strictly past grace period)
+  totalPastDueCount?: number;
   totalPendingPayment: number;
 }
 

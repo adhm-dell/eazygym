@@ -80,6 +80,7 @@ export default function AdminDashboardPage() {
   const currentDate = new Date();
   const [selectedYear, setSelectedYear] = useState<number>(currentDate.getFullYear());
   const [selectedMonth, setSelectedMonth] = useState<number>(currentDate.getMonth() + 1);
+  const [hasInitializedPayrollPeriod, setHasInitializedPayrollPeriod] = useState(false);
   const [payrollRuns, setPayrollRuns] = useState<any[]>([]);
   const [currentRun, setCurrentRun] = useState<PayrollRunDetail | null>(null);
   const [payrollLoading, setPayrollLoading] = useState(false);
@@ -113,13 +114,21 @@ export default function AdminDashboardPage() {
     }
   };
 
-  // Load selected payroll run
-  const loadRunDetail = async (year: number, month: number) => {
+  // Load selected payroll run (on first load, auto-focus latest open DRAFT run if current month has no run yet)
+  const loadRunDetail = async (year: number, month: number, allowAutoFocusDraft = false) => {
     setPayrollLoading(true);
     try {
       const runs = await fetchPayrollRuns();
       setPayrollRuns(runs);
-      const match = runs.find((r) => r.year === year && r.month === month);
+      let match = runs.find((r) => r.year === year && r.month === month);
+      if (!match && allowAutoFocusDraft) {
+        const latestOpenDraft = runs.find((r) => r.status === "DRAFT");
+        if (latestOpenDraft) {
+          setSelectedYear(latestOpenDraft.year);
+          setSelectedMonth(latestOpenDraft.month);
+          match = latestOpenDraft;
+        }
+      }
       if (match) {
         const detail = await fetchPayrollRun(match.id);
         setCurrentRun(detail);
@@ -134,8 +143,12 @@ export default function AdminDashboardPage() {
   };
 
   useEffect(() => {
-    loadPayrollRuns();
-    loadRunDetail(selectedYear, selectedMonth);
+    if (!hasInitializedPayrollPeriod) {
+      setHasInitializedPayrollPeriod(true);
+      loadRunDetail(selectedYear, selectedMonth, true);
+    } else {
+      loadRunDetail(selectedYear, selectedMonth, false);
+    }
   }, [selectedYear, selectedMonth]);
 
   // Load reports data
@@ -593,6 +606,35 @@ export default function AdminDashboardPage() {
                       مسودة مفتوحة
                     </Badge>
                   )}
+                </div>
+              )}
+
+              {payrollRuns.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 ms-2 border-s border-[#E1E5DF] ps-3">
+                  <span className="text-[11px] font-bold text-[#5B6470]">الكشوف المسجلة:</span>
+                  {payrollRuns.slice(0, 4).map((r) => {
+                    const isCurrent = r.year === selectedYear && r.month === selectedMonth;
+                    return (
+                      <button
+                        key={r.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedYear(r.year);
+                          setSelectedMonth(r.month);
+                        }}
+                        className={`px-2.5 py-1 rounded-xl text-[11px] font-bold border transition-all cursor-pointer ${
+                          isCurrent
+                            ? "bg-[#14181F] text-[#C6F24E] border-[#14181F]"
+                            : "bg-[#F6F8F5] text-[#14181F] border-[#E1E5DF] hover:border-[#14181F]"
+                        }`}
+                      >
+                        {r.month}/{r.year}{" "}
+                        <span className="opacity-75">
+                          ({r.status === "CLOSED" ? "مغلق" : "مسودة"})
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>

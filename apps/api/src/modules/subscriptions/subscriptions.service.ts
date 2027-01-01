@@ -231,6 +231,8 @@ export class SubscriptionsService {
         freezeMaxTotalDays?: number;
         bundleId?: string;
         skipFitnessRotation?: boolean;
+        countInRotation?: boolean;
+        overrideReason?: string | null;
       };
       createdById: string;
       now?: Date;
@@ -376,12 +378,14 @@ export class SubscriptionsService {
 
     let resolvedPtCoachId: string | null = null;
 
-    // PT & Premium/Bundle Coach assignment (Manual or Auto-Rotation using dedicated PT queue)
+    // PT & Premium/Bundle Coach assignment (Auto-Rotation, Manual Override inside Rotation, or Outside Rotation)
     if (params.plan.kind === "PT") {
       let targetCoachId = params.options?.coachId;
       let assignedViaRotation = false;
+      let isRotationOverride = false;
+      let suggestedRotationCoach: { id: string; name: string } | null = null;
 
-      // If no coach specified or explicitly set to AUTO / ROTATION, resolve via PT rotation queue
+      // Always inspect current PT rotation leader when recording an override so AuditLog captures who was skipped
       if (
         !targetCoachId ||
         targetCoachId === "AUTO" ||
@@ -395,11 +399,36 @@ export class SubscriptionsService {
         if (suggestion?.recommendedCoach?.id) {
           targetCoachId = suggestion.recommendedCoach.id;
           assignedViaRotation = true;
+          suggestedRotationCoach = {
+            id: suggestion.recommendedCoach.id,
+            name: suggestion.recommendedCoach.name,
+          };
+        }
+      } else if (params.options?.countInRotation) {
+        assignedViaRotation = true;
+        isRotationOverride = true;
+        const suggestion = await this.fitnessProfilesService.suggestCoachForPt(
+          params.gymId,
+          params.memberId,
+          tx,
+        );
+        if (suggestion?.recommendedCoach?.id) {
+          suggestedRotationCoach = {
+            id: suggestion.recommendedCoach.id,
+            name: suggestion.recommendedCoach.name,
+          };
         }
       }
 
       if (targetCoachId) {
         resolvedPtCoachId = targetCoachId;
+
+        let assignmentReason = "MANUAL_ASSIGNMENT";
+        if (isRotationOverride) {
+          assignmentReason = "ROTATION_OVERRIDE";
+        } else if (assignedViaRotation) {
+          assignmentReason = "AUTO_ROTATION";
+        }
 
         await tx.coachAssignment.create({
           data: {
@@ -407,7 +436,7 @@ export class SubscriptionsService {
             coachId: targetCoachId,
             fromDate: requestedStart,
             toDate: null,
-            reason: assignedViaRotation ? "AUTO_ROTATION" : "MANUAL_ASSIGNMENT",
+            reason: assignmentReason,
           },
         });
 
@@ -453,9 +482,13 @@ export class SubscriptionsService {
           );
         }
 
-        // If assigned via rotation, move the coach to the back of the DEDICATED PT queue only!
+        // If counted in rotation (Auto OR Manual Override inside Rotation), move the coach to the back of the DEDICATED PT queue only!
         // Never touches the FITNESS_PROFILE queue.
         if (assignedViaRotation) {
+          const activeCoaches = await tx.staff.findMany({
+            where: { gymId: params.gymId, role: "COACH", isActive: true },
+            select: { id: true },
+          });
           const queueEntries = await tx.coachRotationQueue.findMany({
             where: { gymId: params.gymId, queueKind: "PT" },
             orderBy: { position: "asc" },
@@ -464,6 +497,17 @@ export class SubscriptionsService {
             coachId: q.coachId,
             position: q.position,
           }));
+          const existingIds = new Set(queue.map((q: any) => q.coachId));
+          let maxPos =
+            queue.length > 0
+              ? Math.max(...queue.map((q: any) => q.position))
+              : -1;
+          for (const c of activeCoaches) {
+            if (!existingIds.has(c.id)) {
+              maxPos += 1;
+              queue.push({ coachId: c.id, position: maxPos });
+            }
+          }
           const updatedQueue = moveToBack(queue, targetCoachId);
           for (const q of updatedQueue) {
             await tx.coachRotationQueue.upsert({
@@ -485,17 +529,58 @@ export class SubscriptionsService {
           }
         }
 
-        // Send notification to the coach about the PT / Bundle assignment (both rotation AND manual pick!)
-        const member = await tx.member.findUnique({
-          where: { id: params.memberId },
-          select: { name: true },
-        });
-        const ptNotifTitle = assignedViaRotation
-          ? "مشترك خاص جديد (PT) بالدور 🔥"
-          : "مشترك خاص جديد (PT) معك 💪";
-        const ptNotifBody = assignedViaRotation
-          ? `تم إسناد العضو ${member?.name || ""} لك في اشتراك تدريب خاص (${params.plan.name}) بنظام روتيشن البرايفت.`
-          : `اشترك العضو ${member?.name || ""} معك في باقة التدريب الخاص (${params.plan.name}).`;
+        // Send notification to the coach about the PT / Bundle assignment
+        const [member, chosenCoach] = await Promise.all([
+          tx.member.findUnique({
+            where: { id: params.memberId },
+            select: { name: true, code: true },
+          }),
+          tx.staff.findUnique({
+            where: { id: targetCoachId },
+            select: { name: true },
+          }),
+        ]);
+        let ptNotifTitle = "مشترك خاص جديد (PT) معك 💪";
+        let ptNotifBody = `اشترك العضو ${member?.name || ""} معك في باقة التدريب الخاص (${params.plan.name}) — خارج الروتيشن.`;
+        if (isRotationOverride) {
+          ptNotifTitle = "مشترك خاص جديد (PT — روتيشن يدوي) 🎯";
+          ptNotifBody = `تم إسناد العضو ${member?.name || ""} لك في اشتراك تدريب خاص (${params.plan.name}) بتعيين يدوي محسوب ضمن دور روتيشن البرايفت.`;
+        } else if (assignedViaRotation) {
+          ptNotifTitle = "مشترك خاص جديد (PT) بالدور 🔥";
+          ptNotifBody = `تم إسناد العضو ${member?.name || ""} لك في اشتراك تدريب خاص (${params.plan.name}) بنظام روتيشن البرايفت.`;
+        }
+
+        // Record AuditLog for Rotation Override or Manual Non-Rotation PT assignment
+        if (isRotationOverride || !assignedViaRotation) {
+          await tx.auditLog.create({
+            data: {
+              gymId: params.gymId,
+              actorId: params.createdById,
+              action: isRotationOverride
+                ? "ROTATION_OVERRIDE_PT"
+                : "MANUAL_COACH_ASSIGNED_PT",
+              entityType: "Subscription",
+              entityId: sub.id,
+              before: suggestedRotationCoach
+                ? {
+                    queueLeaderCoachId: suggestedRotationCoach.id,
+                    queueLeaderCoachName: suggestedRotationCoach.name,
+                  }
+                : undefined,
+              after: {
+                memberId: params.memberId,
+                memberName: member?.name || null,
+                memberCode: member?.code || null,
+                planName: params.plan.name,
+                assignedCoachId: targetCoachId,
+                assignedCoachName: chosenCoach?.name || null,
+                queueKind: "PT",
+                countInRotation: isRotationOverride,
+                overrideReason: params.options?.overrideReason?.trim() || null,
+              },
+            },
+          });
+        }
 
         const ptNotif = await tx.notification.create({
           data: {
@@ -967,7 +1052,11 @@ export class SubscriptionsService {
           );
         }
       }
-      const remaining = Math.max(0, totalAmount - collected);
+      const isCancelledOrVoid =
+        s.status === "CANCELLED" || s.invoiceItem?.invoice?.status === "VOID";
+      const remaining = isCancelledOrVoid
+        ? 0
+        : Math.max(0, totalAmount - collected);
       const isUpcoming =
         s.status === "ACTIVE" && s.startDate.getTime() > now.getTime();
       const startsInDays = isUpcoming
@@ -1098,6 +1187,7 @@ export class SubscriptionsService {
         })),
         freezes: s.freezes,
         isOverdue: isSubOverdue,
+        hasRemainingBalance: remaining > 0,
         isFrozen,
         isUpcoming,
         startsInDays,
@@ -1112,7 +1202,12 @@ export class SubscriptionsService {
     const totalExpiringSoon = mapped.filter(
       (s) => s.status === "ACTIVE" && !s.isUpcoming && s.daysLeft <= 7 && s.daysLeft >= 0,
     ).length;
+    const totalWithBalanceCount = mapped.filter((s) => s.remaining > 0).length;
     const totalOverdueAmount = mapped
+      .filter((s) => s.remaining > 0)
+      .reduce((sum, s) => sum + s.remaining, 0);
+    const totalPastDueCount = mapped.filter((s) => s.isOverdue).length;
+    const totalPastDueAmount = mapped
       .filter((s) => s.isOverdue)
       .reduce((sum, s) => sum + s.remaining, 0);
     const totalPendingPayment = mapped.filter(
@@ -1131,7 +1226,7 @@ export class SubscriptionsService {
       );
     }
     if (filters.overdue) {
-      filtered = filtered.filter((s) => s.isOverdue);
+      filtered = filtered.filter((s) => s.remaining > 0 || s.isOverdue);
     }
 
     if (filters.page !== undefined) {
@@ -1153,6 +1248,9 @@ export class SubscriptionsService {
           totalUpcoming,
           totalExpiringSoon,
           totalOverdueAmount,
+          totalWithBalanceCount,
+          totalPastDueAmount,
+          totalPastDueCount,
           totalPendingPayment,
         },
       };
@@ -1818,6 +1916,25 @@ export class SubscriptionsService {
       scopes: ["coach-ops", "subscriptions"],
       memberId: sub.memberId,
       coachId: dto.newCoachId,
+    });
+
+    await this.auditService.logSafe({
+      gymId,
+      actorId,
+      action: "SUBSCRIPTION_CHANGE_COACH",
+      entityType: "Subscription",
+      entityId: sub.id,
+      before: {
+        coachId: currentAssignment?.coachId || null,
+      },
+      after: {
+        memberId: sub.memberId,
+        memberName: memberLabel,
+        planName: planLabel,
+        newCoachId: dto.newCoachId,
+        newCoachName: newCoach.name,
+        reason: dto.reason || null,
+      },
     });
 
     return { success: true };

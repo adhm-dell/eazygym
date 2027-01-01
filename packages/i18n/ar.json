@@ -587,12 +587,12 @@
     "description": "شاشة موحدة لمتابعة جميع اشتراكات الأعضاء، إدارة التجميد، تحصيل المتبقي، تغيير المدربين، وجلسات التدريب",
     "totalActive": "الاشتراكات النشطة",
     "totalExpiringSoon": "تنتهي خلال 7 أيام",
-    "totalOverdueAmount": "مستحقات متأخرة",
+    "totalOverdueAmount": "إجمالي المستحقات",
     "totalPendingPayment": "في انتظار الدفع",
     "all": "الكل",
     "quickFilters": {
       "expiring7": "تنتهي خلال 7 أيام",
-      "overdue": "متأخرة",
+      "overdue": "عليها مستحقات",
       "frozen": "مجمدة",
       "pendingPayment": "في انتظار الدفع"
     },

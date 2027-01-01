@@ -3,6 +3,7 @@ import {
   Get,
   Post,
   Patch,
+  Delete,
   Param,
   Query,
   Body,
@@ -32,17 +33,31 @@ export class PlansController {
 
   @Get()
   @Roles("SUPER_ADMIN", "GYM_ADMIN", "RECEPTION", "BAR_CASHIER", "COACH", "MEMBER")
-  @ApiOperation({ summary: "List plans with kind and active filters" })
+  @ApiOperation({ summary: "List plans with kind, category, active, and usage filters" })
   async listPlans(
     @Req() req: any,
     @Query("kind") kind?: string,
-    @Query("active") active?: string
+    @Query("category") category?: string,
+    @Query("active") active?: string,
+    @Query("usage") usage?: string
   ) {
     return this.plansService.list(
       req.gymId,
       kind,
-      active !== undefined ? active === "true" : undefined
+      active !== undefined ? active === "true" : undefined,
+      category,
+      usage
     );
+  }
+
+  @Post("cleanup-unused")
+  @Roles("GYM_ADMIN", "SUPER_ADMIN")
+  @ApiOperation({
+    summary:
+      "Delete unused plans with zero history and archive unused plans that only have expired history",
+  })
+  async cleanupUnusedPlans(@Req() req: any) {
+    return this.plansService.cleanupUnused(req.gymId, req.user?.id || req.user?.sub);
   }
 
   @Get(":id")
@@ -85,5 +100,14 @@ export class PlansController {
   @ApiOperation({ summary: "Restore archived plan" })
   async restorePlan(@Req() req: any, @Param("id") id: string) {
     return this.plansService.restore(req.gymId, req.user?.id || req.user?.sub, id);
+  }
+
+  @Delete(":id")
+  @Roles("GYM_ADMIN", "SUPER_ADMIN")
+  @ApiOperation({
+    summary: "Delete an unused plan (hard-deletes if no history, archives if expired history exists)",
+  })
+  async deletePlan(@Req() req: any, @Param("id") id: string) {
+    return this.plansService.deletePlan(req.gymId, req.user?.id || req.user?.sub, id);
   }
 }
